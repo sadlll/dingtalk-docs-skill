@@ -94,6 +94,8 @@ export {
   createDefaultUpdateModeRegistry,
   overwriteModeHandler,
   overwriteUpdateModeHandler,
+  replaceModeHandler,
+  replaceUpdateModeHandler,
   UpdateModeRegistry,
   type AffectedOpaqueBlockSummary,
   type OverwriteRiskSummary,
