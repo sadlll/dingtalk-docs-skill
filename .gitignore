@@ -1,5 +1,8 @@
-# Dependencies
+# Dependencies & build output
 node_modules/
+dist/
+coverage/
+*.tsbuildinfo
 
 # Throwaway prototype scratch & sensitive session files
 .prototype-scratch/
