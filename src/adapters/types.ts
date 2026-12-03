@@ -1,6 +1,13 @@
+import type {
+  UpdateMode,
+  UpdateModeRegistry,
+  UpdatePlan,
+  UpdatePlanContext,
+} from "../doc/update-pipeline.js";
+
 /**
  * 内容适配器（Content Adapter）与规范化文档块（Block）核心类型定义。
- * 通过该边界隔离不同文档节点类型（首期为文字文档 adoc，未来可扩展 axls/able/amind）。
+ * 通过该边界隔离不同文档节点类型（首期为文字文档 adoc，未来可扩展 axls/able/amind）的读取与更新语义。
  */
 
 export type JsonMlElement = [string, ...unknown[]];
@@ -83,10 +90,19 @@ export interface AdapterParseInput {
   body: JsonMlElement;
 }
 
+export interface AdapterUpdatePlanInput extends UpdatePlanContext {
+  mode: UpdateMode;
+  modeRegistry?: UpdateModeRegistry;
+}
+
 export interface ContentAdapter {
   readonly id: string;
   readonly displayName: string;
   readonly supportedRawContentTypes: readonly string[];
+  /** 可选：该内容类型支持的更新模式列表（如 ["append", "replace", "overwrite"]） */
+  readonly supportedUpdateModes?: readonly UpdateMode[];
   canHandle(rawContentType: string): boolean;
   parse(input: AdapterParseInput): NormalizedDocument;
+  /** 可选：为该内容类型规划写前 OT 操作序列、风险摘要与写后回读校验器 */
+  planUpdate?(input: AdapterUpdatePlanInput): UpdatePlan;
 }

@@ -459,4 +459,147 @@ describe("dtdoc auth 网页会话管理", () => {
       secretXsrf,
     );
   });
+
+  it("真实钉钉 Cookie 含布尔/语言标志（如 ding_doc_unified_login=true; locale=zh-CN）时，stdout 仍输出合法 JSON 且敏感凭据零泄露", async () => {
+    const server = await startFakeAlidocsHttpServer({ kind: "valid" });
+    activeServers.push(server);
+
+    const sessionPath = createTempSessionPath();
+    const secretDocAtoken = "secret_token_abc123";
+    const secretXsrf = "xsrf_secret_xyz";
+    const rawCookie = `ding_doc_unified_login=true; locale=zh-CN; doc_atoken=${secretDocAtoken}; XSRF-TOKEN=${secretXsrf}`;
+
+    // 1. DINGTALK_COOKIE 环境变量路径
+    const envStatusRes = await runCli(["auth", "status"], {
+      env: {
+        DTDOC_SESSION_PATH: sessionPath,
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DINGTALK_COOKIE: rawCookie,
+      },
+    });
+
+    expect(envStatusRes.exitCode).toBe(0);
+    // 关键回归断言：不得把 {"ok":true} 破坏成 {"ok":<REDACTED>}
+    expect(envStatusRes.stdout).toContain('"ok":true');
+    const envParsed = JSON.parse(envStatusRes.stdout);
+    expect(envParsed).toMatchObject({
+      ok: true,
+      command: "auth.status",
+      data: {
+        authenticated: true,
+        source: "env",
+        hasAuthCookie: true,
+        hasXsrfToken: true,
+      },
+    });
+    const envCombined = `${envStatusRes.stdout}\n${envStatusRes.stderr}`;
+    expect(envCombined).not.toContain(secretDocAtoken);
+    expect(envCombined).not.toContain(secretXsrf);
+    expect(envCombined).not.toContain(rawCookie);
+
+    // 2. auth login 落盘会话文件 + auth status 读取会话文件路径
+    const loginRes = await runCli(["auth", "login"], {
+      env: {
+        DTDOC_SESSION_PATH: sessionPath,
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      },
+      loginProvider: {
+        async login() {
+          return [
+            { name: "ding_doc_unified_login", value: "true" },
+            { name: "locale", value: "zh-CN" },
+            { name: "doc_atoken", value: secretDocAtoken },
+            { name: "XSRF-TOKEN", value: secretXsrf },
+          ];
+        },
+      },
+    });
+
+    expect(loginRes.exitCode).toBe(0);
+    expect(loginRes.stdout).toContain('"ok":true');
+    expect(JSON.parse(loginRes.stdout)).toMatchObject({
+      ok: true,
+      command: "auth.login",
+      data: {
+        authenticated: true,
+        cookieCount: 4,
+      },
+    });
+
+    const fileStatusRes = await runCli(["auth", "status"], {
+      env: {
+        DTDOC_SESSION_PATH: sessionPath,
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      },
+    });
+    expect(fileStatusRes.exitCode).toBe(0);
+    expect(fileStatusRes.stdout).toContain('"ok":true');
+    expect(JSON.parse(fileStatusRes.stdout)).toMatchObject({
+      ok: true,
+      command: "auth.status",
+      data: {
+        authenticated: true,
+        source: "file",
+      },
+    });
+
+    // 3. 远端错误回显时，敏感凭据与完整 Cookie 头仍必须 100% 脱敏且 stdout 为合法 JSON
+    server.setLoginStatusBehavior({
+      kind: "error_echo_cookie",
+      status: 500,
+    });
+    const errRes = await runCli(["auth", "status"], {
+      env: {
+        DTDOC_SESSION_PATH: sessionPath,
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      },
+    });
+    expect(errRes.exitCode).toBe(6);
+    const errParsed = JSON.parse(errRes.stdout);
+    expect(errParsed).toMatchObject({
+      ok: false,
+      command: "auth.status",
+      errorCode: "PROTOCOL_ERROR",
+    });
+    const errCombined = `${errRes.stdout}\n${errRes.stderr}`;
+    expect(errCombined).not.toContain(secretDocAtoken);
+    expect(errCombined).not.toContain(secretXsrf);
+    expect(errCombined).not.toContain(`doc_atoken=${secretDocAtoken}`);
+  });
+
+  it("auth login / auth status / auth logout 传入未知参数时统一返回 INVALID_ARGUMENT（退出码 2）", async () => {
+    const sessionPath = createTempSessionPath();
+    const env = { DTDOC_SESSION_PATH: sessionPath };
+
+    const loginBadFlag = await runCli(["auth", "login", "--unknown-flag"], {
+      env,
+      loginProvider: {
+        async login() {
+          throw new Error("should not be called for invalid flags");
+        },
+      },
+    });
+    expect(loginBadFlag.exitCode).toBe(2);
+    expect(JSON.parse(loginBadFlag.stdout)).toMatchObject({
+      ok: false,
+      command: "auth.login",
+      errorCode: "INVALID_ARGUMENT",
+    });
+
+    const statusBadFlag = await runCli(["auth", "status", "--bogus"], { env });
+    expect(statusBadFlag.exitCode).toBe(2);
+    expect(JSON.parse(statusBadFlag.stdout)).toMatchObject({
+      ok: false,
+      command: "auth.status",
+      errorCode: "INVALID_ARGUMENT",
+    });
+
+    const logoutBadFlag = await runCli(["auth", "logout", "--force"], { env });
+    expect(logoutBadFlag.exitCode).toBe(2);
+    expect(JSON.parse(logoutBadFlag.stdout)).toMatchObject({
+      ok: false,
+      command: "auth.logout",
+      errorCode: "INVALID_ARGUMENT",
+    });
+  });
 });

@@ -9,18 +9,20 @@ import {
   registerSessionSecrets,
   saveWebSession,
 } from "../auth/session-store.js";
-import type { LoginProvider } from "../auth/types.js";
+import type { LoginProvider, ResolvedWebSession } from "../auth/types.js";
 import {
   resolveRuntimeConfig,
   type RuntimeConfig,
 } from "../config/runtime.js";
 import { readDocumentNode } from "../doc/http-reader.js";
-import {
-  createDefaultUpdateModeRegistry,
-  type UpdateModeRegistry,
-} from "../doc/modes/index.js";
+import type { UpdateModeRegistry } from "../doc/modes/index.js";
 import { parseNodeRef } from "../doc/node-ref.js";
-import { executeDocumentUpdate } from "../doc/update-pipeline.js";
+import {
+  executeDocumentUpdate,
+  isUpdateMode,
+  VALID_UPDATE_MODES,
+  type UpdateMode,
+} from "../doc/update-pipeline.js";
 import { SecretRedactor } from "../security/redaction.js";
 import { DingTalkHttpClient } from "../transport/http-client.js";
 import {
@@ -56,31 +58,70 @@ export interface CliRunResult {
   response: CliResponse;
 }
 
-function parseLoginTimeoutMs(argv: string[], defaultMs: number): number {
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === "--timeout") {
-      const rawTimeout = Number(argv[i + 1]);
-      if (!Number.isFinite(rawTimeout) || rawTimeout <= 0) {
-        throw new CliError(
-          "INVALID_ARGUMENT",
-          "参数 --timeout 必须为正整数（毫秒）。",
-        );
-      }
-      return rawTimeout;
-    }
-    if (token?.startsWith("--timeout=")) {
-      const rawTimeout = Number(token.slice("--timeout=".length));
-      if (!Number.isFinite(rawTimeout) || rawTimeout <= 0) {
-        throw new CliError(
-          "INVALID_ARGUMENT",
-          "参数 --timeout 必须为正整数（毫秒）。",
-        );
-      }
-      return rawTimeout;
-    }
+function createAuthenticatedHttpClient(context: {
+  config: RuntimeConfig;
+  redactor: SecretRedactor;
+  deps: CliDependencies;
+}): { session: ResolvedWebSession; httpClient: DingTalkHttpClient } {
+  const { config, redactor, deps } = context;
+  const session = loadWebSession(
+    config.sessionPath,
+    config.cookieEnv,
+    redactor,
+  );
+  if (!session) {
+    throw new CliError(
+      "AUTH_MISSING",
+      "未找到本地网页会话，且未设置 DINGTALK_COOKIE 环境变量。请先执行 dtdoc auth login 登录。",
+      {
+        sessionPath: config.sessionPath,
+        checkedEnv: "DINGTALK_COOKIE",
+      },
+    );
   }
-  return defaultMs;
+
+  const httpClient = new DingTalkHttpClient({
+    config,
+    session,
+    redactor,
+    fetchImpl: deps.fetchImpl,
+  });
+
+  return { session, httpClient };
+}
+
+function parseLoginTimeoutMs(argv: string[], defaultMs: number): number {
+  let timeoutMs = defaultMs;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i] ?? "";
+    if (token === "--timeout" || token.startsWith("--timeout=")) {
+      const parsed = readOptionValue(argv, i, "--timeout");
+      const rawTimeout = Number(parsed.value);
+      if (!Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          "参数 --timeout 必须为正整数（毫秒）。",
+        );
+      }
+      timeoutMs = rawTimeout;
+      i = parsed.nextIndex;
+      continue;
+    }
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `auth login 不支持的参数：${token}`,
+    );
+  }
+  return timeoutMs;
+}
+
+function assertNoExtraAuthArgs(action: string, extraArgs: string[]): void {
+  if (extraArgs.length > 0) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `auth ${action} 不支持的参数：${extraArgs[0]}`,
+    );
+  }
 }
 
 async function handleAuthCommand(
@@ -142,28 +183,8 @@ async function handleAuthCommand(
   }
 
   if (action === "status") {
-    const session = loadWebSession(
-      config.sessionPath,
-      config.cookieEnv,
-      redactor,
-    );
-    if (!session) {
-      throw new CliError(
-        "AUTH_MISSING",
-        "未找到本地网页会话，且未设置 DINGTALK_COOKIE 环境变量。请先执行 dtdoc auth login 登录。",
-        {
-          sessionPath: config.sessionPath,
-          checkedEnv: "DINGTALK_COOKIE",
-        },
-      );
-    }
-
-    const httpClient = new DingTalkHttpClient({
-      config,
-      session,
-      redactor,
-      fetchImpl: deps.fetchImpl,
-    });
+    assertNoExtraAuthArgs("status", argv.slice(2));
+    const { session, httpClient } = createAuthenticatedHttpClient(context);
     await httpClient.probeLoginStatus();
 
     return {
@@ -183,6 +204,7 @@ async function handleAuthCommand(
   }
 
   if (action === "logout") {
+    assertNoExtraAuthArgs("logout", argv.slice(2));
     const { removed } = deleteWebSession(config.sessionPath);
     const envFallbackActive = Boolean(config.cookieEnv);
     if (envFallbackActive) {
@@ -227,27 +249,16 @@ function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
       withIds = true;
       continue;
     }
-    if (token === "--format") {
-      const next = args[i + 1];
-      if (next !== "markdown" && next !== "json") {
+    if (token === "--format" || token.startsWith("--format=")) {
+      const parsed = readOptionValue(args, i, "--format");
+      if (parsed.value !== "markdown" && parsed.value !== "json") {
         throw new CliError(
           "INVALID_ARGUMENT",
-          `参数 --format 仅支持 markdown 或 json，实际为：${next ?? "(空)"}`,
+          `参数 --format 仅支持 markdown 或 json，实际为：${parsed.value || "(空)"}`,
         );
       }
-      format = next;
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("--format=")) {
-      const value = token.slice("--format=".length);
-      if (value !== "markdown" && value !== "json") {
-        throw new CliError(
-          "INVALID_ARGUMENT",
-          `参数 --format 仅支持 markdown 或 json，实际为：${value || "(空)"}`,
-        );
-      }
-      format = value;
+      format = parsed.value;
+      i = parsed.nextIndex;
       continue;
     }
     if (token.startsWith("-")) {
@@ -277,7 +288,7 @@ function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
 
 interface ParsedDocUpdateArgs {
   rawNodeRef: string;
-  mode: string;
+  mode: UpdateMode;
   content?: string;
   contentFile?: string;
   revision?: number;
@@ -415,6 +426,16 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
       "缺少必填参数 --mode（支持 append / replace / overwrite）。",
     );
   }
+  if (!isUpdateMode(mode)) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `不支持的更新模式（--mode）：${mode}。当前可用模式：${VALID_UPDATE_MODES.join(", ")}`,
+      {
+        mode,
+        supportedModes: [...VALID_UPDATE_MODES],
+      },
+    );
+  }
   if (content !== undefined && contentFile !== undefined) {
     throw new CliError(
       "INVALID_ARGUMENT",
@@ -493,29 +514,7 @@ async function handleDocCommand(
   if (action === "read") {
     const parsedArgs = parseDocReadArgs(argv.slice(2));
     const nodeRef = parseNodeRef(parsedArgs.rawNodeRef);
-
-    const session = loadWebSession(
-      config.sessionPath,
-      config.cookieEnv,
-      redactor,
-    );
-    if (!session) {
-      throw new CliError(
-        "AUTH_MISSING",
-        "未找到本地网页会话，且未设置 DINGTALK_COOKIE 环境变量。请先执行 dtdoc auth login 登录。",
-        {
-          sessionPath: config.sessionPath,
-          checkedEnv: "DINGTALK_COOKIE",
-        },
-      );
-    }
-
-    const httpClient = new DingTalkHttpClient({
-      config,
-      session,
-      redactor,
-      fetchImpl: deps.fetchImpl,
-    });
+    const { httpClient } = createAuthenticatedHttpClient(context);
 
     const result = await readDocumentNode({
       nodeId: nodeRef.nodeId,
@@ -576,38 +575,17 @@ async function handleDocCommand(
   if (action === "update") {
     const parsedArgs = parseDocUpdateArgs(argv.slice(2));
     const nodeRef = parseNodeRef(parsedArgs.rawNodeRef);
-    const modeRegistry =
-      deps.updateModeRegistry ?? createDefaultUpdateModeRegistry();
-    // 先校验 --mode 合法性，再读取内容/会话，保证参数错误第一时间暴露
-    modeRegistry.getOrThrow(parsedArgs.mode);
+    // 若调用方显式覆写了 updateModeRegistry，提前校验模式是否存在
+    if (deps.updateModeRegistry) {
+      deps.updateModeRegistry.getOrThrow(parsedArgs.mode);
+    }
 
     const markdownContent = await resolveUpdateMarkdownContent(
       parsedArgs,
       deps.stdin,
     );
 
-    const session = loadWebSession(
-      config.sessionPath,
-      config.cookieEnv,
-      redactor,
-    );
-    if (!session) {
-      throw new CliError(
-        "AUTH_MISSING",
-        "未找到本地网页会话，且未设置 DINGTALK_COOKIE 环境变量。请先执行 dtdoc auth login 登录。",
-        {
-          sessionPath: config.sessionPath,
-          checkedEnv: "DINGTALK_COOKIE",
-        },
-      );
-    }
-
-    const httpClient = new DingTalkHttpClient({
-      config,
-      session,
-      redactor,
-      fetchImpl: deps.fetchImpl,
-    });
+    const { httpClient } = createAuthenticatedHttpClient(context);
 
     const result = await executeDocumentUpdate({
       nodeId: nodeRef.nodeId,
@@ -621,7 +599,7 @@ async function handleDocCommand(
       match: parsedArgs.match,
       httpClient,
       adapterRegistry: deps.adapterRegistry,
-      modeRegistry,
+      modeRegistry: deps.updateModeRegistry,
       wsTimeoutMs: config.wsTimeoutMs,
       WebSocketImpl: deps.webSocketImpl,
     });
@@ -666,8 +644,9 @@ export async function runCli(
     response: CliResponse,
     exitCode: number,
   ): CliRunResult => {
+    // 必须在 JSON.stringify 之前对结构化对象递归脱敏，绝不对已序列化 JSON 文本做字符串替换
     const redactedResponse = redactor.redactValue(response);
-    const serialized = `${redactor.redactString(JSON.stringify(redactedResponse))}\n`;
+    const serialized = `${JSON.stringify(redactedResponse)}\n`;
     stdoutChunks.push(serialized);
     deps.stdout?.write(serialized);
     return {

@@ -149,6 +149,30 @@ describe("manual live smoke runner (against local FakeAlidocsServer, zero live n
     expect(server.wsConnections).toHaveLength(0);
   });
 
+  it("prints usage and exits cleanly with code 0 when --help or -h is passed", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const sessionPath = createTempSessionPath();
+    const env = {
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+      DTDOC_SESSION_PATH: sessionPath,
+    };
+
+    for (const flag of ["--help", "-h"]) {
+      const result = await runLiveSmoke([flag], { env });
+      expect(result.exitCode).toBe(0);
+      expect(result.report.ok).toBe(true);
+      expect(result.report.mutated).toBe(false);
+      expect(result.stdout).toContain("smoke:live");
+      expect(result.stdout).toContain("DTDOC_SMOKE_DOC");
+      expect(server.requests).toHaveLength(0);
+      expect(server.wsConnections).toHaveLength(0);
+    }
+  });
+
   it("executes full non-mutating checks against FakeAlidocsServer with zero WS traffic and zero secret leakage", async () => {
     const server = await startFakeAlidocsServer({ kind: "valid" });
     servers.push(server);
@@ -346,6 +370,51 @@ describe("manual live smoke runner (against local FakeAlidocsServer, zero live n
     ]);
     expect(server.wsConnections).toHaveLength(0);
     expect(`${result.stdout}\n${result.stderr}`).not.toContain(envCookieSecret);
+  });
+
+  it("handles boolean/locale cookies (ding_doc_unified_login=true; locale=zh-CN) without corrupting JSON stdout or false-positive leak detection", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "smokeBoolCookie01";
+    const secretDocAtoken = "secret_token_abc123";
+    const secretXsrf = "xsrf_secret_xyz";
+    const rawCookie = `ding_doc_unified_login=true; locale=zh-CN; doc_atoken=${secretDocAtoken}; XSRF-TOKEN=${secretXsrf}`;
+
+    server.setDocument({
+      nodeId,
+      title: "国际化文档 zh-CN 验证",
+      baseVersion: 4,
+      packageContent: createAdocPackageWithOpaqueBlock(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveSmoke([nodeId], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: rawCookie,
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    const parsed = JSON.parse(result.stdout) as {
+      ok: boolean;
+      mutated: boolean;
+      secretLeakDetected: boolean;
+      title: string;
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.mutated).toBe(false);
+    expect(parsed.secretLeakDetected).toBe(false);
+    expect(parsed.title).toBe("国际化文档 zh-CN 验证");
+
+    const combined = `${result.stdout}\n${result.stderr}`;
+    expect(combined).not.toContain(secretDocAtoken);
+    expect(combined).not.toContain(secretXsrf);
+    expect(combined).not.toContain(rawCookie);
   });
 
   it("standalone scripts/live-smoke.mjs runs end-to-end as a subprocess and package.json isolates smoke:live from npm test", async () => {

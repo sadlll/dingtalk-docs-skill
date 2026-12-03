@@ -22,6 +22,102 @@ const COOKIE_HEADER_LINE_PATTERN =
 
 const BEARER_PATTERN = /(\bBearer\s+)[^\s"'<>]+/gi;
 
+/**
+ * 匹配高敏 Cookie 名称（凭据/令牌/会话类），避免误将布尔开关或语言偏好当作独立敏感值。
+ */
+const SENSITIVE_COOKIE_NAME_PATTERN =
+  /(?:doc_atoken|xsrf|csrf|atoken|utoken|token|session|auth|sid|ticket|secret|passport|cookie|cna|jwt|sso|(?:^|[_-])key(?:$|[_-]))/i;
+
+/**
+ * 绝不应作为独立脱敏字面量注册的普通值（布尔值、空值、小整数、常见语言/开关标志），
+ * 防止误伤 JSON 布尔语法或正常文档/响应文本。
+ */
+const NON_SECRET_LITERAL_PATTERN =
+  /^(?:true|false|null|undefined|yes|no|on|off|none|-?\d{1,6}|[a-z]{2,3}(?:[-_][a-zA-Z]{2,4})?)$/i;
+
+export interface CookieNameValue {
+  name: string;
+  value: string;
+}
+
+export function isNonSecretLiteral(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 4) {
+    return true;
+  }
+  return NON_SECRET_LITERAL_PATTERN.test(trimmed);
+}
+
+export function isSensitiveCookieName(name: string): boolean {
+  return SENSITIVE_COOKIE_NAME_PATTERN.test(name.trim());
+}
+
+export function looksLikeOpaqueSecretValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 16 || /\s/.test(trimmed) || isNonSecretLiteral(trimmed)) {
+    return false;
+  }
+  // 具备高熵令牌特征（至少同时含字母与数字，或包含典型 token 分隔符）
+  const hasLetter = /[a-zA-Z]/.test(trimmed);
+  const hasDigit = /\d/.test(trimmed);
+  const hasTokenPunct = /[.=+/_-]/.test(trimmed);
+  return (hasLetter && hasDigit) || (hasLetter && hasTokenPunct && trimmed.length >= 20);
+}
+
+/**
+ * 从 Cookie 列表与可选原始 Cookie 头中提取应参与脱敏/泄露检测的敏感字面量：
+ * - 始终包含完整 Cookie 串；
+ * - 对敏感 Cookie 名或高熵令牌值注册 `name=value` 与独立值；
+ * - 绝不将布尔值（true/false）、null、小整数或短非敏感标志（如 zh-CN）注册为独立字面量。
+ */
+export function extractSensitiveCookieValues(
+  cookies: readonly CookieNameValue[],
+  rawCookieHeader?: string,
+): string[] {
+  const secrets = new Set<string>();
+
+  const addIfUsable = (candidate: string | undefined): void => {
+    if (!candidate) {
+      return;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length >= 4 && !isNonSecretLiteral(trimmed)) {
+      secrets.add(trimmed);
+    }
+  };
+
+  if (rawCookieHeader) {
+    const trimmedRaw = rawCookieHeader.trim();
+    const strippedRaw = trimmedRaw.replace(/^cookie:\s*/i, "").trim();
+    addIfUsable(trimmedRaw);
+    addIfUsable(strippedRaw);
+  }
+
+  const combined = cookies
+    .filter((c) => c.name.trim().length > 0 && c.value.length > 0)
+    .map((c) => `${c.name.trim()}=${c.value}`)
+    .join("; ");
+  addIfUsable(combined);
+
+  for (const cookie of cookies) {
+    const name = cookie.name.trim();
+    const value = cookie.value.trim();
+    if (!name || !value) {
+      continue;
+    }
+    const sensitiveName = isSensitiveCookieName(name);
+    const opaqueValue = !sensitiveName && looksLikeOpaqueSecretValue(value);
+    if (sensitiveName || opaqueValue) {
+      addIfUsable(`${name}=${value}`);
+      if (!isNonSecretLiteral(value)) {
+        secrets.add(value);
+      }
+    }
+  }
+
+  return [...secrets];
+}
+
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -30,19 +126,19 @@ export class SecretRedactor {
   private readonly secrets = new Set<string>();
 
   /**
-   * 注册已知敏感明文值（如完整 Cookie 串、单个 Cookie 值、XSRF token、accessToken）
+   * 注册已知敏感明文值（如完整 Cookie 串、敏感 Cookie 值、XSRF token、accessToken）
    */
   public registerSecret(value: string | undefined | null): void {
     if (!value) {
       return;
     }
     const trimmed = value.trim();
-    // 过短字符串（< 4 字符）避免误伤普通文本，但关键凭据通常长度远大于此
-    if (trimmed.length >= 4) {
+    // 过短或明显非敏感字面量（如 true/false/null/小整数）禁止注册为独立脱敏词，避免破坏文本或 JSON
+    if (trimmed.length >= 4 && !isNonSecretLiteral(trimmed)) {
       this.secrets.add(trimmed);
       try {
         const encoded = encodeURIComponent(trimmed);
-        if (encoded !== trimmed && encoded.length >= 4) {
+        if (encoded !== trimmed && encoded.length >= 4 && !isNonSecretLiteral(encoded)) {
           this.secrets.add(encoded);
         }
       } catch {
@@ -50,7 +146,7 @@ export class SecretRedactor {
       }
       try {
         const decoded = decodeURIComponent(trimmed);
-        if (decoded !== trimmed && decoded.length >= 4) {
+        if (decoded !== trimmed && decoded.length >= 4 && !isNonSecretLiteral(decoded)) {
           this.secrets.add(decoded);
         }
       } catch {
@@ -60,22 +156,27 @@ export class SecretRedactor {
   }
 
   /**
-   * 批量注册 Cookie 键值与整串 Cookie 头
+   * 批量注册整串 Cookie 头及其中属于敏感凭据的键值对
    */
   public registerCookieHeader(rawCookieHeader: string | undefined | null): void {
     if (!rawCookieHeader) {
       return;
     }
-    this.registerSecret(rawCookieHeader);
     const stripped = rawCookieHeader.trim().replace(/^cookie:\s*/i, "");
-    this.registerSecret(stripped);
+    const cookies: CookieNameValue[] = [];
     for (const part of stripped.split(";")) {
       const idx = part.indexOf("=");
-      if (idx === -1) {
+      if (idx <= 0) {
         continue;
       }
+      const name = part.slice(0, idx).trim();
       const value = part.slice(idx + 1).trim();
-      this.registerSecret(value);
+      if (name && value) {
+        cookies.push({ name, value });
+      }
+    }
+    for (const secret of extractSensitiveCookieValues(cookies, rawCookieHeader)) {
+      this.registerSecret(secret);
     }
   }
 

@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CliError } from "../cli/errors.js";
-import type { SecretRedactor } from "../security/redaction.js";
+import {
+  extractSensitiveCookieValues,
+  type SecretRedactor,
+} from "../security/redaction.js";
 import type {
   ResolvedWebSession,
   SessionCookie,
@@ -64,15 +67,8 @@ export function registerSessionSecrets(
   cookies: SessionCookie[],
   rawCookieHeader?: string,
 ): void {
-  if (rawCookieHeader) {
-    redactor.registerCookieHeader(rawCookieHeader);
-  }
-  const combined = buildCookieHeader(cookies);
-  if (combined) {
-    redactor.registerSecret(combined);
-  }
-  for (const cookie of cookies) {
-    redactor.registerSecret(cookie.value);
+  for (const secret of extractSensitiveCookieValues(cookies, rawCookieHeader)) {
+    redactor.registerSecret(secret);
   }
 }
 

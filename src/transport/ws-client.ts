@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import { CliError } from "../cli/errors.js";
+import { DEFAULT_WS_TIMEOUT_MS } from "../config/runtime.js";
 import type { DeltaOperationValue } from "../doc/delta-folder.js";
 import type { SecretRedactor } from "../security/redaction.js";
+import { isPlainObject } from "../utils/guards.js";
 
 /**
  * 原生 WebSocket 协同写入客户端（ADR-0001）：
@@ -9,7 +11,6 @@ import type { SecretRedactor } from "../security/redaction.js";
  * 支持提交任意 OT 增量操作序列（t=1/6/7/9），供 append / replace / overwrite 共享复用。
  */
 
-export const DEFAULT_WS_TIMEOUT_MS = 15_000;
 export const COLLAB_WS_PATH = "/ws/editing/v3.2";
 export const COLLAB_OT_ALG = "aggregation:1.0";
 
@@ -43,10 +44,6 @@ interface WsFrame {
   status?: number;
   headers?: Record<string, unknown>;
   payload?: Record<string, unknown>;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function generateShortMid(): string {
@@ -353,15 +350,34 @@ export async function submitCollabDelta(
       }
 
       if (framePath === "/s/delta") {
-        // 仅处理与本次提交匹配的响应帧（若服务端带 mid 或 guid）
-        const frameMid = typeof headers.mid === "string" ? headers.mid : "";
-        const frameGuid = typeof payload.guid === "string" ? payload.guid : "";
-        if (frameMid && frameMid !== deltaMid && frameGuid && frameGuid !== deltaGuid) {
+        // 尚未发出本次 /s/delta 前收到的均为其他协作者广播，直接忽略
+        if (!deltaSent) {
           return;
         }
 
+        const frameMid = typeof headers.mid === "string" ? headers.mid : "";
+        const frameGuid = typeof payload.guid === "string" ? payload.guid : "";
         const payloadType =
           typeof payload.type === "string" ? payload.type : "";
+
+        // 任一标识（mid 或 guid）存在且不匹配本次提交时，均属于其他协作者帧
+        if (
+          (frameMid && frameMid !== deltaMid) ||
+          (frameGuid && frameGuid !== deltaGuid)
+        ) {
+          return;
+        }
+
+        // 其他协作者的无 mid/guid 正常广播（type === "normal" 且非错误状态）同样忽略
+        if (
+          payloadType === "normal" &&
+          (status === undefined || status === 200) &&
+          frameMid !== deltaMid &&
+          frameGuid !== deltaGuid
+        ) {
+          return;
+        }
+
         const serverVersion =
           typeof payload.version === "number" ? payload.version : undefined;
 

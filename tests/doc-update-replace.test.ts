@@ -1024,7 +1024,7 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
       },
     });
 
-    // 6. 写后回读校验失败：服务端仅返回 ack 并递增版本号，但未实际替换文档块 -> WRITE_VERIFICATION_FAILED
+    // 6. 写后回读校验失败：服务端仅返回 ack 并递增修订版本，但未实际替换文档块 -> WRITE_VERIFICATION_FAILED
     server.setWsBehavior({
       kind: "ack_without_persist",
       ackVersion: 9,

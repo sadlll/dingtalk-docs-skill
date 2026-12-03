@@ -4,12 +4,14 @@ import {
 } from "../adapters/registry.js";
 import type {
   AlidocsPackage,
+  ContentAdapter,
   JsonMlElement,
   NormalizedDocument,
   RawDeltaEntry,
 } from "../adapters/types.js";
 import { CliError } from "../cli/errors.js";
 import type { DingTalkHttpClient } from "../transport/http-client.js";
+import { isPlainObject } from "../utils/guards.js";
 import { foldDocumentDeltas } from "./delta-folder.js";
 
 /**
@@ -39,6 +41,8 @@ export interface ReadDocumentNodeResult {
   gmtModified?: number;
   /** 仅用于同进程下游 WebSocket 写入建连，已注册至 SecretRedactor，绝不序列化至 CLI stdout */
   accessToken: string;
+  /** 本次解析命中的内容适配器，供下游写入管线按内容类型调度更新规划，绝不序列化至 CLI stdout */
+  adapter: ContentAdapter;
   document: NormalizedDocument;
 }
 
@@ -57,10 +61,6 @@ function extractStringFieldFromHtml(
     return escaped[1];
   }
   return undefined;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function fetchNodeHtmlKeys(
@@ -363,6 +363,29 @@ function parseCheckpointPackage(rawContent: unknown): AlidocsPackage {
   throw new CliError("PROTOCOL_ERROR", "文档响应缺少有效的 checkpoint.content。");
 }
 
+const EXPLICIT_NON_ADOC_TYPE_PATTERN =
+  /^(?:application\/x-alidocs-(?!word$|package$).+|axls|able|amind|adraw|appt|aslide|aform|spreadsheet|sheet|mindmap|mind|whiteboard|board|bitable|slide|slides|ppt|pptx|xls|xlsx|pdf|draw)$/i;
+
+const KNOWN_ADOC_HINT_PATTERN =
+  /^(?:adoc|doc|word|application\/x-alidocs-word)$/i;
+
+function isExplicitNonAdocType(
+  rawType: string | undefined,
+  registry: ContentAdapterRegistry,
+): boolean {
+  if (!rawType) {
+    return false;
+  }
+  const trimmed = rawType.trim();
+  if (!trimmed || KNOWN_ADOC_HINT_PATTERN.test(trimmed)) {
+    return false;
+  }
+  if (registry.resolve(trimmed)) {
+    return false;
+  }
+  return EXPLICIT_NON_ADOC_TYPE_PATTERN.test(trimmed);
+}
+
 function detectRawContentType(
   pkg: AlidocsPackage | undefined,
   fileMeta: DocumentDataPayload["data"] extends infer D
@@ -405,12 +428,38 @@ export async function readDocumentNode(
   // Step 1: GET /i/nodes/<nodeId>
   const htmlKeys = await fetchNodeHtmlKeys(httpClient, nodeId);
 
+  // 若节点页面已明确暴露非 adoc 类型（如 axls/able/amind/adraw/appt/spreadsheet），提前返回 UNSUPPORTED_CONTENT_TYPE
+  if (isExplicitNonAdocType(htmlKeys.htmlContentType, registry)) {
+    registry.getOrThrow(htmlKeys.htmlContentType!, {
+      nodeId,
+      detectedAt: "node_html",
+    });
+  }
+
   // Step 2: POST /api/document/data
-  const dataPayload = await fetchDocumentData(
-    httpClient,
-    nodeId,
-    htmlKeys.dentryKey,
-  );
+  let dataPayload: DocumentDataPayload;
+  try {
+    dataPayload = await fetchDocumentData(
+      httpClient,
+      nodeId,
+      htmlKeys.dentryKey,
+    );
+  } catch (err) {
+    // 非 adoc 节点可能直接导致 /api/document/data 报非 JSON 或业务错误，此时优先按 htmlContentType 报错
+    if (
+      err instanceof CliError &&
+      err.errorCode === "PROTOCOL_ERROR" &&
+      htmlKeys.htmlContentType &&
+      !KNOWN_ADOC_HINT_PATTERN.test(htmlKeys.htmlContentType.trim()) &&
+      !registry.resolve(htmlKeys.htmlContentType.trim())
+    ) {
+      registry.getOrThrow(htmlKeys.htmlContentType.trim(), {
+        nodeId,
+        detectedAt: "node_html_fallback",
+      });
+    }
+    throw err;
+  }
   const data = dataPayload.data!;
 
   // 立即将 accessToken 注册到全局脱敏器，确保后续任何异常或日志绝不泄露
@@ -427,20 +476,27 @@ export async function readDocumentNode(
   const baseVersion =
     typeof checkpoint?.baseVersion === "number" ? checkpoint.baseVersion : 0;
 
+  const metaDetails: Record<string, unknown> = {
+    nodeId,
+    ...(typeof fileMeta?.type === "number"
+      ? { fileMetaType: fileMeta.type }
+      : {}),
+  };
+
+  const preCheckpointDetected = detectRawContentType(
+    undefined,
+    fileMeta,
+    htmlKeys.htmlContentType,
+  );
+  const hasExplicitNonAdocMeta =
+    preCheckpointDetected.rawContentType !== "unknown" &&
+    !KNOWN_ADOC_HINT_PATTERN.test(preCheckpointDetected.rawContentType) &&
+    !registry.resolve(preCheckpointDetected.rawContentType);
+
   if (!checkpoint || checkpoint.content === undefined || checkpoint.content === null) {
-    const detected = detectRawContentType(
-      undefined,
-      fileMeta,
-      htmlKeys.htmlContentType,
-    );
     // 若明确检测到非 adoc 类型，返回 UNSUPPORTED_CONTENT_TYPE；否则为协议异常
-    if (detected.rawContentType !== "unknown") {
-      registry.getOrThrow(detected.rawContentType, {
-        nodeId,
-        ...(typeof fileMeta?.type === "number"
-          ? { fileMetaType: fileMeta.type }
-          : {}),
-      });
+    if (hasExplicitNonAdocMeta) {
+      registry.getOrThrow(preCheckpointDetected.rawContentType, metaDetails);
     }
     throw new CliError(
       "PROTOCOL_ERROR",
@@ -449,14 +505,19 @@ export async function readDocumentNode(
     );
   }
 
-  const pkg = parseCheckpointPackage(checkpoint.content);
+  let pkg: AlidocsPackage;
+  try {
+    pkg = parseCheckpointPackage(checkpoint.content);
+  } catch (err) {
+    // 非 adoc 节点的 checkpoint.content 往往不是 adoc JSON 包，先检查元信息再退回 PROTOCOL_ERROR
+    if (hasExplicitNonAdocMeta) {
+      registry.getOrThrow(preCheckpointDetected.rawContentType, metaDetails);
+    }
+    throw err;
+  }
+
   const detected = detectRawContentType(pkg, fileMeta, htmlKeys.htmlContentType);
-  const adapter = registry.getOrThrow(detected.rawContentType, {
-    nodeId,
-    ...(typeof fileMeta?.type === "number"
-      ? { fileMetaType: fileMeta.type }
-      : {}),
-  });
+  const adapter = registry.getOrThrow(detected.rawContentType, metaDetails);
 
   const mainPartId = detected.mainPartId ?? pkg.main;
   const mainPart = mainPartId ? pkg.parts?.[mainPartId] : undefined;
@@ -514,6 +575,7 @@ export async function readDocumentNode(
       ? { gmtModified: fileMeta.gmtModified }
       : {}),
     accessToken,
+    adapter,
     document: normalized,
   };
 }

@@ -1,16 +1,14 @@
-import {
-  getElementChildren,
-  normalizeAdocBody,
-} from "../../adapters/adoc/index.js";
-import { markdownToAdocBlocks } from "../../adapters/adoc/markdown-to-jsonml.js";
-import { CliError } from "../../cli/errors.js";
+import { getElementChildren } from "../../adapters/adoc/normalize.js";
 import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import type {
   UpdateModeHandler,
   UpdatePlan,
   UpdatePlanContext,
 } from "../update-pipeline.js";
-import { toBlockPreview } from "../update-pipeline.js";
+import {
+  parseNonEmptyAdocMarkdown,
+  verifyAddedBlocksInReadBack,
+} from "./shared.js";
 
 /**
  * 末尾追加更新模式（--mode append）：
@@ -23,26 +21,18 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
   plan(context: UpdatePlanContext): UpdatePlan {
     const { current, markdownContent, generateUuid } = context;
 
-    if (markdownContent.trim().length === 0) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
-        "append 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
-      );
-    }
-
-    const newNodes = markdownToAdocBlocks(markdownContent, { generateUuid });
-    if (newNodes.length === 0) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
-        "未能从输入内容解析出任何可追加的文字文档块，请检查 Markdown 内容。",
-      );
-    }
-
     // root 子节点数量决定末尾插入的 0-based 起始索引
     const existingChildCount = getElementChildren(current.document.body).length;
-    const normalizedNew = normalizeAdocBody(["root", { sectPr: {} }, ...newNodes], {
+    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+      markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
+      startIndex: existingChildCount,
+      emptyContentMessage:
+        "append 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
+      emptyParsedMessage:
+        "未能从输入内容解析出任何可追加的文字文档块，请检查 Markdown 内容。",
+      generateUuid,
     });
 
     const operations: CollabOperationEnvelope[] = newNodes.map((node, i) => ({
@@ -58,10 +48,6 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
       version: 1,
     }));
 
-    const addedBlocks = normalizedNew.blocks.map((blk, i) =>
-      toBlockPreview(blk, existingChildCount + i),
-    );
-
     return {
       mode: "append",
       operations,
@@ -74,45 +60,20 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
         summary: `仅在文档末尾（索引 ${existingChildCount} 起）追加 ${addedBlocks.length} 个新文档块，不改动或删除任何已有文档块及保留块。`,
       },
       verifyReadBack(readBack) {
-        const readBackById = new Map(
-          readBack.document.blocks.map((blk) => [blk.blockId, blk]),
-        );
-        const reasons: string[] = [];
         const checkedBlockIds = addedBlocks.map((b) => b.blockId);
-        let matchedBlockCount = 0;
-        let prevIndex = -1;
-
-        for (const expected of addedBlocks) {
-          const found = readBackById.get(expected.blockId);
-          if (!found) {
-            reasons.push(`未在回读文档中找到新增块 uuid=${expected.blockId}`);
-            continue;
-          }
-          if (found.text !== expected.text) {
-            reasons.push(
-              `新增块 uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${found.text}"）`,
-            );
-            continue;
-          }
-          if (found.type !== expected.type) {
-            reasons.push(
-              `新增块 uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${found.type}）`,
-            );
-            continue;
-          }
-          if (found.index <= prevIndex) {
-            reasons.push(`新增块 uuid=${expected.blockId} 顺序与预期不一致`);
-            continue;
-          }
-          prevIndex = found.index;
-          matchedBlockCount += 1;
-        }
+        const verified = verifyAddedBlocksInReadBack({
+          readBackBlocks: readBack.document.blocks,
+          addedBlocks,
+          blockLabel: "新增块",
+        });
 
         return {
-          ok: reasons.length === 0 && matchedBlockCount === addedBlocks.length,
+          ok:
+            verified.reasons.length === 0 &&
+            verified.matchedBlockCount === addedBlocks.length,
           checkedBlockIds,
-          matchedBlockCount,
-          reasons,
+          matchedBlockCount: verified.matchedBlockCount,
+          reasons: verified.reasons,
         };
       },
       extraData: {

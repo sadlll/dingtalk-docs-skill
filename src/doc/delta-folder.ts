@@ -1,4 +1,6 @@
 import type { JsonMlElement, RawDeltaEntry } from "../adapters/types.js";
+import { CliError } from "../cli/errors.js";
+import { isPlainObject } from "../utils/guards.js";
 
 /**
  * 协同增量（Delta）折叠与权威修订版本（Revision）计算：
@@ -47,10 +49,6 @@ export interface FoldDeltasResult {
 
 function deepClone<T>(value: T): T {
   return structuredClone(value);
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isElement(value: unknown): value is JsonMlElement {
@@ -247,19 +245,47 @@ function applySingleOperation(
   }
 }
 
-function parseDeltaOperations(rawOperations: string | unknown[]): DeltaOperationEnvelope[] {
+function parseDeltaOperations(
+  rawOperations: unknown,
+  deltaVersion: number,
+): DeltaOperationEnvelope[] {
   if (Array.isArray(rawOperations)) {
     return rawOperations as DeltaOperationEnvelope[];
   }
-  if (typeof rawOperations === "string" && rawOperations.trim().length > 0) {
-    try {
-      const parsed = JSON.parse(rawOperations) as unknown;
-      return Array.isArray(parsed) ? (parsed as DeltaOperationEnvelope[]) : [];
-    } catch {
+  if (typeof rawOperations === "string") {
+    if (rawOperations.trim().length === 0) {
       return [];
     }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawOperations) as unknown;
+    } catch (err) {
+      throw new CliError(
+        "PROTOCOL_ERROR",
+        `协同增量（version=${deltaVersion}）的 operations 字段不是合法 JSON，拒绝返回过期的文档内容。`,
+        {
+          deltaVersion,
+          reason: err instanceof Error ? err.message : String(err),
+        },
+      );
+    }
+    if (!Array.isArray(parsed)) {
+      throw new CliError(
+        "PROTOCOL_ERROR",
+        `协同增量（version=${deltaVersion}）的 operations 字段格式无效，预期为 JSON 操作数组。`,
+        { deltaVersion },
+      );
+    }
+    return parsed as DeltaOperationEnvelope[];
   }
-  return [];
+  if (rawOperations === undefined || rawOperations === null) {
+    return [];
+  }
+  throw new CliError(
+    "PROTOCOL_ERROR",
+    `协同增量（version=${deltaVersion}）的 operations 字段类型无效，预期为 JSON 字符串或操作数组。`,
+    { deltaVersion },
+  );
 }
 
 export function foldDocumentDeltas(input: FoldDeltasInput): FoldDeltasResult {
@@ -288,7 +314,7 @@ export function foldDocumentDeltas(input: FoldDeltasInput): FoldDeltasResult {
   const ordered = [...byVersion.values()].sort((a, b) => a.version - b.version);
 
   for (const delta of ordered) {
-    const envelopes = parseDeltaOperations(delta.operations);
+    const envelopes = parseDeltaOperations(delta.operations, delta.version);
     for (const envelope of envelopes) {
       if (envelope?.targetId && envelope.targetId !== input.mainPartId) {
         continue;

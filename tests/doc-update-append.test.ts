@@ -3,6 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
+import { adocContentAdapter } from "../src/adapters/adoc/index.js";
+import { ContentAdapterRegistry } from "../src/adapters/registry.js";
+import type { ContentAdapter } from "../src/adapters/types.js";
 import { runCli } from "../src/cli/run-cli.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
 import {
@@ -720,7 +723,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
         "--mode",
         "append",
         "--content",
-        "版本号涨了但块丢了",
+        "修订版本涨了但块丢了",
         "--yes",
       ],
       { env },
@@ -890,7 +893,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
         [
           "p",
           { uuid: "blk-cp-1" },
-          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "快照首段"]],
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "初始首段"]],
         ],
       ]),
       collabDeltas: [
@@ -945,7 +948,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
 
     const readAfter = await runCli(["doc", "read", deltaNodeId], { env });
     expect(JSON.parse(readAfter.stdout).data.markdown).toBe(
-      "快照首段\n\n未合并增量段落\n\n第三段（折叠后追加）",
+      "初始首段\n\n未合并增量段落\n\n第三段（折叠后追加）",
     );
 
     // 3. 空白内容被拒绝，返回 INVALID_ARGUMENT 且零 WS 建连
@@ -966,5 +969,174 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
     expect(blankRes.exitCode).toBe(2);
     expect(JSON.parse(blankRes.stdout).errorCode).toBe("INVALID_ARGUMENT");
     expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("在收到自身 ack 前遇到其他协作者推送的 /s/delta 广播帧（无 mid、不同 mid 或不同 guid）时自动忽略并成功完成写入", async () => {
+    const server = await startFakeAlidocsServer();
+    activeServers.push(server);
+
+    const nodeId = "nodeAppendCollabPush001";
+    server.setDocument({
+      nodeId,
+      docKey: "docKey_collab_push_001",
+      title: "协作者广播干扰测试文档",
+      baseVersion: 4,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base-1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "已有正文"]],
+        ],
+      ]),
+    });
+    server.setWsBehavior({ kind: "collaborator_delta_push" });
+
+    const env = {
+      DTDOC_SESSION_PATH: createTempSessionPath(),
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+      DINGTALK_COOKIE: "doc_atoken=COLLAB_PUSH_SECRET_1234; XSRF-TOKEN=XSRF_COLLAB_1234",
+    };
+
+    const res = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--revision",
+        "4",
+        "--content",
+        "抗协作者广播干扰追加内容",
+        "--yes",
+      ],
+      { env },
+    );
+
+    expect(res.exitCode).toBe(0);
+    const parsed = JSON.parse(res.stdout);
+    expect(parsed).toMatchObject({
+      ok: true,
+      command: "doc.update",
+      nodeId,
+      transport: "ws",
+      data: {
+        mode: "append",
+        applied: true,
+        baseRevision: 4,
+        ackVersion: 5,
+        newRevision: 5,
+        verified: true,
+      },
+    });
+  });
+
+  it("写侧更新语义通过 ContentAdapter.planUpdate 隔离调度，支持自定义 ContentAdapter 扩展与只读适配器拦截", async () => {
+    const server = await startFakeAlidocsServer();
+    activeServers.push(server);
+
+    const nodeId = "nodeAdapterWriteIsolation01";
+    server.setDocument({
+      nodeId,
+      docKey: "docKey_adapter_iso_01",
+      title: "内容适配器写侧隔离测试",
+      baseVersion: 2,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-iso-1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "原文内容"]],
+        ],
+      ]),
+    });
+
+    const env = {
+      DTDOC_SESSION_PATH: createTempSessionPath(),
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+      DINGTALK_COOKIE: "doc_atoken=ADAPTER_ISO_SECRET_1234; XSRF-TOKEN=XSRF_ISO_1234",
+    };
+
+    // 1. adocContentAdapter 暴露标准 planUpdate 与 supportedUpdateModes
+    expect(typeof adocContentAdapter.planUpdate).toBe("function");
+    expect(adocContentAdapter.supportedUpdateModes).toEqual([
+      "append",
+      "replace",
+      "overwrite",
+    ]);
+
+    // 2. 自定义 ContentAdapter 包装 adocContentAdapter 时，doc update 通过其 planUpdate 调度
+    let planUpdateCalls = 0;
+    const wrappedAdapter: ContentAdapter = {
+      ...adocContentAdapter,
+      planUpdate(input) {
+        planUpdateCalls += 1;
+        return adocContentAdapter.planUpdate!(input);
+      },
+    };
+    const customRegistry = new ContentAdapterRegistry();
+    customRegistry.register(wrappedAdapter);
+
+    const dryRunRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        "通过自定义适配器规划追加",
+        "--dry-run",
+      ],
+      { env, adapterRegistry: customRegistry },
+    );
+
+    expect(dryRunRes.exitCode).toBe(0);
+    expect(planUpdateCalls).toBe(1);
+    expect(JSON.parse(dryRunRes.stdout)).toMatchObject({
+      ok: true,
+      command: "doc.update",
+      transport: "http",
+      data: {
+        mode: "append",
+        dryRun: true,
+        applied: false,
+      },
+    });
+
+    // 3. 若注册的 ContentAdapter 未实现 planUpdate（只读适配器），doc update 拒绝写入并返回 UNSUPPORTED_CONTENT_TYPE
+    const readOnlyAdapter: ContentAdapter = {
+      id: "adoc",
+      displayName: "只读测试适配器",
+      supportedRawContentTypes: adocContentAdapter.supportedRawContentTypes,
+      canHandle: adocContentAdapter.canHandle.bind(adocContentAdapter),
+      parse: adocContentAdapter.parse.bind(adocContentAdapter),
+    };
+    const readOnlyRegistry = new ContentAdapterRegistry();
+    readOnlyRegistry.register(readOnlyAdapter);
+
+    const readOnlyRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        "尝试写入只读适配器",
+        "--dry-run",
+      ],
+      { env, adapterRegistry: readOnlyRegistry },
+    );
+
+    expect(readOnlyRes.exitCode).toBe(5);
+    expect(JSON.parse(readOnlyRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.update",
+      errorCode: "UNSUPPORTED_CONTENT_TYPE",
+    });
   });
 });

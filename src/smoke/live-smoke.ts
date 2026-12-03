@@ -1,4 +1,4 @@
-import { loadWebSession } from "../auth/session-store.js";
+import { loadWebSession, parseCookieHeader } from "../auth/session-store.js";
 import type { CliSuccessResponse, ErrorCode, TransportKind } from "../cli/errors.js";
 import {
   runCli,
@@ -7,7 +7,10 @@ import {
   type OutputWriter,
 } from "../cli/run-cli.js";
 import { resolveRuntimeConfig } from "../config/runtime.js";
-import { SecretRedactor } from "../security/redaction.js";
+import {
+  extractSensitiveCookieValues,
+  SecretRedactor,
+} from "../security/redaction.js";
 
 /**
  * 手工线上冒烟校验（Live Smoke）核心执行器：
@@ -120,8 +123,11 @@ function collectKnownSecretValues(
 
   if (config.cookieEnv) {
     redactor.registerCookieHeader(config.cookieEnv);
-    if (config.cookieEnv.length >= 6) {
-      literals.add(config.cookieEnv);
+    for (const secret of extractSensitiveCookieValues(
+      parseCookieHeader(config.cookieEnv),
+      config.cookieEnv,
+    )) {
+      literals.add(secret);
     }
   }
 
@@ -132,14 +138,14 @@ function collectKnownSecretValues(
       redactor,
     );
     if (session) {
-      for (const cookie of session.cookies) {
-        const val = cookie.value.trim();
-        if (val.length >= 6) {
-          literals.add(val);
-        }
+      for (const secret of extractSensitiveCookieValues(
+        session.cookies,
+        session.cookieHeader,
+      )) {
+        literals.add(secret);
       }
-      if (session.xsrfToken && session.xsrfToken.length >= 6) {
-        literals.add(session.xsrfToken);
+      if (session.xsrfToken && session.xsrfToken.trim().length >= 4) {
+        literals.add(session.xsrfToken.trim());
       }
     }
   } catch {
@@ -217,8 +223,9 @@ export async function runLiveSmoke(
     report: LiveSmokeReport,
     exitCode: number,
   ): LiveSmokeRunResult => {
+    // 先对结构化报告递归脱敏再序列化，避免字符串替换破坏 JSON 语法
     const safeReport = redactor.redactValue(report);
-    const serialized = `${redactor.redactString(JSON.stringify(safeReport, null, 2))}\n`;
+    const serialized = `${JSON.stringify(safeReport, null, 2)}\n`;
     stdoutChunks.push(serialized);
     options.stdout?.write(serialized);
     return {
@@ -231,7 +238,32 @@ export async function runLiveSmoke(
 
   const parsed = parseSmokeArgs(argv, env);
 
-  if (parsed.help || !parsed.targetRef) {
+  if (parsed.help) {
+    const usage = [
+      "用法：npm run smoke:live -- <alidocs URL 或 nodeId> [--skip-overwrite-dry-run]",
+      "      npm run smoke:live -- --doc <alidocs URL 或 nodeId> [--skip-overwrite-dry-run]",
+      "环境变量：DTDOC_SMOKE_DOC=<alidocs URL 或 nodeId>（可选）",
+      "说明：仅执行只读探活与 --dry-run 校验，绝不触发远端写入或 WebSocket 建连。",
+    ].join("\n");
+    const output = `${usage}\n`;
+    stdoutChunks.push(output);
+    options.stdout?.write(output);
+    return {
+      exitCode: 0,
+      stdout: stdoutChunks.join(""),
+      stderr: stderrChunks.join(""),
+      report: {
+        ok: true,
+        mutated: false,
+        durationMs: Date.now() - startedAt,
+        secretLeakDetected: false,
+        message: usage,
+        steps: [],
+      },
+    };
+  }
+
+  if (!parsed.targetRef) {
     const message =
       "缺少测试文档节点引用。用法：npm run smoke:live -- <alidocs URL 或 nodeId>（或设置环境变量 DTDOC_SMOKE_DOC）。";
     emitStderr(`[dtdoc-smoke] ${message}`);

@@ -1,0 +1,617 @@
+import { CliError } from "../../cli/errors.js";
+import { isPlainObject } from "../../utils/guards.js";
+import type {
+  JsonMlElement,
+  NormalizedBlock,
+  NormalizedDocument,
+  RenderMarkdownOptions,
+} from "../types.js";
+
+/**
+ * 文字文档（adoc / application/x-alidocs-word）JSONML 规范化与 Markdown 渲染核心模块：
+ * 将 JSONML body 树规范化为文档块（Block）列表并渲染 Markdown，
+ * 同时对无法无损转纯 Markdown 的复杂富文本块标记为保留块（Opaque Block）。
+ */
+
+export const ADOC_RAW_CONTENT_TYPE = "application/x-alidocs-word";
+
+const LIST_BLOCK_TYPES = new Set([
+  "bullet_list_item",
+  "ordered_list_item",
+  "task_list_item",
+]);
+
+const KNOWN_SAFE_INLINE_TAGS = new Set(["span", "text", "inlineCode", "a", "br"]);
+
+interface OpaqueDetection {
+  type: string;
+  reason: string;
+}
+
+function hasCommentAnchorAttr(attrs: Record<string, unknown>): boolean {
+  for (const [key, val] of Object.entries(attrs)) {
+    if (!/comment/i.test(key)) {
+      continue;
+    }
+    if (Array.isArray(val) && val.length > 0) {
+      return true;
+    }
+    if (typeof val === "string" && val.trim().length > 0) {
+      return true;
+    }
+    if (typeof val === "boolean" && val) {
+      return true;
+    }
+    if (isPlainObject(val) && Object.keys(val).length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasFootnoteRefAttr(attrs: Record<string, unknown>): boolean {
+  return Array.isArray(attrs.refs) && attrs.refs.length > 0;
+}
+
+function detectOpaqueInElement(element: JsonMlElement): OpaqueDetection | undefined {
+  const attrs = getElementAttrs(element);
+  if (hasCommentAnchorAttr(attrs)) {
+    return { type: "comment", reason: "comment_anchor" };
+  }
+  if (hasFootnoteRefAttr(attrs)) {
+    return { type: "footnote", reason: "footnote_ref" };
+  }
+
+  return detectOpaqueInChildren(getElementChildren(element));
+}
+
+function detectOpaqueInChildren(children: unknown[]): OpaqueDetection | undefined {
+  for (const child of children) {
+    if (!isJsonMlElement(child)) {
+      continue;
+    }
+    const tag = child[0];
+    const attrs = getElementAttrs(child);
+
+    if (tag === "img") {
+      return { type: "img", reason: "inline_img" };
+    }
+    if (tag === "span" && attrs["data-type"] === "mention") {
+      return { type: "mention", reason: "inline_mention" };
+    }
+    if (tag === "tag") {
+      const tagType = typeof attrs.tagType === "string" ? attrs.tagType : "";
+      return tagType === "formula"
+        ? { type: "formula", reason: "inline_formula" }
+        : { type: "tag", reason: `inline_tag:${tagType || "unknown"}` };
+    }
+    if (tag.startsWith("cangjie-")) {
+      return { type: tag, reason: `inline_cangjie:${tag}` };
+    }
+    if (
+      tag === "a" &&
+      isPlainObject(attrs.cardInfo) &&
+      attrs.cardInfo.displayType === "card"
+    ) {
+      return { type: "card", reason: "inline_link_card" };
+    }
+    if (hasCommentAnchorAttr(attrs)) {
+      return { type: "comment", reason: "comment_anchor" };
+    }
+    if (hasFootnoteRefAttr(attrs)) {
+      return { type: "footnote", reason: "footnote_ref" };
+    }
+    if (!KNOWN_SAFE_INLINE_TAGS.has(tag)) {
+      return { type: tag, reason: `unsupported_inline_tag:${tag}` };
+    }
+
+    const nested = detectOpaqueInChildren(getElementChildren(child));
+    if (nested) {
+      return nested;
+    }
+  }
+
+  return undefined;
+}
+
+function resolveOpaqueBlockClassification(
+  tag: string,
+  attrs: Record<string, unknown>,
+): OpaqueDetection {
+  if (tag === "table") {
+    return attrs.sr === true
+      ? { type: "columns", reason: "block_columns_layout" }
+      : { type: "table", reason: "block_table" };
+  }
+  if (tag === "container") {
+    return attrs.subType === "colorBlocks"
+      ? { type: "callout", reason: "block_callout_container" }
+      : { type: "container", reason: "block_container" };
+  }
+  if (
+    tag === "card" ||
+    tag === "embed" ||
+    tag === "onlineVideo" ||
+    tag === "toc" ||
+    tag === "refblock" ||
+    tag === "img" ||
+    tag.startsWith("cangjie-")
+  ) {
+    return { type: tag, reason: `opaque_block_tag:${tag}` };
+  }
+  return { type: tag, reason: `unsupported_block_tag:${tag}` };
+}
+
+export function isJsonMlElement(value: unknown): value is JsonMlElement {
+  return Array.isArray(value) && typeof value[0] === "string";
+}
+
+export function getElementAttrs(element: JsonMlElement): Record<string, unknown> {
+  return isPlainObject(element[1]) ? element[1] : {};
+}
+
+export function getElementChildren(element: JsonMlElement): unknown[] {
+  return isPlainObject(element[1]) ? element.slice(2) : element.slice(1);
+}
+
+function extractPlainText(children: unknown[]): string {
+  const parts: string[] = [];
+  for (const child of children) {
+    if (typeof child === "string") {
+      parts.push(child);
+    } else if (isJsonMlElement(child)) {
+      const tag = child[0];
+      const attrs = getElementAttrs(child);
+      if (tag === "br") {
+        parts.push("\n");
+      } else if (tag === "code" && typeof attrs.code === "string") {
+        parts.push(attrs.code);
+      } else {
+        parts.push(extractPlainText(getElementChildren(child)));
+      }
+    }
+  }
+  return parts.join("");
+}
+
+function wrapInlineCode(codeText: string): string {
+  const matches = codeText.match(/`+/g);
+  const longest = matches
+    ? matches.reduce((max, run) => Math.max(max, run.length), 0)
+    : 0;
+  const fence = "`".repeat(longest + 1);
+  const needsPadding =
+    longest > 0 && (codeText.startsWith("`") || codeText.endsWith("`"));
+  return needsPadding ? `${fence} ${codeText} ${fence}` : `${fence}${codeText}${fence}`;
+}
+
+function wrapFencedCodeBlock(codeText: string, syntax: string): string {
+  const matches = codeText.match(/`{3,}/g);
+  const longest = matches
+    ? matches.reduce((max, run) => Math.max(max, run.length), 0)
+    : 0;
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  const lang = syntax && syntax !== "plaintext" ? syntax : "";
+  return `${fence}${lang}\n${codeText}\n${fence}`;
+}
+
+function applyTextMarks(
+  rawText: string,
+  marks: Record<string, unknown>,
+): string {
+  if (!rawText) {
+    return "";
+  }
+  const hasBold = marks.bold === true;
+  const hasItalic = marks.italic === true;
+  const hasStrike = marks.strike === true || marks.dstrike === true;
+
+  if (!hasBold && !hasItalic && !hasStrike) {
+    return rawText;
+  }
+
+  // 保留首尾空白在标记之外，确保 CommonMark 合法渲染
+  const leading = /^\s*/.exec(rawText)?.[0] ?? "";
+  const trailing = /\s*$/.exec(rawText)?.[0] ?? "";
+  const core = rawText.slice(leading.length, rawText.length - trailing.length);
+  if (!core) {
+    return rawText;
+  }
+
+  let formatted = core;
+  if (hasStrike) {
+    formatted = `~~${formatted}~~`;
+  }
+  if (hasItalic) {
+    formatted = `*${formatted}*`;
+  }
+  if (hasBold) {
+    formatted = `**${formatted}**`;
+  }
+  return `${leading}${formatted}${trailing}`;
+}
+
+function renderInlines(children: unknown[]): string {
+  const parts: string[] = [];
+
+  for (const child of children) {
+    if (typeof child === "string") {
+      parts.push(child);
+      continue;
+    }
+    if (!isJsonMlElement(child)) {
+      continue;
+    }
+
+    const tag = child[0];
+    const attrs = getElementAttrs(child);
+    const subChildren = getElementChildren(child);
+
+    if (tag === "span") {
+      const dataType = attrs["data-type"];
+      if (dataType === "text") {
+        parts.push(renderInlines(subChildren));
+        continue;
+      }
+      if (dataType === "leaf") {
+        const text = extractPlainText(subChildren);
+        parts.push(applyTextMarks(text, attrs));
+        continue;
+      }
+      parts.push(renderInlines(subChildren));
+      continue;
+    }
+
+    if (tag === "text") {
+      const text = extractPlainText(subChildren);
+      parts.push(applyTextMarks(text, attrs));
+      continue;
+    }
+
+    if (tag === "inlineCode") {
+      const codeText = extractPlainText(subChildren);
+      parts.push(wrapInlineCode(codeText));
+      continue;
+    }
+
+    if (tag === "a") {
+      const href = typeof attrs.href === "string" ? attrs.href.trim() : "";
+      const label = renderInlines(subChildren) || href;
+      parts.push(href ? `[${label}](${href})` : label);
+      continue;
+    }
+
+    if (tag === "br") {
+      parts.push("\n");
+      continue;
+    }
+
+    parts.push(extractPlainText(subChildren));
+  }
+
+  return parts.join("");
+}
+
+function prefixBlockquote(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+export function formatOpaquePlaceholder(blockId: string, type: string): string {
+  return `<!-- block:${blockId} type:${type} -->`;
+}
+
+export function renderAdocMarkdown(
+  blocks: readonly NormalizedBlock[],
+  options: RenderMarkdownOptions = {},
+): string {
+  const withIds = Boolean(options.withIds);
+  if (blocks.length === 0) {
+    return "";
+  }
+
+  if (withIds) {
+    return blocks
+      .map((block) =>
+        block.opaque
+          ? formatOpaquePlaceholder(block.blockId, block.type)
+          : `${formatOpaquePlaceholder(block.blockId, block.type)}\n${block.markdown}`,
+      )
+      .join("\n\n");
+  }
+
+  let output = "";
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
+    const rendered = block.opaque
+      ? formatOpaquePlaceholder(block.blockId, block.type)
+      : block.markdown;
+
+    if (i === 0) {
+      output = rendered;
+      continue;
+    }
+
+    const prev = blocks[i - 1]!;
+    const bothLists =
+      !prev.opaque &&
+      !block.opaque &&
+      LIST_BLOCK_TYPES.has(prev.type) &&
+      LIST_BLOCK_TYPES.has(block.type);
+    output += bothLists ? `\n${rendered}` : `\n\n${rendered}`;
+  }
+
+  return output;
+}
+
+export function normalizeAdocBody(
+  body: JsonMlElement,
+  options: { mainPartId: string; rawContentType?: string },
+): NormalizedDocument {
+  if (!isJsonMlElement(body) || body[0] !== "root") {
+    throw new CliError(
+      "PROTOCOL_ERROR",
+      "文字文档 JSONML 根节点无效，预期为 [\"root\", ...]。",
+    );
+  }
+
+  const rootAttrs = getElementAttrs(body);
+  const rawChildren = getElementChildren(body);
+  const blocks: NormalizedBlock[] = [];
+  const orderedListCounters = new Map<string, number>();
+
+  for (let idx = 0; idx < rawChildren.length; idx += 1) {
+    const child = rawChildren[idx];
+    if (!isJsonMlElement(child)) {
+      continue;
+    }
+
+    const tag = child[0];
+    const attrs = getElementAttrs(child);
+    const children = getElementChildren(child);
+    const rawUuid =
+      typeof attrs.uuid === "string" && attrs.uuid.trim().length > 0
+        ? attrs.uuid.trim()
+        : `block-${idx}`;
+    const index = idx;
+
+    const headingMatch = /^h([1-6])$/.exec(tag);
+    if (headingMatch?.[1]) {
+      const opaqueHit = detectOpaqueInElement(child);
+      if (opaqueHit) {
+        blocks.push({
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: opaqueHit.type,
+          opaque: true,
+          opaqueReason: opaqueHit.reason,
+          markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
+          text: extractPlainText(children),
+          raw: child,
+        });
+        continue;
+      }
+
+      const level = Number(headingMatch[1]);
+      const inlineMd = renderInlines(children);
+      const isQuote = attrs.quote === true || attrs.blockquote === true;
+      const headingMd = `${"#".repeat(level)} ${inlineMd}`;
+      blocks.push({
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "heading",
+        opaque: false,
+        markdown: isQuote ? prefixBlockquote(headingMd) : headingMd,
+        text: extractPlainText(children),
+        raw: child,
+      });
+      continue;
+    }
+
+    if (tag === "p") {
+      const opaqueHit = detectOpaqueInElement(child);
+      if (opaqueHit) {
+        blocks.push({
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: opaqueHit.type,
+          opaque: true,
+          opaqueReason: opaqueHit.reason,
+          markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
+          text: extractPlainText(children),
+          raw: child,
+        });
+        continue;
+      }
+
+      const inlineMd = renderInlines(children);
+      const plainText = extractPlainText(children);
+
+      if (isPlainObject(attrs.list)) {
+        const list = attrs.list;
+        const level =
+          typeof list.level === "number" && list.level >= 0
+            ? Math.floor(list.level)
+            : 0;
+        const indent = "  ".repeat(level);
+
+        if (list.isTaskList === true) {
+          const checkbox = list.isChecked === true ? "[x]" : "[ ]";
+          blocks.push({
+            index,
+            blockId: rawUuid,
+            uuid: rawUuid,
+            tag,
+            type: "task_list_item",
+            opaque: false,
+            markdown: `${indent}- ${checkbox} ${inlineMd}`,
+            text: plainText,
+            raw: child,
+          });
+          continue;
+        }
+
+        if (list.isOrdered === true) {
+          const listId =
+            typeof list.listId === "string" && list.listId.length > 0
+              ? list.listId
+              : "default";
+          const counterKey = `${listId}:${level}`;
+          let nextNumber: number;
+          if (typeof list.start === "number" && list.start >= 1) {
+            nextNumber = Math.floor(list.start);
+          } else {
+            nextNumber = (orderedListCounters.get(counterKey) ?? 0) + 1;
+          }
+          orderedListCounters.set(counterKey, nextNumber);
+
+          blocks.push({
+            index,
+            blockId: rawUuid,
+            uuid: rawUuid,
+            tag,
+            type: "ordered_list_item",
+            opaque: false,
+            markdown: `${indent}${nextNumber}. ${inlineMd}`,
+            text: plainText,
+            raw: child,
+          });
+          continue;
+        }
+
+        blocks.push({
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: "bullet_list_item",
+          opaque: false,
+          markdown: `${indent}- ${inlineMd}`,
+          text: plainText,
+          raw: child,
+        });
+        continue;
+      }
+
+      if (attrs.quote === true || attrs.blockquote === true) {
+        blocks.push({
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: "blockquote",
+          opaque: false,
+          markdown: prefixBlockquote(inlineMd),
+          text: plainText,
+          raw: child,
+        });
+        continue;
+      }
+
+      blocks.push({
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "paragraph",
+        opaque: false,
+        markdown: inlineMd,
+        text: plainText,
+        raw: child,
+      });
+      continue;
+    }
+
+    if (tag === "code") {
+      if (hasCommentAnchorAttr(attrs)) {
+        blocks.push({
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: "comment",
+          opaque: true,
+          opaqueReason: "comment_anchor",
+          markdown: formatOpaquePlaceholder(rawUuid, "comment"),
+          text:
+            typeof attrs.code === "string"
+              ? attrs.code
+              : extractPlainText(children),
+          raw: child,
+        });
+        continue;
+      }
+      const codeText =
+        typeof attrs.code === "string"
+          ? attrs.code
+          : extractPlainText(children);
+      const syntax = typeof attrs.syntax === "string" ? attrs.syntax.trim() : "";
+      blocks.push({
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "code",
+        opaque: false,
+        markdown: wrapFencedCodeBlock(codeText, syntax),
+        text: codeText,
+        raw: child,
+      });
+      continue;
+    }
+
+    if (tag === "hr") {
+      blocks.push({
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "hr",
+        opaque: false,
+        markdown: "---",
+        text: "",
+        raw: child,
+      });
+      continue;
+    }
+
+    const opaqueClass = resolveOpaqueBlockClassification(tag, attrs);
+    const placeholder = formatOpaquePlaceholder(rawUuid, opaqueClass.type);
+    blocks.push({
+      index,
+      blockId: rawUuid,
+      uuid: rawUuid,
+      tag,
+      type: opaqueClass.type,
+      opaque: true,
+      opaqueReason: opaqueClass.reason,
+      markdown: placeholder,
+      text: extractPlainText(children),
+      raw: child,
+    });
+  }
+
+  const opaqueBlockCount = blocks.filter((b) => b.opaque).length;
+
+  return {
+    contentType: "adoc",
+    rawContentType: options.rawContentType ?? ADOC_RAW_CONTENT_TYPE,
+    mainPartId: options.mainPartId,
+    rootAttrs,
+    body,
+    blocks,
+    opaqueBlockCount,
+    hasOpaqueBlocks: opaqueBlockCount > 0,
+    renderMarkdown(renderOpts?: RenderMarkdownOptions): string {
+      return renderAdocMarkdown(blocks, renderOpts);
+    },
+  };
+}

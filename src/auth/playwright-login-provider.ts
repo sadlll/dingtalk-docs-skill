@@ -1,13 +1,18 @@
 import fs from "node:fs";
 import { CliError } from "../cli/errors.js";
+import { resolveRuntimeConfig } from "../config/runtime.js";
+import { SecretRedactor } from "../security/redaction.js";
+import { DingTalkHttpClient } from "../transport/http-client.js";
 import {
   buildCookieHeader,
   extractXsrfToken,
   hasAuthCookie,
+  registerSessionSecrets,
 } from "./session-store.js";
 import type {
   LoginProvider,
   LoginProviderContext,
+  ResolvedWebSession,
   SessionCookie,
 } from "./types.js";
 
@@ -27,31 +32,29 @@ async function verifyLoginStatusViaHttp(
   baseUrl: string,
   cookies: SessionCookie[],
 ): Promise<boolean> {
-  const cookieHeader = buildCookieHeader(cookies);
-  const xsrfToken = extractXsrfToken(cookies);
-  const headers: Record<string, string> = {
-    cookie: cookieHeader,
-    accept: "application/json, text/plain, */*",
-    referer: `${baseUrl}/`,
+  const redactor = new SecretRedactor();
+  registerSessionSecrets(redactor, cookies);
+
+  const session: ResolvedWebSession = {
+    source: "file",
+    cookies,
+    cookieHeader: buildCookieHeader(cookies),
+    xsrfToken: extractXsrfToken(cookies),
+    hasAuthCookie: hasAuthCookie(cookies),
   };
-  if (xsrfToken) {
-    headers["x-xsrf-token"] = xsrfToken;
-  }
+
+  const httpClient = new DingTalkHttpClient({
+    config: {
+      ...resolveRuntimeConfig({}),
+      alidocsBaseUrl: baseUrl.replace(/\/+$/, ""),
+    },
+    session,
+    redactor,
+  });
 
   try {
-    const resp = await fetch(`${baseUrl}/i/api/login/status`, {
-      method: "GET",
-      headers,
-      redirect: "manual",
-    });
-    if (resp.status !== 200) {
-      return false;
-    }
-    const body = (await resp.json()) as {
-      isSuccess?: boolean;
-      data?: { isLogin?: boolean };
-    };
-    return body?.isSuccess === true && body?.data?.isLogin === true;
+    await httpClient.probeLoginStatus();
+    return true;
   } catch {
     return false;
   }
