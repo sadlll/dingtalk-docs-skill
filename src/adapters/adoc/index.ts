@@ -614,6 +614,12 @@ export function normalizeAdocBody(
   };
 }
 
+export {
+  markdownToAdocBlocks,
+  parseMarkdownInlines,
+  type MarkdownToAdocOptions,
+} from "./markdown-to-jsonml.js";
+
 export const adocContentAdapter: ContentAdapter = {
   id: "adoc",
   displayName: "文字文档（adoc）",

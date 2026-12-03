@@ -14,6 +14,7 @@ async function main(): Promise<void> {
     env: process.env,
     stdout: process.stdout,
     stderr: process.stderr,
+    stdin: process.stdin.isTTY ? undefined : process.stdin,
   });
   process.exitCode = result.exitCode;
 }
