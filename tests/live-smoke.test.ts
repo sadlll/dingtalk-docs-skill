@@ -1,0 +1,479 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { saveWebSession } from "../src/auth/session-store.js";
+import { ERROR_EXIT_CODES } from "../src/cli/errors.js";
+import { createDefaultUpdateModeRegistry } from "../src/doc/modes/index.js";
+import { SecretRedactor } from "../src/security/redaction.js";
+import { runLiveSmoke } from "../src/smoke/live-smoke.js";
+import {
+  startFakeAlidocsServer,
+  type FakeAlidocsServer,
+} from "./helpers/fake-alidocs-server.js";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+const SMOKE_SCRIPT_PATH = path.join(REPO_ROOT, "scripts", "live-smoke.mjs");
+
+function runNodeScript(
+  scriptPath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      cwd: REPO_ROOT,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      resolve({ status: code, stdout, stderr });
+    });
+  });
+}
+
+function createAdocPackageWithOpaqueBlock() {
+  return {
+    version: 1,
+    type: "application/x-alidocs-package",
+    main: "00000000-0000-0000-0000-000000000001",
+    parts: {
+      "00000000-0000-0000-0000-000000000001": {
+        type: "application/x-alidocs-word",
+        data: {
+          body: [
+            "root",
+            { sectPr: {} },
+            [
+              "h1",
+              { uuid: "blk-h1-smoke" },
+              [
+                "span",
+                { "data-type": "text" },
+                ["span", { "data-type": "leaf" }, "冒烟测试文档标题"],
+              ],
+            ],
+            [
+              "p",
+              { uuid: "blk-p-smoke" },
+              [
+                "span",
+                { "data-type": "text" },
+                ["span", { "data-type": "leaf" }, "正文第一段内容"],
+              ],
+            ],
+            [
+              "table",
+              { uuid: "blk-table-opaque" },
+              [
+                "tr",
+                {},
+                [
+                  "td",
+                  {},
+                  [
+                    "p",
+                    { uuid: "blk-cell-1" },
+                    [
+                      "span",
+                      { "data-type": "text" },
+                      ["span", { "data-type": "leaf" }, "表格单元格"],
+                    ],
+                  ],
+                ],
+              ],
+            ],
+          ],
+        },
+      },
+    },
+  };
+}
+
+describe("manual live smoke runner (against local FakeAlidocsServer, zero live network)", () => {
+  const tempDirs: string[] = [];
+  const servers: FakeAlidocsServer[] = [];
+
+  function createTempSessionPath(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-smoke-test-"));
+    tempDirs.push(dir);
+    return path.join(dir, "session.json");
+  }
+
+  afterEach(async () => {
+    while (servers.length > 0) {
+      const server = servers.pop();
+      if (server) {
+        await server.close();
+      }
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("fails fast with exitCode 2 and zero HTTP requests when no document ref is supplied", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveSmoke([], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+      },
+    });
+
+    expect(result.exitCode).toBe(2);
+    expect(result.report.ok).toBe(false);
+    expect(result.report.mutated).toBe(false);
+    expect(result.report.errorCode).toBe("INVALID_NODE_REF");
+    expect(server.requests).toHaveLength(0);
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("executes full non-mutating checks against FakeAlidocsServer with zero WS traffic and zero secret leakage", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "smokeNodeAbc1234";
+    const docSecretToken = "SECRET_DOC_ATOKEN_VALUE_9876543210";
+    const xsrfSecret = "SECRET_XSRF_TOKEN_VALUE_1122334455";
+    const accessSecret = "SECRET_ACCESS_TOKEN_LIVE_SMOKE_55667788";
+
+    server.setDocument({
+      nodeId,
+      title: "冒烟测试文字文档",
+      baseVersion: 5,
+      accessToken: accessSecret,
+      packageContent: createAdocPackageWithOpaqueBlock(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    saveWebSession(
+      sessionPath,
+      [
+        {
+          name: "doc_atoken",
+          value: docSecretToken,
+          domain: ".dingtalk.com",
+          path: "/",
+          httpOnly: true,
+          secure: true,
+        },
+        {
+          name: "XSRF-TOKEN",
+          value: xsrfSecret,
+          domain: "alidocs.dingtalk.com",
+          path: "/",
+          httpOnly: false,
+          secure: true,
+        },
+      ],
+      server.baseUrl,
+      new SecretRedactor(),
+    );
+
+    const docUrl = `https://alidocs.dingtalk.com/i/nodes/${nodeId}?utm_source=smoke`;
+    const result = await runLiveSmoke([docUrl], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.mutated).toBe(false);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.nodeId).toBe(nodeId);
+    expect(result.report.title).toBe("冒烟测试文字文档");
+    expect(result.report.revision).toBe(5);
+    expect(result.report.blockCount).toBe(3);
+    expect(result.report.opaqueBlockCount).toBe(1);
+    expect(result.report.hasOpaqueBlocks).toBe(true);
+
+    expect(result.report.steps.map((s) => s.name)).toEqual([
+      "auth.status",
+      "doc.read.withIds",
+      "doc.read.json",
+      "doc.update.append.dryRun",
+      "doc.update.overwrite.dryRun",
+    ]);
+    for (const step of result.report.steps) {
+      expect(step.ok).toBe(true);
+      expect(step.transport).toBe("http");
+    }
+
+    // 严格只读与 dry-run：零 WebSocket 建连，文档修订版本未变更
+    expect(server.wsConnections).toHaveLength(0);
+    expect(server.getCurrentRevision(nodeId)).toBe(5);
+
+    // 零凭据泄露校验
+    const combinedOutput = `${result.stdout}\n${result.stderr}`;
+    expect(combinedOutput).not.toContain(docSecretToken);
+    expect(combinedOutput).not.toContain(xsrfSecret);
+    expect(combinedOutput).not.toContain(accessSecret);
+  });
+
+  it("fails fast at auth.status when session is expired (AUTH_EXPIRED)", async () => {
+    const server = await startFakeAlidocsServer({ kind: "not_logged_in" });
+    servers.push(server);
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveSmoke(["smokeNodeExpired1"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE:
+          "doc_atoken=EXPIRED_TOKEN_SECRET_XYZ; XSRF-TOKEN=XSRF_EXPIRED_999",
+      },
+    });
+
+    expect(result.exitCode).toBe(3);
+    expect(result.report.ok).toBe(false);
+    expect(result.report.mutated).toBe(false);
+    expect(result.report.errorCode).toBe("AUTH_EXPIRED");
+    expect(result.report.steps).toHaveLength(1);
+    expect(result.report.steps[0]?.name).toBe("auth.status");
+    expect(result.report.steps[0]?.ok).toBe(false);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(
+      "EXPIRED_TOKEN_SECRET_XYZ",
+    );
+  });
+
+  it("fails fast at doc.read.withIds for non-adoc document nodes (UNSUPPORTED_CONTENT_TYPE)", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "sheetNodeAxls99";
+    server.setDocument({
+      nodeId,
+      title: "预算表",
+      fileMetaType: 1,
+      packageContent: {
+        version: 1,
+        type: "application/x-alidocs-package",
+        main: "sheet-1",
+        parts: {
+          "sheet-1": {
+            type: "application/x-alidocs-sheet",
+            data: {},
+          },
+        },
+      },
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveSmoke([nodeId], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: "doc_atoken=VALID_SHEET_TOKEN_888; XSRF-TOKEN=XSRF_SHEET_777",
+      },
+    });
+
+    expect(result.exitCode).toBe(5);
+    expect(result.report.ok).toBe(false);
+    expect(result.report.mutated).toBe(false);
+    expect(result.report.errorCode).toBe("UNSUPPORTED_CONTENT_TYPE");
+    expect(result.report.steps.map((s) => s.name)).toEqual([
+      "auth.status",
+      "doc.read.withIds",
+    ]);
+    expect(result.report.steps[0]?.ok).toBe(true);
+    expect(result.report.steps[1]?.ok).toBe(false);
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("supports DTDOC_SMOKE_DOC + DINGTALK_COOKIE env fallback and --skip-overwrite-dry-run", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "envFallbackDoc77";
+    const envCookieSecret = "ENV_DOC_ATOKEN_SECRET_445566";
+    server.setDocument({
+      nodeId,
+      title: "环境变量冒烟文档",
+      baseVersion: 2,
+      packageContent: createAdocPackageWithOpaqueBlock(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveSmoke(["--skip-overwrite-dry-run"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DTDOC_SMOKE_DOC: nodeId,
+        DINGTALK_COOKIE: `doc_atoken=${envCookieSecret}; XSRF-TOKEN=ENV_XSRF_445566`,
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.mutated).toBe(false);
+    expect(result.report.steps.map((s) => s.name)).toEqual([
+      "auth.status",
+      "doc.read.withIds",
+      "doc.read.json",
+      "doc.update.append.dryRun",
+    ]);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(envCookieSecret);
+  });
+
+  it("standalone scripts/live-smoke.mjs runs end-to-end as a subprocess and package.json isolates smoke:live from npm test", async () => {
+    expect(fs.existsSync(SMOKE_SCRIPT_PATH)).toBe(true);
+
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"),
+    ) as { scripts?: Record<string, string> };
+    expect(pkgJson.scripts?.["smoke:live"]).toContain("scripts/live-smoke.mjs");
+    expect(pkgJson.scripts?.test).not.toContain("smoke");
+
+    const tscPath = path.join(
+      REPO_ROOT,
+      "node_modules",
+      "typescript",
+      "bin",
+      "tsc",
+    );
+    execFileSync(process.execPath, [tscPath, "-p", "tsconfig.json"], {
+      cwd: REPO_ROOT,
+      stdio: "pipe",
+    });
+
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "subprocessSmokeNode1";
+    const subSecret = "SUBPROCESS_SMOKE_TOKEN_123456";
+    server.setDocument({
+      nodeId,
+      title: "子进程冒烟测试文档",
+      baseVersion: 3,
+      packageContent: createAdocPackageWithOpaqueBlock(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const proc = await runNodeScript(SMOKE_SCRIPT_PATH, [nodeId], {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+      DTDOC_SESSION_PATH: sessionPath,
+      DINGTALK_COOKIE: `doc_atoken=${subSecret}; XSRF-TOKEN=SUB_XSRF_123456`,
+    });
+
+    expect(proc.status).toBe(0);
+    const parsed = JSON.parse(proc.stdout) as {
+      ok: boolean;
+      mutated: boolean;
+      nodeId: string;
+      revision: number;
+      steps: Array<{ name: string; ok: boolean; transport: string }>;
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.mutated).toBe(false);
+    expect(parsed.nodeId).toBe(nodeId);
+    expect(parsed.revision).toBe(3);
+    expect(parsed.steps).toHaveLength(5);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(`${proc.stdout}\n${proc.stderr}`).not.toContain(subSecret);
+  });
+});
+
+describe("SKILL.md 与 README.md 契约一致性", () => {
+  it("SKILL.md 具备有效 Agent Skill frontmatter，并覆盖全部 dtdoc 命令、参数、更新模式与标准错误码", () => {
+    const skillPath = path.join(REPO_ROOT, "SKILL.md");
+    expect(fs.existsSync(skillPath)).toBe(true);
+
+    const content = fs.readFileSync(skillPath, "utf8");
+    const frontmatterMatch = /^---\n([\s\S]*?)\n---\n/.exec(content);
+    expect(frontmatterMatch).not.toBeNull();
+
+    const frontmatter = frontmatterMatch?.[1] ?? "";
+    expect(frontmatter).toMatch(/^name:\s*\S+/m);
+    expect(frontmatter).toMatch(/^description:\s*\S+/m);
+
+    for (const cmd of [
+      "dtdoc auth login",
+      "dtdoc auth status",
+      "dtdoc auth logout",
+      "dtdoc doc read",
+      "dtdoc doc update",
+    ]) {
+      expect(content).toContain(cmd);
+    }
+
+    for (const mode of createDefaultUpdateModeRegistry().listModes()) {
+      expect(content).toContain(mode);
+    }
+
+    for (const flag of [
+      "--format",
+      "--with-ids",
+      "--block-id",
+      "--match",
+      "--content",
+      "--content-file",
+      "--revision",
+      "--dry-run",
+      "--yes",
+      "--force",
+    ]) {
+      expect(content).toContain(flag);
+    }
+
+    for (const errorCode of Object.keys(ERROR_EXIT_CODES)) {
+      expect(content).toContain(errorCode);
+    }
+  });
+
+  it("README.md 包含完整的安装、认证、CLI 用法、手工冒烟与 Agent Skill 挂载说明", () => {
+    const readmePath = path.join(REPO_ROOT, "README.md");
+    const content = fs.readFileSync(readmePath, "utf8");
+
+    for (const expected of [
+      "dtdoc auth login",
+      "dtdoc auth status",
+      "dtdoc auth logout",
+      "DINGTALK_COOKIE",
+      "dtdoc doc read",
+      "dtdoc doc update",
+      "npm run smoke:live",
+      "SKILL.md",
+      "ADR",
+      "GLOSSARY.md",
+    ]) {
+      expect(content).toContain(expected);
+    }
+  });
+});
