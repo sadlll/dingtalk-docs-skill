@@ -92,9 +92,13 @@ export {
 export {
   appendUpdateModeHandler,
   createDefaultUpdateModeRegistry,
+  overwriteModeHandler,
+  overwriteUpdateModeHandler,
   replaceModeHandler,
   replaceUpdateModeHandler,
   UpdateModeRegistry,
+  type AffectedOpaqueBlockSummary,
+  type OverwriteRiskSummary,
 } from "./doc/modes/index.js";
 export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
 export {
