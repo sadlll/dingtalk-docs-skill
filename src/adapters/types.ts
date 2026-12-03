@@ -1,0 +1,92 @@
+/**
+ * 内容适配器（Content Adapter）与规范化文档块（Block）核心类型定义。
+ * 通过该边界隔离不同文档节点类型（首期为文字文档 adoc，未来可扩展 axls/able/amind）。
+ */
+
+export type JsonMlElement = [string, ...unknown[]];
+export type JsonMlNode = string | JsonMlElement;
+
+export interface RawDeltaEntry {
+  version: number;
+  operations: string | unknown[];
+}
+
+export interface AlidocsPackagePart {
+  type?: string;
+  data?: {
+    body?: unknown;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface AlidocsPackage {
+  version?: number;
+  type?: string;
+  main?: string;
+  parts?: Record<string, AlidocsPackagePart>;
+  [key: string]: unknown;
+}
+
+export interface NormalizedBlock {
+  /** 在文档顶层块列表中的 0-based 位置索引 */
+  index: number;
+  /** 稳定块标识（优先取 JSONML attrs.uuid，缺失时回退为确定性索引标识） */
+  blockId: string;
+  /** 原始 JSONML uuid（若缺失则与 blockId 一致） */
+  uuid: string;
+  /** JSONML 原始标签名（如 p、h1、code、table 等） */
+  tag: string;
+  /** 规范化语义块类型（如 paragraph、heading、bullet_list_item、table、card 等） */
+  type: string;
+  /** 是否为保留块（Opaque Block）：无法无损转纯 Markdown，读取时以显式占位注释保留 */
+  opaque: boolean;
+  /** 标记为保留块时的原因说明 */
+  opaqueReason?: string;
+  /** 该块渲染后的 Markdown 文本（保留块为 <!-- block:<blockId> type:<type> -->） */
+  markdown: string;
+  /** 该块提取出的纯文本内容 */
+  text: string;
+  /** 原始 JSONML 块节点，供下游写入/回写复用 */
+  raw: JsonMlElement;
+}
+
+export interface RenderMarkdownOptions {
+  withIds?: boolean;
+}
+
+export interface NormalizedDocument {
+  /** 规范化内容类型短名（如 "adoc"） */
+  contentType: string;
+  /** 钉钉包内原始 MIME 类型（如 "application/x-alidocs-word"） */
+  rawContentType: string;
+  /** 主部件 ID（pkg.main） */
+  mainPartId: string;
+  /** root 节点属性对象 */
+  rootAttrs: Record<string, unknown>;
+  /** 折叠全部未合并增量后的完整 JSONML body 树 */
+  body: JsonMlElement;
+  /** 规范化文档块（Block）列表 */
+  blocks: NormalizedBlock[];
+  /** 保留块（Opaque Block）总数 */
+  opaqueBlockCount: number;
+  /** 文档中是否包含保留块 */
+  hasOpaqueBlocks: boolean;
+  /** 渲染文档为 Markdown，支持 --with-ids 附带稳定 blockId 与类型 */
+  renderMarkdown(options?: RenderMarkdownOptions): string;
+}
+
+export interface AdapterParseInput {
+  rawContentType: string;
+  mainPartId: string;
+  part: AlidocsPackagePart;
+  body: JsonMlElement;
+}
+
+export interface ContentAdapter {
+  readonly id: string;
+  readonly displayName: string;
+  readonly supportedRawContentTypes: readonly string[];
+  canHandle(rawContentType: string): boolean;
+  parse(input: AdapterParseInput): NormalizedDocument;
+}

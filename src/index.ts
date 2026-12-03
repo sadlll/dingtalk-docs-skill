@@ -2,6 +2,32 @@
  * dingtalk-docs-skill（dtdoc）公共模块导出边界，供下游文档读写模块与外部集成复用。
  */
 
+export {
+  ADOC_RAW_CONTENT_TYPE,
+  adocContentAdapter,
+  formatOpaquePlaceholder,
+  getElementAttrs,
+  getElementChildren,
+  isJsonMlElement,
+  normalizeAdocBody,
+  renderAdocMarkdown,
+} from "./adapters/adoc/index.js";
+export {
+  ContentAdapterRegistry,
+  createDefaultContentAdapterRegistry,
+} from "./adapters/registry.js";
+export type {
+  AdapterParseInput,
+  AlidocsPackage,
+  AlidocsPackagePart,
+  ContentAdapter,
+  JsonMlElement,
+  JsonMlNode,
+  NormalizedBlock,
+  NormalizedDocument,
+  RawDeltaEntry,
+  RenderMarkdownOptions,
+} from "./adapters/types.js";
 export { PlaywrightLoginProvider } from "./auth/playwright-login-provider.js";
 export {
   buildCookieHeader,
@@ -46,6 +72,19 @@ export {
   resolveRuntimeConfig,
   type RuntimeConfig,
 } from "./config/runtime.js";
+export {
+  foldDocumentDeltas,
+  type DeltaOperationEnvelope,
+  type DeltaOperationValue,
+  type FoldDeltasInput,
+  type FoldDeltasResult,
+} from "./doc/delta-folder.js";
+export {
+  readDocumentNode,
+  type ReadDocumentNodeOptions,
+  type ReadDocumentNodeResult,
+} from "./doc/http-reader.js";
+export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
 export { SecretRedactor } from "./security/redaction.js";
 export {
   CHROME_USER_AGENT,

@@ -1,0 +1,312 @@
+import type { JsonMlElement, RawDeltaEntry } from "../adapters/types.js";
+
+/**
+ * 协同增量（Delta）折叠与权威修订版本（Revision）计算：
+ * 支持将 POST /api/document/data 的 deltas.list 与 GET /api/collab/v2/getDeltasWithVersion
+ * 的未合并增量按 version 去重并升序折叠到 JSONML body 树上。
+ *
+ * 支持的核心操作码（rt === "body"）：
+ * - t=1: 插入节点（n）或按偏移插入文本（o + txt）
+ * - t=6: 删除节点
+ * - t=7: 删除文本字符（o + txt）
+ * - t=9: 更新/移除节点属性（pr / ppr）
+ */
+
+export interface DeltaOperationValue {
+  t: number;
+  p?: number[];
+  n?: unknown;
+  o?: number;
+  txt?: string;
+  pr?: Record<string, unknown>;
+  ppr?: Record<string, unknown>;
+  v?: number;
+  rt?: string;
+}
+
+export interface DeltaOperationEnvelope {
+  targetId?: string;
+  targetType?: string;
+  value?: DeltaOperationValue;
+  version?: number;
+}
+
+export interface FoldDeltasInput {
+  body: JsonMlElement;
+  baseVersion: number;
+  mainPartId: string;
+  inlineDeltas?: readonly RawDeltaEntry[];
+  remoteDeltas?: readonly RawDeltaEntry[];
+}
+
+export interface FoldDeltasResult {
+  body: JsonMlElement;
+  revision: number;
+  appliedDeltaCount: number;
+}
+
+function deepClone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isElement(value: unknown): value is JsonMlElement {
+  return Array.isArray(value) && typeof value[0] === "string";
+}
+
+function getChildrenStart(element: JsonMlElement): number {
+  return isPlainObject(element[1]) ? 2 : 1;
+}
+
+function resolveElementAtPath(
+  root: JsonMlElement,
+  path: readonly number[],
+): JsonMlElement | undefined {
+  let current: unknown = root;
+  for (const childIdx of path) {
+    if (!isElement(current)) {
+      return undefined;
+    }
+    const rawIdx = getChildrenStart(current) + childIdx;
+    if (rawIdx < getChildrenStart(current) || rawIdx >= current.length) {
+      return undefined;
+    }
+    current = current[rawIdx];
+  }
+  return isElement(current) ? current : undefined;
+}
+
+function resolveParentAndRawIndex(
+  root: JsonMlElement,
+  path: readonly number[],
+): { parent: JsonMlElement; rawIndex: number; childrenStart: number } | undefined {
+  if (path.length === 0) {
+    return undefined;
+  }
+  const parent = resolveElementAtPath(root, path.slice(0, -1));
+  if (!parent) {
+    return undefined;
+  }
+  const childIdx = path[path.length - 1];
+  if (typeof childIdx !== "number" || !Number.isInteger(childIdx) || childIdx < 0) {
+    return undefined;
+  }
+  const childrenStart = getChildrenStart(parent);
+  return {
+    parent,
+    rawIndex: childrenStart + childIdx,
+    childrenStart,
+  };
+}
+
+function deleteTextAtOffset(source: string, offset: number, txt: string): string {
+  if (offset < 0 || offset > source.length || txt.length === 0) {
+    return source;
+  }
+  const deleteLen = txt.length;
+  return source.slice(0, offset) + source.slice(offset + deleteLen);
+}
+
+function insertTextAtOffset(source: string, offset: number, txt: string): string {
+  const clamped = Math.max(0, Math.min(offset, source.length));
+  return source.slice(0, clamped) + txt + source.slice(clamped);
+}
+
+function applySingleOperation(
+  root: JsonMlElement,
+  opValue: DeltaOperationValue,
+): void {
+  if (opValue.rt && opValue.rt !== "body") {
+    return;
+  }
+
+  const opPath = Array.isArray(opValue.p) ? opValue.p : [];
+
+  switch (opValue.t) {
+    case 1: {
+      // 插入节点（规范形式：n 存在）
+      if (opValue.n !== undefined) {
+        const located = resolveParentAndRawIndex(root, opPath);
+        if (!located) {
+          return;
+        }
+        const insertAt = Math.max(
+          located.childrenStart,
+          Math.min(located.rawIndex, located.parent.length),
+        );
+        located.parent.splice(insertAt, 0, deepClone(opValue.n));
+        return;
+      }
+
+      // 兼容文本插入形态（o + txt）
+      if (typeof opValue.o === "number" && typeof opValue.txt === "string") {
+        const located = resolveParentAndRawIndex(root, opPath);
+        if (!located || located.rawIndex >= located.parent.length) {
+          return;
+        }
+        const target = located.parent[located.rawIndex];
+        if (typeof target === "string") {
+          located.parent[located.rawIndex] = insertTextAtOffset(
+            target,
+            opValue.o,
+            opValue.txt,
+          );
+        } else if (isElement(target)) {
+          const textIdx = getChildrenStart(target);
+          if (typeof target[textIdx] === "string") {
+            target[textIdx] = insertTextAtOffset(
+              target[textIdx] as string,
+              opValue.o,
+              opValue.txt,
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    case 6: {
+      // 删除节点
+      const located = resolveParentAndRawIndex(root, opPath);
+      if (!located) {
+        return;
+      }
+      if (
+        located.rawIndex >= located.childrenStart &&
+        located.rawIndex < located.parent.length
+      ) {
+        located.parent.splice(located.rawIndex, 1);
+      }
+      return;
+    }
+
+    case 7: {
+      // 删除文本字符
+      if (typeof opValue.o !== "number" || typeof opValue.txt !== "string") {
+        return;
+      }
+      const located = resolveParentAndRawIndex(root, opPath);
+      if (!located || located.rawIndex >= located.parent.length) {
+        return;
+      }
+      const target = located.parent[located.rawIndex];
+      if (typeof target === "string") {
+        located.parent[located.rawIndex] = deleteTextAtOffset(
+          target,
+          opValue.o,
+          opValue.txt,
+        );
+      } else if (isElement(target)) {
+        const textIdx = getChildrenStart(target);
+        if (typeof target[textIdx] === "string") {
+          target[textIdx] = deleteTextAtOffset(
+            target[textIdx] as string,
+            opValue.o,
+            opValue.txt,
+          );
+        }
+      }
+      return;
+    }
+
+    case 9: {
+      // 更新/移除节点属性
+      const target = resolveElementAtPath(root, opPath);
+      if (!target) {
+        return;
+      }
+      if (!isPlainObject(target[1])) {
+        target.splice(1, 0, {});
+      }
+      const attrs = target[1] as Record<string, unknown>;
+      const nextProps = isPlainObject(opValue.pr) ? opValue.pr : {};
+      const prevProps = isPlainObject(opValue.ppr) ? opValue.ppr : {};
+
+      // 若属性出现在 ppr 但未出现在 pr，视为属性移除
+      for (const prevKey of Object.keys(prevProps)) {
+        if (!(prevKey in nextProps)) {
+          delete attrs[prevKey];
+        }
+      }
+
+      for (const [key, value] of Object.entries(nextProps)) {
+        if (value === null || value === undefined) {
+          delete attrs[key];
+        } else {
+          attrs[key] = deepClone(value);
+        }
+      }
+      return;
+    }
+
+    default:
+      return;
+  }
+}
+
+function parseDeltaOperations(rawOperations: string | unknown[]): DeltaOperationEnvelope[] {
+  if (Array.isArray(rawOperations)) {
+    return rawOperations as DeltaOperationEnvelope[];
+  }
+  if (typeof rawOperations === "string" && rawOperations.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(rawOperations) as unknown;
+      return Array.isArray(parsed) ? (parsed as DeltaOperationEnvelope[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export function foldDocumentDeltas(input: FoldDeltasInput): FoldDeltasResult {
+  const clonedBody = deepClone(input.body);
+  const byVersion = new Map<number, RawDeltaEntry>();
+
+  for (const delta of input.inlineDeltas ?? []) {
+    if (
+      typeof delta?.version === "number" &&
+      Number.isFinite(delta.version) &&
+      delta.version > input.baseVersion
+    ) {
+      byVersion.set(delta.version, delta);
+    }
+  }
+  for (const delta of input.remoteDeltas ?? []) {
+    if (
+      typeof delta?.version === "number" &&
+      Number.isFinite(delta.version) &&
+      delta.version > input.baseVersion
+    ) {
+      byVersion.set(delta.version, delta);
+    }
+  }
+
+  const ordered = [...byVersion.values()].sort((a, b) => a.version - b.version);
+
+  for (const delta of ordered) {
+    const envelopes = parseDeltaOperations(delta.operations);
+    for (const envelope of envelopes) {
+      if (envelope?.targetId && envelope.targetId !== input.mainPartId) {
+        continue;
+      }
+      if (envelope?.value && typeof envelope.value.t === "number") {
+        applySingleOperation(clonedBody, envelope.value);
+      }
+    }
+  }
+
+  const revision = ordered.reduce(
+    (max, item) => Math.max(max, item.version),
+    input.baseVersion,
+  );
+
+  return {
+    body: clonedBody,
+    revision,
+    appliedDeltaCount: ordered.length,
+  };
+}

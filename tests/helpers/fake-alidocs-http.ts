@@ -3,13 +3,18 @@ import type { AddressInfo } from "node:net";
 
 /**
  * 内存级 Fake 钉钉文档 HTTP 服务端（测试接缝 1）：
- * 供 auth status 探活测试真实走完 Node.js fetch -> HTTP Header 构造 -> 响应解析全链路。
+ * 支持 auth status 探活以及文档读取三段纯 HTTP 链路：
+ * 1. GET /i/nodes/<nodeId>
+ * 2. POST /api/document/data
+ * 3. GET /api/collab/v2/getDeltasWithVersion
+ * 同时暴露底层 http.Server，方便下游票据 #4–#6 挂载 WebSocket /ws/editing/v3.2。
  */
 
 export interface CapturedRequest {
   method: string;
   url: string;
   headers: http.IncomingHttpHeaders;
+  body?: string;
 }
 
 export type LoginStatusBehavior =
@@ -25,11 +30,89 @@ export type LoginStatusBehavior =
       padPrefixLength?: number;
     };
 
+export interface FakeDeltaRecord {
+  version: number;
+  operations: string | unknown[];
+}
+
+export interface FakeDocumentConfig {
+  nodeId: string;
+  dentryKey?: string;
+  docKey?: string;
+  title?: string;
+  accessToken?: string;
+  baseVersion?: number;
+  /** checkpoint.content 对应的明文包对象或原始字符串 */
+  packageContent: Record<string, unknown> | string;
+  /** POST /api/document/data 中直接返回的 documentContent.deltas.list */
+  inlineDeltas?: FakeDeltaRecord[];
+  /** GET /api/collab/v2/getDeltasWithVersion 返回的未合并增量 */
+  collabDeltas?: FakeDeltaRecord[];
+  fileMetaType?: number;
+  gmtModified?: number;
+  /** HTML 中是否以转义 JSON 形式嵌入 dentryKey/docKey */
+  escapedHtmlJson?: boolean;
+  /** 覆盖特定阶段响应行为（如模拟 302 跳登录、401 或 500 回显凭据） */
+  nodePageBehavior?:
+    | { kind: "ok" }
+    | { kind: "redirect_login"; location: string }
+    | { kind: "status"; status: number; body?: string };
+  documentDataBehavior?:
+    | { kind: "ok" }
+    | { kind: "unauthorized"; status?: 401 | 403 }
+    | { kind: "error"; status: number; body: string };
+  collabDeltasBehavior?:
+    | { kind: "ok" }
+    | { kind: "unauthorized"; status?: 401 | 403 }
+    | { kind: "error"; status: number; body: string };
+}
+
 export interface FakeAlidocsHttpServer {
   baseUrl: string;
+  server: http.Server;
   requests: CapturedRequest[];
   setLoginStatusBehavior(behavior: LoginStatusBehavior): void;
+  setDocument(doc: FakeDocumentConfig): void;
+  getDocument(nodeId: string): FakeDocumentConfig | undefined;
+  clearRequests(): void;
   close(): Promise<void>;
+}
+
+export function buildAdocPackage(
+  blocks: unknown[],
+  options: {
+    mainPartId?: string;
+    partType?: string;
+    sectPr?: Record<string, unknown>;
+  } = {},
+): Record<string, unknown> {
+  const mainPartId =
+    options.mainPartId ?? "00000000-0000-0000-0000-000000000001";
+  const partType = options.partType ?? "application/x-alidocs-word";
+  return {
+    version: 1,
+    type: "application/x-alidocs-package",
+    main: mainPartId,
+    parts: {
+      [mainPartId]: {
+        type: partType,
+        data: {
+          body: ["root", { sectPr: options.sectPr ?? {} }, ...blocks],
+        },
+      },
+    },
+  };
+}
+
+function readRequestBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
 }
 
 export async function startFakeAlidocsHttpServer(
@@ -37,15 +120,49 @@ export async function startFakeAlidocsHttpServer(
 ): Promise<FakeAlidocsHttpServer> {
   let behavior = initialBehavior;
   const requests: CapturedRequest[] = [];
+  const documentsByNodeId = new Map<string, FakeDocumentConfig>();
+  const documentsByDentryKey = new Map<string, FakeDocumentConfig>();
+  const documentsByDocKey = new Map<string, FakeDocumentConfig>();
 
-  const server = http.createServer((req, res) => {
+  const registerDocument = (doc: FakeDocumentConfig): void => {
+    const dentryKey = doc.dentryKey ?? `dentry_${doc.nodeId}`;
+    const docKey = doc.docKey ?? `doc_${doc.nodeId}`;
+    const normalized: FakeDocumentConfig = {
+      ...doc,
+      dentryKey,
+      docKey,
+      title: doc.title ?? "测试文档",
+      accessToken: doc.accessToken ?? `FAKE_ACCESS_TOKEN_${doc.nodeId}`,
+      baseVersion: doc.baseVersion ?? 1,
+      inlineDeltas: doc.inlineDeltas ?? [],
+      collabDeltas: doc.collabDeltas ?? [],
+      fileMetaType: doc.fileMetaType ?? 0,
+      gmtModified: doc.gmtModified ?? 1796183358000,
+    };
+    documentsByNodeId.set(normalized.nodeId, normalized);
+    documentsByDentryKey.set(dentryKey, normalized);
+    documentsByDocKey.set(docKey, normalized);
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const rawUrl = req.url ?? "/";
+    const body =
+      method === "POST" || method === "PUT" || method === "PATCH"
+        ? await readRequestBody(req)
+        : undefined;
+
     requests.push({
-      method: req.method ?? "GET",
-      url: req.url ?? "/",
+      method,
+      url: rawUrl,
       headers: req.headers,
+      ...(body !== undefined ? { body } : {}),
     });
 
-    if (req.method === "GET" && req.url?.startsWith("/i/api/login/status")) {
+    const parsedUrl = new URL(rawUrl, "http://127.0.0.1");
+
+    // 1. 登录状态探针
+    if (method === "GET" && parsedUrl.pathname === "/i/api/login/status") {
       switch (behavior.kind) {
         case "valid": {
           res.writeHead(200, { "content-type": "application/json" });
@@ -107,6 +224,224 @@ export async function startFakeAlidocsHttpServer(
       }
     }
 
+    // 2. 文档节点 HTML 壳页：GET /i/nodes/:nodeId
+    const nodeMatch = /^\/i\/nodes\/([^/]+)\/?$/.exec(parsedUrl.pathname);
+    if (method === "GET" && nodeMatch?.[1]) {
+      const nodeId = decodeURIComponent(nodeMatch[1]);
+      const doc = documentsByNodeId.get(nodeId);
+      if (!doc) {
+        res.writeHead(404, { "content-type": "text/html" });
+        res.end("<html><body>Not Found</body></html>");
+        return;
+      }
+
+      if (doc.nodePageBehavior?.kind === "redirect_login") {
+        res.writeHead(302, {
+          location: doc.nodePageBehavior.location,
+          "content-type": "text/html",
+        });
+        res.end("Found. Redirecting to login...");
+        return;
+      }
+      if (doc.nodePageBehavior?.kind === "status") {
+        res.writeHead(doc.nodePageBehavior.status, {
+          "content-type": "text/html",
+        });
+        res.end(doc.nodePageBehavior.body ?? "error");
+        return;
+      }
+
+      const dentryKey = doc.dentryKey ?? nodeId;
+      const docKey = doc.docKey ?? `doc_${nodeId}`;
+      const payloadFragment = doc.escapedHtmlJson
+        ? `\\"dentryKey\\":\\"${dentryKey}\\",\\"docKey\\":\\"${docKey}\\"`
+        : `"dentryKey":"${dentryKey}","docKey":"${docKey}"`;
+
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        `<!doctype html><html><body><script>window.mainsite_server_content = {${payloadFragment}};</script></body></html>`,
+      );
+      return;
+    }
+
+    // 3. 文档数据与 checkpoint：POST /api/document/data
+    if (method === "POST" && parsedUrl.pathname === "/api/document/data") {
+      const dentryKeyHeader = String(req.headers["a-dentry-key"] ?? "");
+      const doc =
+        documentsByDentryKey.get(dentryKeyHeader) ??
+        documentsByNodeId.get(dentryKeyHeader);
+      if (!doc) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: 404,
+            isSuccess: false,
+            message: "document not found",
+          }),
+        );
+        return;
+      }
+
+      if (doc.documentDataBehavior?.kind === "unauthorized") {
+        const status = doc.documentDataBehavior.status ?? 401;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status,
+            isSuccess: false,
+            code: "52600001",
+            message: "unauthorized",
+          }),
+        );
+        return;
+      }
+      if (doc.documentDataBehavior?.kind === "error") {
+        res.writeHead(doc.documentDataBehavior.status, {
+          "content-type": "text/plain",
+        });
+        res.end(doc.documentDataBehavior.body);
+        return;
+      }
+
+      const contentStr =
+        typeof doc.packageContent === "string"
+          ? doc.packageContent
+          : JSON.stringify(doc.packageContent);
+
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: 200,
+          isSuccess: true,
+          data: {
+            accessToken: doc.accessToken,
+            dataLoadStrategy: {},
+            documentContent: {
+              checkpoint: {
+                cpOssSize: 0,
+                ossKey: `oss/${doc.docKey}`,
+                baseVersion: doc.baseVersion ?? 1,
+                gmtCreate: doc.gmtModified ?? 1796183358000,
+                content: contentStr,
+              },
+              deltas: {
+                limit: 500,
+                list: (doc.inlineDeltas ?? []).map((delta) => ({
+                  version: delta.version,
+                  operations:
+                    typeof delta.operations === "string"
+                      ? delta.operations
+                      : JSON.stringify(delta.operations),
+                })),
+              },
+              containsRollbackPoint: false,
+            },
+            fileMetaInfo: {
+              name: doc.title,
+              fileKey: doc.dentryKey,
+              docKey: doc.docKey,
+              dentryUuid: doc.nodeId,
+              type: doc.fileMetaType ?? 0,
+              gmtCreate: doc.gmtModified ?? 1796183358000,
+              gmtModified: doc.gmtModified ?? 1796183358000,
+              spaceType: "orgBizMeta",
+              commentsCount: 0,
+              extMeta: {
+                otAlg: "aggregation:1.0",
+              },
+            },
+            userInfo: {
+              accessToken: doc.accessToken,
+              isVisitor: false,
+              user: { uid: 1001, nick: "Tester" },
+            },
+          },
+        }),
+      );
+      return;
+    }
+
+    // 4. 协同增量拉取：GET /api/collab/v2/getDeltasWithVersion
+    if (
+      method === "GET" &&
+      parsedUrl.pathname === "/api/collab/v2/getDeltasWithVersion"
+    ) {
+      const docKeyHeader = String(req.headers["a-doc-key"] ?? "");
+      const tokenHeader = String(req.headers["a-token"] ?? "");
+      const doc = documentsByDocKey.get(docKeyHeader);
+
+      if (!doc) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: 404,
+            isSuccess: false,
+            message: "collab doc not found",
+          }),
+        );
+        return;
+      }
+
+      if (doc.collabDeltasBehavior?.kind === "unauthorized") {
+        const status = doc.collabDeltasBehavior.status ?? 401;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status,
+            isSuccess: false,
+            message: "unauthorized",
+          }),
+        );
+        return;
+      }
+      if (doc.collabDeltasBehavior?.kind === "error") {
+        res.writeHead(doc.collabDeltasBehavior.status, {
+          "content-type": "text/plain",
+        });
+        res.end(doc.collabDeltasBehavior.body);
+        return;
+      }
+
+      if (doc.accessToken && tokenHeader !== doc.accessToken) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: 401,
+            isSuccess: false,
+            message: "invalid access token",
+          }),
+        );
+        return;
+      }
+
+      const sinceVersion = Number(parsedUrl.searchParams.get("version") ?? "0");
+      const limit = Number(parsedUrl.searchParams.get("limit") ?? "500");
+      const list = (doc.collabDeltas ?? [])
+        .filter((d) => d.version > sinceVersion)
+        .sort((a, b) => a.version - b.version)
+        .slice(0, limit)
+        .map((delta) => ({
+          version: delta.version,
+          operations:
+            typeof delta.operations === "string"
+              ? delta.operations
+              : JSON.stringify(delta.operations),
+        }));
+
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: 200,
+          isSuccess: true,
+          data: {
+            limit,
+            list,
+          },
+        }),
+      );
+      return;
+    }
+
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ status: 404, message: "not found" }));
   });
@@ -121,9 +456,19 @@ export async function startFakeAlidocsHttpServer(
 
   return {
     baseUrl,
+    server,
     requests,
     setLoginStatusBehavior(next) {
       behavior = next;
+    },
+    setDocument(doc) {
+      registerDocument(doc);
+    },
+    getDocument(nodeId) {
+      return documentsByNodeId.get(nodeId);
+    },
+    clearRequests() {
+      requests.length = 0;
     },
     close() {
       return new Promise<void>((resolve, reject) => {
