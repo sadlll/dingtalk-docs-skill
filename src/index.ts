@@ -92,6 +92,8 @@ export {
 export {
   appendUpdateModeHandler,
   createDefaultUpdateModeRegistry,
+  replaceModeHandler,
+  replaceUpdateModeHandler,
   UpdateModeRegistry,
 } from "./doc/modes/index.js";
 export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
