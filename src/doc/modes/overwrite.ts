@@ -1,8 +1,4 @@
-import {
-  getElementChildren,
-  normalizeAdocBody,
-} from "../../adapters/adoc/index.js";
-import { markdownToAdocBlocks } from "../../adapters/adoc/markdown-to-jsonml.js";
+import { getElementChildren } from "../../adapters/adoc/normalize.js";
 import { CliError } from "../../cli/errors.js";
 import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import type {
@@ -12,6 +8,10 @@ import type {
   UpdateRiskSummary,
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
+import {
+  parseNonEmptyAdocMarkdown,
+  verifyAddedBlocksInReadBack,
+} from "./shared.js";
 
 export interface AffectedOpaqueBlockSummary {
   blockId: string;
@@ -34,26 +34,23 @@ export interface OverwriteRiskSummary extends UpdateRiskSummary {
  * 3. 从后向前依次通过 t=6 删除全部既有顶层子节点，再从索引 0 起通过 t=1 写入新 Markdown 转换块
  * 4. 写后纯 HTTP 回读校验确认旧块已彻底清除且新块顺序与内容完全一致
  */
-export const overwriteModeHandler: UpdateModeHandler = {
+export const overwriteUpdateModeHandler: UpdateModeHandler = {
   mode: "overwrite",
 
   plan(context: UpdatePlanContext): UpdatePlan {
     const { nodeId, current, markdownContent, force, generateUuid } = context;
 
-    if (markdownContent.trim().length === 0) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
+    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+      markdownContent,
+      mainPartId: current.document.mainPartId,
+      rawContentType: current.document.rawContentType,
+      startIndex: 0,
+      emptyContentMessage:
         "overwrite 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
-      );
-    }
-
-    const newNodes = markdownToAdocBlocks(markdownContent, { generateUuid });
-    if (newNodes.length === 0) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
+      emptyParsedMessage:
         "未能从输入内容解析出任何可写入的文字文档块，请检查 Markdown 内容。",
-      );
-    }
+      generateUuid,
+    });
 
     const existingBlocks = current.document.blocks;
     const rawChildren = getElementChildren(current.document.body);
@@ -67,11 +64,6 @@ export const overwriteModeHandler: UpdateModeHandler = {
         ...(blk.opaqueReason ? { reason: blk.opaqueReason } : {}),
       }));
     const affectsOpaqueBlocks = affectedOpaqueBlocks.length > 0;
-
-    const normalizedNew = normalizeAdocBody(["root", { sectPr: {} }, ...newNodes], {
-      mainPartId: current.document.mainPartId,
-      rawContentType: current.document.rawContentType,
-    });
 
     const operations: CollabOperationEnvelope[] = [];
 
@@ -108,9 +100,6 @@ export const overwriteModeHandler: UpdateModeHandler = {
     }
 
     const existingPreviews = existingBlocks.map((blk) => toBlockPreview(blk));
-    const addedBlocks = normalizedNew.blocks.map((blk, i) =>
-      toBlockPreview(blk, i),
-    );
 
     const riskLevel: "low" | "medium" | "high" = affectsOpaqueBlocks
       ? "high"
@@ -181,41 +170,20 @@ export const overwriteModeHandler: UpdateModeHandler = {
           }
         }
 
-        let matchedBlockCount = 0;
-        for (let i = 0; i < addedBlocks.length; i += 1) {
-          const expected = addedBlocks[i]!;
-          const actual = actualBlocks[i];
-          if (!actual) {
-            reasons.push(
-              `回读文档缺少第 ${i} 位新文档块 uuid=${expected.blockId}`,
-            );
-            continue;
-          }
-          if (actual.blockId !== expected.blockId) {
-            reasons.push(
-              `第 ${i} 位文档块 uuid 不匹配（预期 ${expected.blockId}，实际 ${actual.blockId}）`,
-            );
-            continue;
-          }
-          if (actual.type !== expected.type) {
-            reasons.push(
-              `新文档块 uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${actual.type}）`,
-            );
-            continue;
-          }
-          if (actual.text !== expected.text) {
-            reasons.push(
-              `新文档块 uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`,
-            );
-            continue;
-          }
-          matchedBlockCount += 1;
-        }
+        const addedCheck = verifyAddedBlocksInReadBack({
+          readBackBlocks: actualBlocks,
+          addedBlocks,
+          blockLabel: "新文档块",
+          exactPosition: true,
+        });
+        reasons.push(...addedCheck.reasons);
 
         return {
-          ok: reasons.length === 0 && matchedBlockCount === addedBlocks.length,
+          ok:
+            reasons.length === 0 &&
+            addedCheck.matchedBlockCount === addedBlocks.length,
           checkedBlockIds,
-          matchedBlockCount,
+          matchedBlockCount: addedCheck.matchedBlockCount,
           reasons,
         };
       },
@@ -229,5 +197,3 @@ export const overwriteModeHandler: UpdateModeHandler = {
     };
   },
 };
-
-export const overwriteUpdateModeHandler: UpdateModeHandler = overwriteModeHandler;

@@ -49,6 +49,12 @@ export interface FakeDocumentConfig {
   /** GET /api/collab/v2/getDeltasWithVersion 返回的未合并增量 */
   collabDeltas?: FakeDeltaRecord[];
   fileMetaType?: number;
+  fileMetaContentType?: string;
+  fileMetaExtension?: string;
+  /** HTML 页面内嵌的 contentType 或 extension 提示（如 axls / able / amind） */
+  htmlContentType?: string;
+  /** 是否省略 documentContent.checkpoint 字段（模拟非 adoc 节点返回无 checkpoint 响应） */
+  omitCheckpoint?: boolean;
   gmtModified?: number;
   /** HTML 中是否以转义 JSON 形式嵌入 dentryKey/docKey */
   escapedHtmlJson?: boolean;
@@ -253,9 +259,14 @@ export async function startFakeAlidocsHttpServer(
 
       const dentryKey = doc.dentryKey ?? nodeId;
       const docKey = doc.docKey ?? `doc_${nodeId}`;
+      const extraHtmlField = doc.htmlContentType
+        ? doc.escapedHtmlJson
+          ? `,\\"contentType\\":\\"${doc.htmlContentType}\\"`
+          : `,"contentType":"${doc.htmlContentType}"`
+        : "";
       const payloadFragment = doc.escapedHtmlJson
-        ? `\\"dentryKey\\":\\"${dentryKey}\\",\\"docKey\\":\\"${docKey}\\"`
-        : `"dentryKey":"${dentryKey}","docKey":"${docKey}"`;
+        ? `\\"dentryKey\\":\\"${dentryKey}\\",\\"docKey\\":\\"${docKey}\\"${extraHtmlField}`
+        : `"dentryKey":"${dentryKey}","docKey":"${docKey}"${extraHtmlField}`;
 
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(
@@ -317,13 +328,17 @@ export async function startFakeAlidocsHttpServer(
             accessToken: doc.accessToken,
             dataLoadStrategy: {},
             documentContent: {
-              checkpoint: {
-                cpOssSize: 0,
-                ossKey: `oss/${doc.docKey}`,
-                baseVersion: doc.baseVersion ?? 1,
-                gmtCreate: doc.gmtModified ?? 1796183358000,
-                content: contentStr,
-              },
+              ...(doc.omitCheckpoint
+                ? {}
+                : {
+                    checkpoint: {
+                      cpOssSize: 0,
+                      ossKey: `oss/${doc.docKey}`,
+                      baseVersion: doc.baseVersion ?? 1,
+                      gmtCreate: doc.gmtModified ?? 1796183358000,
+                      content: contentStr,
+                    },
+                  }),
               deltas: {
                 limit: 500,
                 list: (doc.inlineDeltas ?? []).map((delta) => ({
@@ -342,6 +357,12 @@ export async function startFakeAlidocsHttpServer(
               docKey: doc.docKey,
               dentryUuid: doc.nodeId,
               type: doc.fileMetaType ?? 0,
+              ...(doc.fileMetaContentType
+                ? { contentType: doc.fileMetaContentType }
+                : {}),
+              ...(doc.fileMetaExtension
+                ? { extension: doc.fileMetaExtension }
+                : {}),
               gmtCreate: doc.gmtModified ?? 1796183358000,
               gmtModified: doc.gmtModified ?? 1796183358000,
               spaceType: "orgBizMeta",

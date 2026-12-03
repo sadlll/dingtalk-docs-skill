@@ -26,7 +26,13 @@ import {
  * 8. 写后自动纯 HTTP 回读校验，确认 revision 递增且写入内容真实落地，否则返回 WRITE_VERIFICATION_FAILED
  */
 
-export type UpdateMode = "append" | "replace" | "overwrite";
+export const VALID_UPDATE_MODES = ["append", "replace", "overwrite"] as const;
+
+export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
+
+export function isUpdateMode(value: string): value is UpdateMode {
+  return (VALID_UPDATE_MODES as readonly string[]).includes(value);
+}
 
 export interface BlockPreview {
   index?: number;
@@ -114,7 +120,7 @@ export class UpdateModeRegistry {
   }
 
   public getOrThrow(mode: string): UpdateModeHandler {
-    const handler = this.handlers.get(mode as UpdateMode);
+    const handler = isUpdateMode(mode) ? this.handlers.get(mode) : undefined;
     if (!handler) {
       const supported = this.listModes();
       throw new CliError(
@@ -146,7 +152,7 @@ export function toBlockPreview(
 
 export interface ExecuteDocumentUpdateOptions {
   nodeId: string;
-  mode: string;
+  mode: UpdateMode;
   markdownContent: string;
   expectedRevision?: number;
   dryRun: boolean;
@@ -156,7 +162,8 @@ export interface ExecuteDocumentUpdateOptions {
   match?: string;
   httpClient: DingTalkHttpClient;
   adapterRegistry?: ContentAdapterRegistry;
-  modeRegistry: UpdateModeRegistry;
+  /** 可选：测试或调用方覆写模式处理器注册表；省略时通过命中的 ContentAdapter.planUpdate 调度 */
+  modeRegistry?: UpdateModeRegistry;
   wsTimeoutMs?: number;
   WebSocketImpl?: typeof WebSocket;
   generateUuid?: () => string;
@@ -189,10 +196,12 @@ export async function executeDocumentUpdate(
     generateUuid,
   } = options;
 
-  // 0. 校验模式处理器是否存在（尽早暴露无效 --mode）
-  const handler = modeRegistry.getOrThrow(mode);
+  // 0. 若显式传入自定义 modeRegistry，先校验模式处理器是否存在（尽早暴露无效 --mode）
+  if (modeRegistry) {
+    modeRegistry.getOrThrow(mode);
+  }
 
-  // 1. 纯 HTTP 读取最新文档节点与权威修订版本（Revision）
+  // 1. 纯 HTTP 读取最新文档节点与权威修订版本（Revision），并解析对应内容适配器
   const current = await readDocumentNode({
     nodeId,
     httpClient,
@@ -217,8 +226,8 @@ export async function executeDocumentUpdate(
     );
   }
 
-  // 3. 调用对应更新模式计算变更计划
-  const plan = handler.plan({
+  // 3. 通过命中的内容适配器（ContentAdapter）计算变更计划，实现读写双向内容类型隔离
+  const planContext: UpdatePlanContext = {
     nodeId,
     current,
     markdownContent,
@@ -227,7 +236,29 @@ export async function executeDocumentUpdate(
     blockId,
     match,
     generateUuid,
-  });
+  };
+
+  let plan: UpdatePlan;
+  if (current.adapter.planUpdate) {
+    plan = current.adapter.planUpdate({
+      ...planContext,
+      mode,
+      modeRegistry,
+    });
+  } else if (modeRegistry) {
+    plan = modeRegistry.getOrThrow(mode).plan(planContext);
+  } else {
+    throw new CliError(
+      "UNSUPPORTED_CONTENT_TYPE",
+      `内容适配器（${current.adapter.id}）不支持文档写入更新操作。`,
+      {
+        nodeId,
+        adapterId: current.adapter.id,
+        contentType: current.document.rawContentType,
+        mode,
+      },
+    );
+  }
 
   // 4. --dry-run 预览：返回完整变更计划，零 WS 建连、零远端变更
   if (dryRun) {

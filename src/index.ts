@@ -21,6 +21,7 @@ export {
 } from "./adapters/registry.js";
 export type {
   AdapterParseInput,
+  AdapterUpdatePlanInput,
   AlidocsPackage,
   AlidocsPackagePart,
   ContentAdapter,
@@ -92,9 +93,7 @@ export {
 export {
   appendUpdateModeHandler,
   createDefaultUpdateModeRegistry,
-  overwriteModeHandler,
   overwriteUpdateModeHandler,
-  replaceModeHandler,
   replaceUpdateModeHandler,
   UpdateModeRegistry,
   type AffectedOpaqueBlockSummary,
@@ -103,7 +102,9 @@ export {
 export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
 export {
   executeDocumentUpdate,
+  isUpdateMode,
   toBlockPreview,
+  VALID_UPDATE_MODES,
   type BlockPreview,
   type ExecuteDocumentUpdateOptions,
   type ExecuteDocumentUpdateResult,
@@ -115,7 +116,12 @@ export {
   type UpdateVerificationContext,
   type UpdateVerificationResult,
 } from "./doc/update-pipeline.js";
-export { SecretRedactor } from "./security/redaction.js";
+export {
+  extractSensitiveCookieValues,
+  SecretRedactor,
+  type CookieNameValue,
+} from "./security/redaction.js";
+export { isPlainObject } from "./utils/guards.js";
 export {
   runLiveSmoke,
   type LiveSmokeOptions,

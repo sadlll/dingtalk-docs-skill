@@ -895,4 +895,201 @@ describe("dtdoc doc read 纯 HTTP 文字文档读取", () => {
       expect(okCombined).not.toContain(secret);
     }
   });
+
+  it("协同增量 operations 为非法 JSON 或非数组时返回 PROTOCOL_ERROR，绝不静默跳过并推进 revision", async () => {
+    const server = await startFakeAlidocsHttpServer();
+    activeServers.push(server);
+
+    const env = {
+      DTDOC_SESSION_PATH: createTempSessionPath(),
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DINGTALK_COOKIE: "doc_atoken=MALFORMED_DELTA_SECRET_1234; XSRF-TOKEN=XSRF_1234",
+    };
+
+    // 1. operations JSON 语法损坏
+    const corruptJsonNodeId = "nodeMalformedDeltaJson01";
+    server.setDocument({
+      nodeId: corruptJsonNodeId,
+      title: "损坏增量 JSON 文档",
+      baseVersion: 2,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "初始段落"]],
+        ],
+      ]),
+      collabDeltas: [
+        {
+          version: 3,
+          operations: "{invalid-json-operations",
+        },
+      ],
+    });
+
+    const badJsonRes = await runCli(["doc", "read", corruptJsonNodeId], { env });
+    expect(badJsonRes.exitCode).toBe(6);
+    expect(JSON.parse(badJsonRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.read",
+      errorCode: "PROTOCOL_ERROR",
+      details: {
+        deltaVersion: 3,
+      },
+    });
+
+    // 2. operations 为合法 JSON 但不是数组（如对象）
+    const nonArrayNodeId = "nodeMalformedDeltaObj02";
+    server.setDocument({
+      nodeId: nonArrayNodeId,
+      title: "非数组增量文档",
+      baseVersion: 2,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "初始段落"]],
+        ],
+      ]),
+      inlineDeltas: [
+        {
+          version: 4,
+          operations: '{"not":"an-array"}',
+        },
+      ],
+    });
+
+    const nonArrayRes = await runCli(["doc", "read", nonArrayNodeId], { env });
+    expect(nonArrayRes.exitCode).toBe(6);
+    expect(JSON.parse(nonArrayRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.read",
+      errorCode: "PROTOCOL_ERROR",
+      details: {
+        deltaVersion: 4,
+      },
+    });
+  });
+
+  it("非 adoc 节点在 HTML 暴露非 adoc 类型、/api/document/data 返回非 JSON 或 checkpoint 为非 JSON 表格载荷时，优先返回 UNSUPPORTED_CONTENT_TYPE", async () => {
+    const server = await startFakeAlidocsHttpServer();
+    activeServers.push(server);
+
+    const env = {
+      DTDOC_SESSION_PATH: createTempSessionPath(),
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DINGTALK_COOKIE: "doc_atoken=NON_ADOC_DETECT_SECRET_1234; XSRF-TOKEN=XSRF_1234",
+    };
+
+    // 1. HTML 明确标注 contentType="axls"，且 /api/document/data 对表格节点返回 400 错误
+    const axlsHtmlNodeId = "nodeAxlsHtmlError01";
+    server.setDocument({
+      nodeId: axlsHtmlNodeId,
+      title: "季度营收电子表格",
+      htmlContentType: "axls",
+      packageContent: "NOT_JSON_SPREADSHEET_PAYLOAD",
+      documentDataBehavior: {
+        kind: "error",
+        status: 400,
+        body: "unsupported doc app for axls",
+      },
+    });
+    const axlsHtmlRes = await runCli(["doc", "read", axlsHtmlNodeId], { env });
+    expect(axlsHtmlRes.exitCode).toBe(5);
+    expect(JSON.parse(axlsHtmlRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.read",
+      errorCode: "UNSUPPORTED_CONTENT_TYPE",
+      details: {
+        contentType: "axls",
+      },
+    });
+
+    // 2. fileMetaInfo 标注 able / 非零 type，且 checkpoint.content 为非 JSON 原始载荷
+    const ableBinaryNodeId = "nodeAbleNonJson02";
+    server.setDocument({
+      nodeId: ableBinaryNodeId,
+      title: "项目多维表",
+      fileMetaType: 3,
+      fileMetaExtension: "able",
+      packageContent: "BINARY_OR_NON_JSON_TABLE_CHECKPOINT_DATA",
+    });
+    const ableRes = await runCli(["doc", "read", ableBinaryNodeId], { env });
+    expect(ableRes.exitCode).toBe(5);
+    expect(JSON.parse(ableRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.read",
+      errorCode: "UNSUPPORTED_CONTENT_TYPE",
+      details: {
+        contentType: "able",
+        fileMetaType: 3,
+      },
+    });
+
+    // 3. 仅有 fileMetaInfo.type !== 0（无 extension/contentType），且 checkpoint.content 为非 JSON 载荷
+    const rawTypeOnlyNodeId = "nodeNonZeroFileMetaType03";
+    server.setDocument({
+      nodeId: rawTypeOnlyNodeId,
+      title: "未知非文字文档",
+      fileMetaType: 5,
+      packageContent: "RAW_NON_JSON_PAYLOAD",
+    });
+    const rawTypeRes = await runCli(["doc", "read", rawTypeOnlyNodeId], { env });
+    expect(rawTypeRes.exitCode).toBe(5);
+    expect(JSON.parse(rawTypeRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.read",
+      errorCode: "UNSUPPORTED_CONTENT_TYPE",
+      details: {
+        contentType: "fileMetaInfo.type:5",
+        fileMetaType: 5,
+      },
+    });
+  });
+
+  it("嵌套行内子节点携带 attrs.refs（脚注/引用挂载）时递归识别为保留块（Opaque Block）", async () => {
+    const server = await startFakeAlidocsHttpServer();
+    activeServers.push(server);
+
+    const nodeId = "nodeInlineRefsOpaque01";
+    server.setDocument({
+      nodeId,
+      title: "行内脚注保留块测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "b-inline-ref-p" },
+          [
+            "span",
+            { "data-type": "text" },
+            ["span", { "data-type": "leaf" }, "正文带脚注"],
+            ["span", { "data-type": "leaf", refs: ["fn-ref-001"] }, "[1]"],
+          ],
+        ],
+      ]),
+    });
+
+    const env = {
+      DTDOC_SESSION_PATH: createTempSessionPath(),
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DINGTALK_COOKIE: "doc_atoken=INLINE_REF_SECRET_1234; XSRF-TOKEN=XSRF_1234",
+    };
+
+    const res = await runCli(["doc", "read", nodeId, "--format", "json"], { env });
+    expect(res.exitCode).toBe(0);
+    const data = JSON.parse(res.stdout).data;
+    expect(data.hasOpaqueBlocks).toBe(true);
+    expect(data.opaqueBlockCount).toBe(1);
+    expect(data.blocks[0]).toMatchObject({
+      blockId: "b-inline-ref-p",
+      type: "footnote",
+      opaque: true,
+      opaqueReason: "footnote_ref",
+      markdown: "<!-- block:b-inline-ref-p type:footnote -->",
+    });
+  });
 });

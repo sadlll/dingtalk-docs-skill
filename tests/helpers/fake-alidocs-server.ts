@@ -1,6 +1,7 @@
 import { WebSocketServer, type WebSocket } from "ws";
 import type { JsonMlElement } from "../../src/adapters/types.js";
 import { foldDocumentDeltas } from "../../src/doc/delta-folder.js";
+import { isPlainObject } from "../../src/utils/guards.js";
 import {
   startFakeAlidocsHttpServer,
   type FakeAlidocsHttpServer,
@@ -58,7 +59,7 @@ export type FakeWsBehavior =
       message?: string;
     }
   | {
-      /** 模拟服务端返回 ack 与新版本号，但未真正将变更持久化到 HTTP 回读结果 */
+      /** 模拟服务端返回 ack 与新修订版本，但未真正将变更持久化到 HTTP 回读结果 */
       kind: "ack_without_persist";
       ackVersion?: number;
       /** 若为 true，则仅递增 baseVersion 但不写入新增块，用于验证块级内容回读校验 */
@@ -68,6 +69,10 @@ export type FakeWsBehavior =
       /** 模拟在客户端读取之后、/s/delta 提交之前，另一协同用户并发提交使版本递增 */
       kind: "concurrent_bump_before_delta";
       bumpBy?: number;
+    }
+  | {
+      /** 模拟其他协作者在握手期间及 ack 之前推送广播 /s/delta 帧（无 mid、不同 mid 或不同 guid） */
+      kind: "collaborator_delta_push";
     };
 
 export interface FakeAlidocsServer extends FakeAlidocsHttpServer {
@@ -76,10 +81,6 @@ export interface FakeAlidocsServer extends FakeAlidocsHttpServer {
   setWsBehavior(behavior: FakeWsBehavior): void;
   getCurrentRevision(nodeId: string): number | undefined;
   clearWsConnections(): void;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function computeCurrentRevision(doc: FakeDocumentConfig): number {
@@ -258,6 +259,20 @@ export async function startFakeAlidocsServer(
           headers: { multiChannelKey: docKey },
           payload: { users: [{ uid: 1001, nick: "Tester" }] },
         });
+
+        if (wsBehavior.kind === "collaborator_delta_push") {
+          // 在客户端发送自身 /s/delta 之前，模拟其他协作者广播的 /s/delta（无 mid）
+          sendFrame({
+            path: "/s/delta",
+            status: 200,
+            headers: { multiChannelKey: docKey },
+            payload: {
+              guid: "collab-broadcast-before-send",
+              type: "normal",
+              operations: "[]",
+            },
+          });
+        }
 
         if (wsBehavior.kind === "limit_edit_denied") {
           sendFrame({
@@ -446,6 +461,42 @@ export async function startFakeAlidocsServer(
         doc.inlineDeltas = [];
         doc.collabDeltas = [];
         doc.gmtModified = Date.now();
+
+        if (wsBehavior.kind === "collaborator_delta_push") {
+          // 在返回本次提交 ack 前，注入多条协作者广播帧：
+          // 1) 缺失 headers.mid 且不同 guid 的 normal 广播
+          sendFrame({
+            path: "/s/delta",
+            status: 200,
+            headers: { multiChannelKey: docKey },
+            payload: {
+              guid: "other-collaborator-guid-001",
+              type: "normal",
+              version: currentRevision,
+              operations: "[]",
+            },
+          });
+          // 2) 不同 headers.mid 且无 guid 的广播
+          sendFrame({
+            path: "/s/delta",
+            status: 200,
+            headers: { mid: "other-mid-999", multiChannelKey: docKey },
+            payload: {
+              type: "normal",
+              operations: "[]",
+            },
+          });
+          // 3) 无 mid 且无 guid 的协作者 normal 广播
+          sendFrame({
+            path: "/s/delta",
+            status: 200,
+            headers: { multiChannelKey: docKey },
+            payload: {
+              type: "normal",
+              operations: "[]",
+            },
+          });
+        }
 
         sendFrame({
           path: "/s/delta",

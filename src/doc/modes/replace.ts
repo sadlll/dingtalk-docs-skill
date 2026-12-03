@@ -1,5 +1,3 @@
-import { normalizeAdocBody } from "../../adapters/adoc/index.js";
-import { markdownToAdocBlocks } from "../../adapters/adoc/markdown-to-jsonml.js";
 import type { NormalizedBlock } from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
 import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
@@ -9,6 +7,10 @@ import type {
   UpdatePlanContext,
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
+import {
+  parseNonEmptyAdocMarkdown,
+  verifyAddedBlocksInReadBack,
+} from "./shared.js";
 
 /**
  * 局部精准替换更新模式（--mode replace）：
@@ -174,19 +176,18 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
         ? resolveTargetByBlockId(current.document.blocks, locator.value, nodeId)
         : resolveTargetByMatch(current.document.blocks, locator.value, nodeId);
 
-    const newNodes = markdownToAdocBlocks(markdownContent, { generateUuid });
-    if (newNodes.length === 0) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
-        "未能从输入内容解析出任何可替换的文字文档块，请检查 Markdown 内容。",
-      );
-    }
-    const normalizedNew = normalizeAdocBody(["root", { sectPr: {} }, ...newNodes], {
+    const targetIndex = targetBlock.index;
+    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+      markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
+      startIndex: targetIndex,
+      emptyContentMessage:
+        "replace 模式的替换内容不能为空，请提供非空的 Markdown 内容。",
+      emptyParsedMessage:
+        "未能从输入内容解析出任何可替换的文字文档块，请检查 Markdown 内容。",
+      generateUuid,
     });
-
-    const targetIndex = targetBlock.index;
 
     const deleteOp: CollabOperationEnvelope = {
       targetId: current.document.mainPartId,
@@ -216,9 +217,6 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
 
     const operations: CollabOperationEnvelope[] = [deleteOp, ...insertOps];
     const targetPreview = toBlockPreview(targetBlock);
-    const addedBlocks = normalizedNew.blocks.map((blk, i) =>
-      toBlockPreview(blk, targetIndex + i),
-    );
     const nonTargetBlocks = current.document.blocks.filter(
       (blk) => blk.index !== targetIndex,
     );
@@ -260,40 +258,15 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
         }
 
         // 2. 校验每个新替换块的 uuid、类型、文本与顺序
-        let matchedBlockCount = 0;
-        let prevNewIndex = -1;
-        let firstNewIndex: number | undefined;
-        let lastNewIndex: number | undefined;
-
-        for (const expected of addedBlocks) {
-          const found = readBackById.get(expected.blockId);
-          if (!found) {
-            reasons.push(`未在回读文档中找到替换后的新块 uuid=${expected.blockId}`);
-            continue;
-          }
-          if (found.text !== expected.text) {
-            reasons.push(
-              `替换新块 uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${found.text}"）`,
-            );
-            continue;
-          }
-          if (found.type !== expected.type) {
-            reasons.push(
-              `替换新块 uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${found.type}）`,
-            );
-            continue;
-          }
-          if (found.index <= prevNewIndex) {
-            reasons.push(`替换新块 uuid=${expected.blockId} 顺序与预期不一致`);
-            continue;
-          }
-          prevNewIndex = found.index;
-          if (firstNewIndex === undefined) {
-            firstNewIndex = found.index;
-          }
-          lastNewIndex = found.index;
-          matchedBlockCount += 1;
-        }
+        const addedCheck = verifyAddedBlocksInReadBack({
+          readBackBlocks: readBack.document.blocks,
+          addedBlocks,
+          blockLabel: "替换后的新块",
+        });
+        reasons.push(...addedCheck.reasons);
+        let matchedBlockCount = addedCheck.matchedBlockCount;
+        const firstNewIndex = addedCheck.firstIndex;
+        const lastNewIndex = addedCheck.lastIndex;
 
         // 3. 校验所有非目标块（尤其是前后所有保留块）的 blockId、原始 JSONML 与相对顺序 100% 无损
         let prevNonTargetIndex = -1;
@@ -362,5 +335,3 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
     };
   },
 };
-
-export const replaceModeHandler: UpdateModeHandler = replaceUpdateModeHandler;
