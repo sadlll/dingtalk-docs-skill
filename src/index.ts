@@ -9,8 +9,11 @@ export {
   getElementAttrs,
   getElementChildren,
   isJsonMlElement,
+  markdownToAdocBlocks,
   normalizeAdocBody,
+  parseMarkdownInlines,
   renderAdocMarkdown,
+  type MarkdownToAdocOptions,
 } from "./adapters/adoc/index.js";
 export {
   ContentAdapterRegistry,
@@ -62,12 +65,14 @@ export {
   type CliDependencies,
   type CliRunResult,
   type OutputWriter,
+  type StdinInput,
 } from "./cli/run-cli.js";
 export {
   DEFAULT_ALIDOCS_BASE_URL,
   DEFAULT_COLLAB_BASE_URL,
   DEFAULT_COLLAB_WS_URL,
   DEFAULT_LOGIN_TIMEOUT_MS,
+  DEFAULT_WS_TIMEOUT_MS,
   getDefaultConfigDir,
   resolveRuntimeConfig,
   type RuntimeConfig,
@@ -84,7 +89,26 @@ export {
   type ReadDocumentNodeOptions,
   type ReadDocumentNodeResult,
 } from "./doc/http-reader.js";
+export {
+  appendUpdateModeHandler,
+  createDefaultUpdateModeRegistry,
+  UpdateModeRegistry,
+} from "./doc/modes/index.js";
 export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
+export {
+  executeDocumentUpdate,
+  toBlockPreview,
+  type BlockPreview,
+  type ExecuteDocumentUpdateOptions,
+  type ExecuteDocumentUpdateResult,
+  type UpdateMode,
+  type UpdateModeHandler,
+  type UpdatePlan,
+  type UpdatePlanContext,
+  type UpdateRiskSummary,
+  type UpdateVerificationContext,
+  type UpdateVerificationResult,
+} from "./doc/update-pipeline.js";
 export { SecretRedactor } from "./security/redaction.js";
 export {
   CHROME_USER_AGENT,
@@ -93,3 +117,11 @@ export {
   type DingTalkHttpClientOptions,
   type HttpRequestOptions,
 } from "./transport/http-client.js";
+export {
+  COLLAB_OT_ALG,
+  COLLAB_WS_PATH,
+  submitCollabDelta,
+  type CollabOperationEnvelope,
+  type SubmitCollabDeltaOptions,
+  type SubmitCollabDeltaResult,
+} from "./transport/ws-client.js";

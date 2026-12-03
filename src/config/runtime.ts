@@ -10,6 +10,7 @@ export const DEFAULT_ALIDOCS_BASE_URL = "https://alidocs.dingtalk.com";
 export const DEFAULT_COLLAB_BASE_URL = "https://collab.dingtalk.com";
 export const DEFAULT_COLLAB_WS_URL = "wss://collab-ws.dingtalk.com";
 export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+export const DEFAULT_WS_TIMEOUT_MS = 15 * 1000;
 
 export interface RuntimeConfig {
   alidocsBaseUrl: string;
@@ -18,6 +19,7 @@ export interface RuntimeConfig {
   sessionPath: string;
   chromeProfileDir: string;
   loginTimeoutMs: number;
+  wsTimeoutMs: number;
   cookieEnv?: string;
 }
 
@@ -49,6 +51,12 @@ export function resolveRuntimeConfig(
       ? parsedTimeout
       : DEFAULT_LOGIN_TIMEOUT_MS;
 
+  const parsedWsTimeout = Number(env.DTDOC_WS_TIMEOUT_MS);
+  const wsTimeoutMs =
+    Number.isFinite(parsedWsTimeout) && parsedWsTimeout > 0
+      ? parsedWsTimeout
+      : DEFAULT_WS_TIMEOUT_MS;
+
   const cookieEnv = env.DINGTALK_COOKIE?.trim() || undefined;
 
   return {
@@ -67,6 +75,7 @@ export function resolveRuntimeConfig(
     sessionPath,
     chromeProfileDir,
     loginTimeoutMs,
+    wsTimeoutMs,
     cookieEnv,
   };
 }
