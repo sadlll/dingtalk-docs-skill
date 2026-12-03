@@ -117,6 +117,13 @@ export {
 } from "./doc/update-pipeline.js";
 export { SecretRedactor } from "./security/redaction.js";
 export {
+  runLiveSmoke,
+  type LiveSmokeOptions,
+  type LiveSmokeReport,
+  type LiveSmokeRunResult,
+  type LiveSmokeStepResult,
+} from "./smoke/live-smoke.js";
+export {
   CHROME_USER_AGENT,
   DingTalkHttpClient,
   type AuthProbeResult,
