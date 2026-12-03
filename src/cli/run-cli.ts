@@ -1,3 +1,4 @@
+import type { ContentAdapterRegistry } from "../adapters/registry.js";
 import { PlaywrightLoginProvider } from "../auth/playwright-login-provider.js";
 import {
   deleteWebSession,
@@ -12,6 +13,8 @@ import {
   resolveRuntimeConfig,
   type RuntimeConfig,
 } from "../config/runtime.js";
+import { readDocumentNode } from "../doc/http-reader.js";
+import { parseNodeRef } from "../doc/node-ref.js";
 import { SecretRedactor } from "../security/redaction.js";
 import { DingTalkHttpClient } from "../transport/http-client.js";
 import {
@@ -29,6 +32,7 @@ export interface OutputWriter {
 export interface CliDependencies {
   env?: NodeJS.ProcessEnv;
   loginProvider?: LoginProvider;
+  adapterRegistry?: ContentAdapterRegistry;
   stdout?: OutputWriter;
   stderr?: OutputWriter;
   fetchImpl?: typeof fetch;
@@ -193,6 +197,173 @@ async function handleAuthCommand(
   );
 }
 
+type DocReadFormat = "markdown" | "json";
+
+interface ParsedDocReadArgs {
+  rawNodeRef: string;
+  format: DocReadFormat;
+  withIds: boolean;
+}
+
+function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
+  let rawNodeRef: string | undefined;
+  let format: DocReadFormat = "markdown";
+  let withIds = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i] ?? "";
+    if (token === "--with-ids") {
+      withIds = true;
+      continue;
+    }
+    if (token === "--format") {
+      const next = args[i + 1];
+      if (next !== "markdown" && next !== "json") {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          `参数 --format 仅支持 markdown 或 json，实际为：${next ?? "(空)"}`,
+        );
+      }
+      format = next;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--format=")) {
+      const value = token.slice("--format=".length);
+      if (value !== "markdown" && value !== "json") {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          `参数 --format 仅支持 markdown 或 json，实际为：${value || "(空)"}`,
+        );
+      }
+      format = value;
+      continue;
+    }
+    if (token.startsWith("-")) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `doc read 不支持的参数：${token}`,
+      );
+    }
+    if (rawNodeRef !== undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `doc read 仅接受单个文档节点引用参数，多余参数：${token}`,
+      );
+    }
+    rawNodeRef = token;
+  }
+
+  if (!rawNodeRef) {
+    throw new CliError(
+      "INVALID_NODE_REF",
+      "缺少文档节点引用参数，用法：dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids]",
+    );
+  }
+
+  return { rawNodeRef, format, withIds };
+}
+
+async function handleDocCommand(
+  action: string | undefined,
+  argv: string[],
+  context: {
+    config: RuntimeConfig;
+    redactor: SecretRedactor;
+    deps: CliDependencies;
+  },
+): Promise<CliSuccessResponse> {
+  const { config, redactor, deps } = context;
+
+  if (action === "read") {
+    const parsedArgs = parseDocReadArgs(argv.slice(2));
+    const nodeRef = parseNodeRef(parsedArgs.rawNodeRef);
+
+    const session = loadWebSession(
+      config.sessionPath,
+      config.cookieEnv,
+      redactor,
+    );
+    if (!session) {
+      throw new CliError(
+        "AUTH_MISSING",
+        "未找到本地网页会话，且未设置 DINGTALK_COOKIE 环境变量。请先执行 dtdoc auth login 登录。",
+        {
+          sessionPath: config.sessionPath,
+          checkedEnv: "DINGTALK_COOKIE",
+        },
+      );
+    }
+
+    const httpClient = new DingTalkHttpClient({
+      config,
+      session,
+      redactor,
+      fetchImpl: deps.fetchImpl,
+    });
+
+    const result = await readDocumentNode({
+      nodeId: nodeRef.nodeId,
+      httpClient,
+      registry: deps.adapterRegistry,
+    });
+
+    const markdown = result.document.renderMarkdown({
+      withIds: parsedArgs.withIds,
+    });
+
+    const baseData: Record<string, unknown> = {
+      title: result.title,
+      revision: result.revision,
+      baseVersion: result.baseVersion,
+      appliedDeltaCount: result.appliedDeltaCount,
+      contentType: result.document.contentType,
+      rawContentType: result.document.rawContentType,
+      dentryKey: result.dentryKey,
+      docKey: result.docKey,
+      ...(result.gmtModified !== undefined
+        ? { gmtModified: result.gmtModified }
+        : {}),
+      format: parsedArgs.format,
+      withIds: parsedArgs.withIds,
+      blockCount: result.document.blocks.length,
+      opaqueBlockCount: result.document.opaqueBlockCount,
+      hasOpaqueBlocks: result.document.hasOpaqueBlocks,
+    };
+
+    if (parsedArgs.format === "json") {
+      baseData.blocks = result.document.blocks;
+      baseData.markdown = markdown;
+    } else {
+      baseData.markdown = markdown;
+      if (parsedArgs.withIds) {
+        baseData.blocks = result.document.blocks.map((block) => ({
+          index: block.index,
+          blockId: block.blockId,
+          type: block.type,
+          opaque: block.opaque,
+          ...(block.opaqueReason ? { opaqueReason: block.opaqueReason } : {}),
+          text: block.text,
+          markdown: block.markdown,
+        }));
+      }
+    }
+
+    return {
+      ok: true,
+      command: "doc.read",
+      nodeId: result.nodeId,
+      transport: "http",
+      data: baseData,
+    };
+  }
+
+  throw new CliError(
+    "INVALID_ARGUMENT",
+    `不支持的命令：${argv.join(" ") || "(空)"}`,
+  );
+}
+
 export async function runCli(
   argv: string[],
   deps: CliDependencies = {},
@@ -241,6 +412,15 @@ export async function runCli(
         redactor,
         deps,
         emitStderr,
+      });
+      return emitResponse(response, 0);
+    }
+
+    if (group === "doc") {
+      const response = await handleDocCommand(action, argv, {
+        config,
+        redactor,
+        deps,
       });
       return emitResponse(response, 0);
     }
