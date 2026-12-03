@@ -1,0 +1,12 @@
+# Dependencies
+node_modules/
+
+# Throwaway prototype scratch & sensitive session files
+.prototype-scratch/
+*session*.json
+*.har
+.env
+.env.*
+
+# OS
+.DS_Store
