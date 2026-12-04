@@ -1,11 +1,14 @@
 import { getElementChildren } from "../../adapters/adoc/normalize.js";
-import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import type {
   UpdateModeHandler,
   UpdatePlan,
   UpdatePlanContext,
 } from "../update-pipeline.js";
-import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
+import {
+  buildAdocUpdatePlan,
+  buildBlockInsertionOperations,
+  parseNonEmptyAdocMarkdown,
+} from "./shared.js";
 
 /**
  * 末尾追加更新模式（--mode append）：
@@ -32,20 +35,7 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
       generateUuid,
     });
 
-    const bodyOperations: CollabOperationEnvelope[] = newNodes.map(
-      (node, i) => ({
-        targetId: current.document.mainPartId,
-        targetType: current.document.rawContentType,
-        value: {
-          t: 1,
-          p: [existingChildCount + i],
-          n: node,
-          v: 1,
-          rt: "body",
-        },
-        version: 1,
-      }),
-    );
+    const bodyOperations = buildBlockInsertionOperations(current.document, newNodes, existingChildCount);
 
     return buildAdocUpdatePlan({
       mode: "append",

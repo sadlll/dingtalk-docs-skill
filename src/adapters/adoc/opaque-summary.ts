@@ -137,19 +137,20 @@ function urlLabel(input: string): string | undefined {
   return value.split(/[?#]/, 1)[0]?.split("/").filter(Boolean).at(-1);
 }
 
-function scrubSummaryUrls(text: string): string {
-  return decodeEntities(text)
-    .replace(/(?:https?:)?\/\/[^\s<>"']+/gi, (url) => urlLabel(url) ?? "")
-    .replace(/[?#][^\s<>"']*=[^\s<>"']*/g, "");
+function scrubSummaryUrls(text: string, media: boolean): string {
+  return text.replace(/\S+/g, (word) => {
+    // Keep entity-encoded quotes and whitespace inside the original URL token.
+    const token = decodeEntities(word);
+    const absoluteUrl = /(?:https?:)?\/\/[^\s<>"'?#]+(?:[?#][\s\S]*)?/gi;
+    const withoutAbsoluteUrls = token.replace(absoluteUrl, (url) => urlLabel(url) ?? "");
+    return withoutAbsoluteUrls
+      .replace(media ? /\?[\s\S]+/g : /\?[^\s]*=[\s\S]*/g, "")
+      .replace(/#[^\s]*=[\s\S]*/g, "");
+  });
 }
 
 function summarize(subtype?: string, summary?: string): OpaqueMetadata {
-  const safeSubtype = subtype ? truncateSummary(scrubSummaryUrls(subtype)) : "";
-  const safeSummary = summary ? truncateSummary(scrubSummaryUrls(summary)) : "";
-  return {
-    ...(safeSubtype ? { opaqueSubtype: safeSubtype } : {}),
-    ...(safeSummary ? { opaqueSummary: safeSummary } : {}),
-  };
+  return { opaqueSubtype: subtype, opaqueSummary: summary };
 }
 
 function cardSubtype(...identifiers: Array<string | undefined>): string | undefined {
@@ -216,6 +217,48 @@ function spanSize(value: unknown): number {
   return typeof size === "number" && Number.isSafeInteger(size) && size > 1 ? size : 1;
 }
 
+function tableColumnCount(rows: readonly JsonMlElement[][]): number {
+  let widest = 0;
+  let occupied: { startColumn: number; endColumn: number; endRow: number }[] = [];
+  for (const [rowIndex, row] of rows.entries()) {
+    occupied = occupied
+      .filter(({ endRow }) => endRow > rowIndex)
+      .sort((left, right) => left.startColumn - right.startColumn);
+
+    let column = 0;
+    let spanIndex = 0;
+    const spansFromEarlierRows = occupied.length;
+    for (const cell of row) {
+      const { colSpan, rowSpan, vMerge } = getElementAttrs(cell);
+      const span = spanIndex < spansFromEarlierRows ? occupied[spanIndex] : undefined;
+      // An explicit continuation represents the occupied columns of the earlier cell.
+      if (vMerge === "continue" && span?.startColumn === column) {
+        column = span.endColumn;
+        spanIndex += 1;
+        continue;
+      }
+      const width = spanSize(colSpan);
+      const height = spanSize(rowSpan);
+
+      // A cell needs a continuous run of columns free of earlier row spans.
+      while (
+        spanIndex < spansFromEarlierRows &&
+        occupied[spanIndex]!.startColumn < column + width
+      ) {
+        column = Math.max(column, occupied[spanIndex]!.endColumn);
+        spanIndex += 1;
+      }
+      const endColumn = column + width;
+      if (height > 1) {
+        occupied.push({ startColumn: column, endColumn, endRow: rowIndex + height });
+      }
+      column = endColumn;
+    }
+    widest = Math.max(widest, column);
+  }
+  return widest;
+}
+
 function summarizeOpaqueTable(
   raw: JsonMlElement,
   columns: boolean,
@@ -223,13 +266,7 @@ function summarizeOpaqueTable(
 ): OpaqueMetadata {
   const rows = taggedChildren(raw, "tr").map((row) => taggedChildren(row, "tc"));
   const cells = rows.flat();
-  const colCount = rows.reduce((max, row) => {
-    const width = row.reduce(
-      (total, cell) => total + spanSize(getElementAttrs(cell).colSpan),
-      0,
-    );
-    return Math.max(max, width);
-  }, 0);
+  const colCount = tableColumnCount(rows);
 
   const reasons: string[] = [];
   const cellAttrs = cells.map(getElementAttrs);
@@ -260,6 +297,27 @@ function summarizeOpaqueTable(
 type OpaqueBlockContent = Pick<NormalizedBlock, "raw" | "type" | "text" | "opaqueReason">;
 
 export function describeOpaqueBlock(
+  block: OpaqueBlockContent,
+  parts: Record<string, AlidocsPackagePart> | undefined,
+  extractText: (children: unknown[]) => string,
+  redactText?: (text: string) => string,
+): OpaqueMetadata {
+  const { opaqueSubtype, opaqueSummary } = extractOpaqueMetadata(block, parts, extractText);
+  const media = opaqueSubtype !== undefined && MEDIA_SUBTYPES.has(opaqueSubtype);
+  const sanitize = (value: string | undefined): string => {
+    if (!value) return "";
+    const scrubbed = scrubSummaryUrls(value, media);
+    return truncateSummary(redactText?.(scrubbed) ?? scrubbed);
+  };
+  const safeSubtype = sanitize(opaqueSubtype);
+  const safeSummary = sanitize(opaqueSummary);
+  return {
+    ...(safeSubtype ? { opaqueSubtype: safeSubtype } : {}),
+    ...(safeSummary ? { opaqueSummary: safeSummary } : {}),
+  };
+}
+
+function extractOpaqueMetadata(
   block: OpaqueBlockContent,
   parts: Record<string, AlidocsPackagePart> | undefined,
   extractText: (children: unknown[]) => string,

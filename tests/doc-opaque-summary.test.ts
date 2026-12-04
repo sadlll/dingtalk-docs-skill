@@ -142,6 +142,66 @@ it("媒体与链接卡片摘要仅显示安全标题、域名和文件名", asyn
   }
 });
 
+it("媒体标题中的相对地址与含 HTML 实体的地址均不泄露查询串", async () => {
+  const media = [
+    ["img", { uuid: "relative", alt: "/download?OPAQUE_BARE_TICKET" }],
+    ["img", { uuid: "entity", alt: "https://example.invalid/x?sig=left&quot;OPAQUE_QUERY_TAIL" }],
+  ];
+  const { env } = await serveBlocks(media);
+  for (const flags of [["--with-ids"], ["--format", "json"]]) {
+    const result = await runCli(["doc", "read", nodeId, ...flags], { env });
+    expect(result.exitCode, result.stdout).toBe(0);
+    const { blocks, markdown } = JSON.parse(result.stdout).data;
+    expect(blocks.map((block: { opaqueSummary: string }) => block.opaqueSummary))
+      .toEqual(["/download", "example.invalid/x"]);
+    expect(markdown).not.toMatch(/OPAQUE_BARE_TICKET|OPAQUE_QUERY_TAIL/);
+    if (flags[0] === "--with-ids") {
+      expect(result.stdout).not.toMatch(/OPAQUE_BARE_TICKET|OPAQUE_QUERY_TAIL/);
+    } else {
+      expect(blocks.map((block: { raw: unknown }) => block.raw)).toEqual(media);
+    }
+  }
+});
+
+it("摘要在截断和 Markdown 转义前移除跨越长度限制的已注册凭据", async () => {
+  const { env } = await serveBlocks([
+    ["card", {
+      uuid: "board",
+      cardType: "whiteboard",
+      title: "编号 " + ".".repeat(84) + " SUMMARY_COOKIE_12345",
+    }],
+  ]);
+
+  const result = await runCli(["doc", "read", nodeId, "--with-ids"], { env });
+  expect(result.exitCode, result.stdout).toBe(0);
+  expect(result.stdout).not.toContain("SUMMARY_C");
+  const { blocks, markdown } = JSON.parse(result.stdout).data;
+  expect(blocks[0].opaqueSummary).toContain("<REDACTED>");
+  expect(markdown).toContain("&lt;REDACTED&gt;");
+});
+
+it("安全转义所有 ID 标记与占位符中的文档块标识和类型", async () => {
+  const blockId = 'close" --><script>&';
+  const type = 'widget" --><script>&';
+  const { env } = await serveBlocks([
+    [type, { uuid: blockId }],
+    ["p", { uuid: blockId }],
+    ["p", { uuid: blockId }, "正文"],
+  ]);
+
+  const result = await runCli(["doc", "read", nodeId, "--with-ids"], { env });
+  expect(result.exitCode, result.stdout).toBe(0);
+  const { blocks, markdown } = JSON.parse(result.stdout).data;
+  expect(blocks.map((block: { blockId: string }) => block.blockId))
+    .toEqual([blockId, blockId, blockId]);
+  expect(blocks[0].type).toBe(type);
+  expect(markdown).toBe([
+    "<!-- block:close&quot;&#32;&#45;&#45;&gt;&lt;script&gt;&amp; type:widget&quot;&#32;&#45;&#45;&gt;&lt;script&gt;&amp; -->",
+    "<!-- block:close&quot;&#32;&#45;&#45;&gt;&lt;script&gt;&amp; type:paragraph empty:true -->",
+    "<!-- block:close&quot;&#32;&#45;&#45;&gt;&lt;script&gt;&amp; type:paragraph -->\n正文",
+  ].join("\n\n"));
+});
+
 it("覆写预览与原有写前错误返回同一保留块摘要", async () => {
   const { server, env } = await serveBlocks([
     ["card", { uuid: "board", cardType: "whiteboard", title: "发布计划" }],
@@ -200,6 +260,20 @@ it("复杂表格与分栏摘要包含规模、首行预览和保留原因", asyn
       opaqueSummary: "1行×2列，分栏布局 · 首行：左栏 | 右栏",
     },
   ]);
+});
+
+it("复杂表格列数包含前行纵向合并占用的列", async () => {
+  const { env } = await serveBlocks([
+    ["table", { uuid: "table" },
+      ["tr", {}, ["tc", { rowSpan: 2 }, ["p", {}, "A"]]],
+      ["tr", {}, ["tc", {}, ["p", {}, "B"]]],
+    ],
+  ]);
+
+  const result = await runCli(["doc", "read", nodeId, "--with-ids"], { env });
+  expect(result.exitCode, result.stdout).toBe(0);
+  expect(JSON.parse(result.stdout).data.blocks[0].opaqueSummary)
+    .toBe("2行×2列，含合并单元格 · 首行：A");
 });
 
 it("评论与脚注摘要点明锚点并截断既有正文预览", async () => {

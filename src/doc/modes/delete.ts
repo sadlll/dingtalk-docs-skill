@@ -9,7 +9,13 @@ export const deleteUpdateModeHandler: UpdateModeHandler = {
   mode: "delete",
 
   plan(context) {
-    const { nodeId, current, force } = context;
+    const { nodeId, current, force, markdownContent, position } = context;
+    if (markdownContent !== "") {
+      throw new CliError("INVALID_ARGUMENT", "delete 模式不接受 Markdown 内容。");
+    }
+    if (position !== undefined) {
+      throw new CliError("INVALID_ARGUMENT", "参数 --position 仅适用于 insert 模式。");
+    }
     const { document, revision } = current;
     const locator = parseDeleteLocator(context);
     const targets = resolveDeleteTargets(document.blocks, locator, nodeId);

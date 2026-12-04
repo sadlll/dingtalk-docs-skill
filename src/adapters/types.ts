@@ -104,6 +104,8 @@ export interface AdapterParseInput {
   body: JsonMlElement;
   /** 同文档包内折叠全部未合并增量后的完整部件映射（含主文档与插件 part） */
   parts?: Record<string, AlidocsPackagePart>;
+  /** 在生成派生展示文本时移除已注册的敏感信息。 */
+  redactText?: (text: string) => string;
 }
 
 export interface AdapterUpdatePlanInput extends UpdatePlanContext {

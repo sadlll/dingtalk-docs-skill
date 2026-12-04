@@ -11,6 +11,7 @@ import {
   type ReadDocumentNodeResult,
 } from "./http-reader.js";
 import type { AffectedOpaqueBlockSummary } from "./modes/opaque-risk.js";
+import type { BlockLocatorOptions } from "./modes/target.js";
 
 /**
  * 共享文档安全写入管线：
@@ -84,17 +85,12 @@ export interface UpdatePlan {
   extraData?: Record<string, unknown>;
 }
 
-export interface UpdatePlanContext {
+export interface UpdatePlanContext extends BlockLocatorOptions {
   nodeId: string;
   current: ReadDocumentNodeResult;
   markdownContent: string;
   dryRun: boolean;
   force: boolean;
-  blockId?: string;
-  blockIds?: readonly string[];
-  startBlockId?: string;
-  endBlockId?: string;
-  match?: string;
   position?: InsertPosition;
   generateUuid?: () => string;
 }
@@ -157,7 +153,7 @@ export function toBlockPreview(
   };
 }
 
-export interface ExecuteDocumentUpdateOptions {
+export interface ExecuteDocumentUpdateOptions extends BlockLocatorOptions {
   nodeId: string;
   mode: UpdateMode;
   markdownContent: string;
@@ -165,11 +161,6 @@ export interface ExecuteDocumentUpdateOptions {
   dryRun: boolean;
   yes: boolean;
   force: boolean;
-  blockId?: string;
-  blockIds?: readonly string[];
-  startBlockId?: string;
-  endBlockId?: string;
-  match?: string;
   position?: InsertPosition;
   httpClient: DingTalkHttpClient;
   adapterRegistry?: ContentAdapterRegistry;
