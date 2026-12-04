@@ -412,7 +412,7 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
         "",
         multiBlockMarkdown,
         "",
-        "<!-- block:blk-table-after type:table -->",
+        '<!-- block:blk-table-after type:table subtype:complex_table summary:"含复杂样式、结构或内容" -->',
       ].join("\n"),
     );
     const blocks = readJson.data.blocks as Array<{

@@ -58,7 +58,11 @@ export interface NormalizedBlock {
   opaque: boolean;
   /** 标记为保留块时的原因说明 */
   opaqueReason?: string;
-  /** 该块渲染后的 Markdown 文本（保留块为 <!-- block:<blockId> type:<type> -->） */
+  /** 保留块的只读细分类型 */
+  opaqueSubtype?: string;
+  /** 保留块的只读纯文本摘要 */
+  opaqueSummary?: string;
+  /** 该块渲染后的 Markdown 文本（保留块为占位注释） */
   markdown: string;
   /** 该块提取出的纯文本内容 */
   text: string;

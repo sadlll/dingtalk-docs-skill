@@ -8,14 +8,10 @@ import type {
   UpdateRiskSummary,
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
+import { describeAffectedOpaqueBlock, type AffectedOpaqueBlockSummary } from "./opaque-risk.js";
 import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
 
-export interface AffectedOpaqueBlockSummary {
-  blockId: string;
-  type: string;
-  index: number;
-  reason?: string;
-}
+export type { AffectedOpaqueBlockSummary } from "./opaque-risk.js";
 
 export interface OverwriteRiskSummary extends UpdateRiskSummary {
   overwrittenBlockCount: number;
@@ -54,12 +50,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
 
     const affectedOpaqueBlocks: AffectedOpaqueBlockSummary[] = existingBlocks
       .filter((blk) => blk.opaque)
-      .map((blk) => ({
-        blockId: blk.blockId,
-        type: blk.type,
-        index: blk.index,
-        ...(blk.opaqueReason ? { reason: blk.opaqueReason } : {}),
-      }));
+      .map(describeAffectedOpaqueBlock);
     const affectsOpaqueBlocks = affectedOpaqueBlocks.length > 0;
 
     const bodyOperations: CollabOperationEnvelope[] = [];

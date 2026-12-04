@@ -312,11 +312,11 @@ describe("四类富文本混合文档端到端回归验收（简单表格/文本
       [
         "# 技术方案混合回归",
         "| 指标 | 计算公式 |\n| --- | --- |\n| 质能方程 | 能量 $E = mc^2$ |",
-        "<!-- block:blk-opaque-merged-table type:table -->",
+        '<!-- block:blk-opaque-merged-table type:table subtype:complex_table summary:"2行×3列，含合并单元格、自定义着色 · 首行：跨两列汇总 | 备注" -->',
         "```mermaid\ngraph TD\n  Start --> Review --> Ship\n```",
         "> [!WARNING]\n> 上线阈值需满足 $\\alpha + \\beta \\le 1$，违背即阻断。",
         "$$\\sum_{i=1}^{n} x_i$$",
-        "<!-- block:blk-opaque-flowchart type:card -->",
+        '<!-- block:blk-opaque-flowchart type:card subtype:flowchart summary:"人工拖拽审批节点" -->',
       ].join("\n\n"),
     );
 
@@ -338,8 +338,8 @@ describe("四类富文本混合文档端到端回归验收（简单表格/文本
     expect(readIdsParsed.data.markdown).toContain("<!-- block:blk-simple-table type:table -->");
     expect(readIdsParsed.data.markdown).toContain("<!-- block:blk-text-diagram type:text_diagram -->");
     expect(readIdsParsed.data.markdown).toContain("<!-- block:blk-simple-callout type:callout -->");
-    expect(readIdsParsed.data.markdown).toContain("<!-- block:blk-opaque-merged-table type:table -->");
-    expect(readIdsParsed.data.markdown).toContain("<!-- block:blk-opaque-flowchart type:card -->");
+    expect(readIdsParsed.data.markdown).toContain('<!-- block:blk-opaque-merged-table type:table subtype:complex_table summary:"2行×3列，含合并单元格、自定义着色 · 首行：跨两列汇总 | 备注" -->');
+    expect(readIdsParsed.data.markdown).toContain('<!-- block:blk-opaque-flowchart type:card subtype:flowchart summary:"人工拖拽审批节点" -->');
 
     const readJsonRes = await runCli(
       ["doc", "read", nodeId, "--format", "json"],

@@ -276,7 +276,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
     expect(readJson.data.opaqueBlockCount).toBe(1);
     expect(readJson.data.markdown).toBe(
       [
-        "<!-- block:blk-opaque-table type:table -->",
+        '<!-- block:blk-opaque-table type:table subtype:complex_table summary:"含复杂样式、结构或内容" -->',
         "",
         richMarkdown,
         "",

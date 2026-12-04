@@ -812,7 +812,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
       [
         "前置段落",
         "修订后结论：$\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1$",
-        "<!-- block:blk-keep-flowchart type:card -->",
+        '<!-- block:blk-keep-flowchart type:card subtype:flowchart -->',
       ].join("\n\n"),
     );
   });

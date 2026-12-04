@@ -357,16 +357,16 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
     expect(readData.hasOpaqueBlocks).toBe(true);
     expect(readData.markdown).toBe(
       [
-        "<!-- block:tbl-colspan type:table -->",
-        "<!-- block:tbl-rowspan type:table -->",
-        "<!-- block:tbl-bgcolor type:table -->",
-        "<!-- block:tbl-multi-p type:table -->",
-        "<!-- block:tbl-nested-list type:table -->",
-        "<!-- block:tbl-nested-code type:table -->",
-        "<!-- block:tbl-nested-img type:table -->",
-        "<!-- block:tbl-comment type:table -->",
-        "<!-- block:tbl-columns type:columns -->",
-        "<!-- block:tbl-ragged type:table -->",
+        '<!-- block:tbl-colspan type:table subtype:complex_table summary:"2行×2列，含合并单元格 · 首行：合并表头" -->',
+        '<!-- block:tbl-rowspan type:table subtype:complex_table summary:"2行×2列，含合并单元格 · 首行：纵向合并 | 第一行" -->',
+        '<!-- block:tbl-bgcolor type:table subtype:complex_table summary:"1行×2列，自定义着色 · 首行：带底色 | 普通" -->',
+        '<!-- block:tbl-multi-p type:table subtype:complex_table summary:"1行×2列，单元格多块 · 首行：第一段 第二段 | 单段" -->',
+        '<!-- block:tbl-nested-list type:table subtype:complex_table summary:"1行×2列，含复杂样式、结构或内容 · 首行：列表项 | 普通" -->',
+        '<!-- block:tbl-nested-code type:table subtype:complex_table summary:"1行×2列，含复杂样式、结构或内容 · 首行：const x = 1; | 普通" -->',
+        '<!-- block:tbl-nested-img type:table subtype:complex_table summary:"1行×2列，含复杂样式、结构或内容 · 首行：普通" -->',
+        '<!-- block:tbl-comment type:table subtype:complex_table summary:"1行×2列，含复杂样式、结构或内容 · 首行：带批注 | 普通" -->',
+        '<!-- block:tbl-columns type:columns subtype:columns summary:"1行×2列，分栏布局 · 首行：左栏 | 右栏" -->',
+        '<!-- block:tbl-ragged type:table subtype:complex_table summary:"2行×2列，含复杂样式、结构或内容 · 首行：A | B" -->',
       ].join("\n\n"),
     );
 
