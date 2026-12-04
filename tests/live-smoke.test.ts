@@ -597,5 +597,20 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(content).not.toContain(
       "表格、高亮块、白板/群聊卡片、附件、内嵌图片、@提及、公式、脚注及评论挂载块等无法无损转纯 Markdown 的复杂块",
     );
+
+    // 手工线上冒烟校验（Live Smoke）章节需同步说明四类无损富文本块与最新 overwrite/保留块风险语义
+    const liveSmokeSectionMatch =
+      /### 手工线上冒烟校验（Live Smoke）([\s\S]*?)(?:\n---\n|\n## |$)/.exec(
+        content,
+      );
+    expect(liveSmokeSectionMatch).not.toBeNull();
+    const liveSmokeSection = liveSmokeSectionMatch?.[1] ?? "";
+    expect(liveSmokeSection).toContain("简单表格");
+    expect(liveSmokeSection).toContain("文本绘图");
+    expect(liveSmokeSection).toContain("简单高亮块");
+    expect(liveSmokeSection).toContain("数学公式");
+    expect(liveSmokeSection).toContain("affectsOpaqueBlocks");
+    expect(liveSmokeSection).toContain("requiresForce");
+    expect(liveSmokeSection).toContain("UNSUPPORTED_OVERWRITE_RISK");
   });
 });

@@ -1,40 +1,19 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli/run-cli.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
-import {
-  startFakeAlidocsServer,
-  type FakeAlidocsServer,
-} from "./helpers/fake-alidocs-server.js";
+import { createTestServerHarness } from "./helpers/test-env.js";
 
 const MAIN_PART_ID = "00000000-0000-0000-0000-000000000001";
 const TEXT_DIAGRAM_PLUGIN_TYPE = "application/x-alidocs-plugin-text-diagram";
 const FORMULA_PLUGIN_TYPE = "application/x-alidocs-plugin-formula";
 const FLOWCHART_PLUGIN_TYPE = "application/x-alidocs-plugin-flowchart";
 
-const tempDirs: string[] = [];
-const activeServers: FakeAlidocsServer[] = [];
-
-function createTempSessionPath(): string {
-  const dir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "dtdoc-mixed-rich-blocks-test-"),
-  );
-  tempDirs.push(dir);
-  return path.join(dir, "session.json");
-}
-
-function createTestEnv(server: FakeAlidocsServer): Record<string, string> {
-  return {
-    DTDOC_SESSION_PATH: createTempSessionPath(),
-    DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
-    DINGTALK_COOKIE:
-      "doc_atoken=DOC_ATOKEN_MIXED_SECRET_112233; XSRF-TOKEN=XSRF_MIXED_SECRET_445566",
-  };
-}
+const harness = createTestServerHarness({
+  tempDirPrefix: "dtdoc-mixed-rich-blocks-test-",
+  cookieHeader:
+    "doc_atoken=DOC_ATOKEN_MIXED_SECRET_112233; XSRF-TOKEN=XSRF_MIXED_SECRET_445566",
+});
+const createTestEnv = harness.createTestEnv;
 
 function buildFormulaTag(tagUuid: string, partUuid: string): unknown[] {
   return [
@@ -107,24 +86,12 @@ function buildTextCell(
 }
 
 afterEach(async () => {
-  while (activeServers.length > 0) {
-    const server = activeServers.pop();
-    if (server) {
-      await server.close();
-    }
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  await harness.cleanup();
 });
 
 describe("四类富文本混合文档端到端回归验收（简单表格/文本绘图/简单高亮块/公式 + 保留块保护）(#14)", () => {
   it("同文档混合四类无损富文本块（含表内与高亮块内行内公式）及复杂合并表格/画布流程图保留块：验证 read、append、replace --block-id 无损与 overwrite 拦截全链路", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeMixedRichBlocks001";
     const tableFormulaPartId = "part-formula-in-table-001";
@@ -637,8 +604,7 @@ describe("四类富文本混合文档端到端回归验收（简单表格/文本
   });
 
   it("仅包含四类无损富文本块（无任何保留块）的混合文档执行 --mode overwrite --yes 时无需 --force 直接放行并无损往返", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodePureLosslessRichOverwrite002";
     const initTableFormulaPart = "part-init-table-formula";

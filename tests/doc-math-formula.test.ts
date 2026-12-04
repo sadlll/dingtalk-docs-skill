@@ -1,36 +1,17 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli/run-cli.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
-import {
-  startFakeAlidocsServer,
-  type FakeAlidocsServer,
-} from "./helpers/fake-alidocs-server.js";
+import { createTestServerHarness } from "./helpers/test-env.js";
 
 const MAIN_PART_ID = "00000000-0000-0000-0000-000000000001";
 const FORMULA_PLUGIN_TYPE = "application/x-alidocs-plugin-formula";
 
-const tempDirs: string[] = [];
-const activeServers: FakeAlidocsServer[] = [];
-
-function createTempSessionPath(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-math-formula-test-"));
-  tempDirs.push(dir);
-  return path.join(dir, "session.json");
-}
-
-function createTestEnv(server: FakeAlidocsServer): Record<string, string> {
-  return {
-    DTDOC_SESSION_PATH: createTempSessionPath(),
-    DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
-    DINGTALK_COOKIE:
-      "doc_atoken=DOC_ATOKEN_FORMULA_SECRET_112233; XSRF-TOKEN=XSRF_FORMULA_SECRET_445566",
-  };
-}
+const harness = createTestServerHarness({
+  tempDirPrefix: "dtdoc-math-formula-test-",
+  cookieHeader:
+    "doc_atoken=DOC_ATOKEN_FORMULA_SECRET_112233; XSRF-TOKEN=XSRF_FORMULA_SECRET_445566",
+});
+const createTestEnv = harness.createTestEnv;
 
 function buildFormulaTag(tagUuid: string, partUuid: string): unknown[] {
   return [
@@ -50,24 +31,12 @@ function buildFormulaTag(tagUuid: string, partUuid: string): unknown[] {
 }
 
 afterEach(async () => {
-  while (activeServers.length > 0) {
-    const server = activeServers.pop();
-    if (server) {
-      await server.close();
-    }
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  await harness.cleanup();
 });
 
 describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写与写后回读 (#13)", () => {
   it("读取含行内公式、独立公式段、多行公式、标题/列表/引用内公式、未合并 init_we_plugin/set_data 增量及缺失/无效 part 降级的文档", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReadMathFormula001";
     const inlinePartId = "part-formula-inline-001";
@@ -355,8 +324,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
   });
 
   it("append 模式写入行内 $...$ 与独立 $$...$$（单行/多行及标题/列表/引用内公式）：单次 /s/delta 原子提交 tag + init_we_plugin 并通过写后回读与双向往返", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeAppendMathFormula001";
     server.setDocument({
@@ -600,8 +568,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
   });
 
   it("严格防误解析：货币金额（$100 / $100 and $200 / $100-$200）、环境变量（$HOME / $HOME/$PATH）、转义 \\$、行内代码与孤立 $$ 保持纯文本零插件操作，且不阻断同行真实公式", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeMathNoFalsePositive001";
     server.setDocument({
@@ -706,8 +673,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
   });
 
   it("replace 模式（--block-id 与 --match）精准替换含公式段落，同步提交 t=6 + t=1 + init_we_plugin 并保证周围保留块 100% 无损", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReplaceMathFormula001";
     const oldFormulaPartId = "part-formula-old-001";
@@ -852,8 +818,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
   });
 
   it("仅含普通文本与有效公式的文档执行 --mode overwrite --yes 无需 --force 直接放行；含缺失公式 part 的文档仍触发 UNSUPPORTED_OVERWRITE_RISK", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const safeNodeId = "nodeOverwriteFormulaSafe001";
     const existingPartId = "part-existing-formula-001";
@@ -977,8 +942,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
   });
 
   it("服务端返回 ack 但丢弃公式插件 part 时，写后纯 HTTP 回读校验返回 WRITE_VERIFICATION_FAILED", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeFormulaVerifyFail001";
     server.setDocument({
@@ -1020,8 +984,7 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
   });
 
   it("组合读写：简单表格单元格与简单高亮块内的行内/独立公式双向无损往返，且缺失公式 part 时整块安全降级为保留块", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeFormulaComposeTableCallout001";
     server.setDocument({

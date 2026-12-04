@@ -7,7 +7,30 @@ import type {
   NormalizedDocument,
   RenderMarkdownOptions,
 } from "../types.js";
-import { resolveCalloutAlertType } from "./callout.js";
+import { tryNormalizeCalloutContainer } from "./callout.js";
+import {
+  extractStandaloneFormula,
+  formatStandaloneFormula,
+  tryResolveFormulaTag,
+} from "./formula.js";
+import {
+  ADOC_RAW_CONTENT_TYPE,
+  formatOpaquePlaceholder,
+  getElementAttrs,
+  getElementChildren,
+  hasCommentAnchorAttr,
+  hasFootnoteRefAttr,
+  isJsonMlElement,
+  prefixBlockquote,
+  wrapFencedCodeBlock,
+  type OpaqueDetection,
+} from "./jsonml.js";
+import {
+  FORMULA_PLUGIN_TYPE,
+  TEXT_DIAGRAM_PLUGIN_TYPE,
+} from "./plugin-parts.js";
+import { tryNormalizeSimpleTable } from "./table.js";
+import { tryNormalizeTextDiagramCard } from "./text-diagram.js";
 
 /**
  * 文字文档（adoc / application/x-alidocs-word）JSONML 规范化与 Markdown 渲染核心模块：
@@ -15,10 +38,15 @@ import { resolveCalloutAlertType } from "./callout.js";
  * 同时对无法无损转纯 Markdown 的复杂富文本块标记为保留块（Opaque Block）。
  */
 
-export const ADOC_RAW_CONTENT_TYPE = "application/x-alidocs-word";
-export const TEXT_DIAGRAM_PLUGIN_TYPE =
-  "application/x-alidocs-plugin-text-diagram";
-export const FORMULA_PLUGIN_TYPE = "application/x-alidocs-plugin-formula";
+export {
+  ADOC_RAW_CONTENT_TYPE,
+  FORMULA_PLUGIN_TYPE,
+  TEXT_DIAGRAM_PLUGIN_TYPE,
+  formatOpaquePlaceholder,
+  getElementAttrs,
+  getElementChildren,
+  isJsonMlElement,
+};
 
 export interface NormalizeAdocOptions {
   mainPartId: string;
@@ -32,106 +60,7 @@ const LIST_BLOCK_TYPES = new Set([
   "task_list_item",
 ]);
 
-const ALLOWED_CALLOUT_CHILD_TYPES = new Set([
-  "paragraph",
-  "heading",
-  "bullet_list_item",
-  "ordered_list_item",
-  "task_list_item",
-  "blockquote",
-  "code",
-  "hr",
-]);
-
 const KNOWN_SAFE_INLINE_TAGS = new Set(["span", "text", "inlineCode", "a", "br"]);
-
-interface OpaqueDetection {
-  type: string;
-  reason: string;
-}
-
-function hasCommentAnchorAttr(attrs: Record<string, unknown>): boolean {
-  for (const [key, val] of Object.entries(attrs)) {
-    if (!/comment/i.test(key)) {
-      continue;
-    }
-    if (Array.isArray(val) && val.length > 0) {
-      return true;
-    }
-    if (typeof val === "string" && val.trim().length > 0) {
-      return true;
-    }
-    if (typeof val === "boolean" && val) {
-      return true;
-    }
-    if (isPlainObject(val) && Object.keys(val).length > 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function hasFootnoteRefAttr(attrs: Record<string, unknown>): boolean {
-  return Array.isArray(attrs.refs) && attrs.refs.length > 0;
-}
-
-type FormulaTagResolution =
-  | { ok: true; formula: string }
-  | { ok: false; opaque: OpaqueDetection };
-
-function tryResolveFormulaTag(
-  attrs: Record<string, unknown>,
-  parts: Record<string, AlidocsPackagePart> | undefined,
-): FormulaTagResolution | undefined {
-  if (
-    attrs.tagType !== "hetu" ||
-    !isPlainObject(attrs.metadata) ||
-    attrs.metadata.type !== FORMULA_PLUGIN_TYPE
-  ) {
-    return undefined;
-  }
-
-  if (hasCommentAnchorAttr(attrs)) {
-    return {
-      ok: false,
-      opaque: { type: "comment", reason: "comment_anchor" },
-    };
-  }
-  if (hasFootnoteRefAttr(attrs)) {
-    return {
-      ok: false,
-      opaque: { type: "footnote", reason: "footnote_ref" },
-    };
-  }
-
-  const partId =
-    typeof attrs.metadata.id === "string" ? attrs.metadata.id.trim() : "";
-  const part = partId ? parts?.[partId] : undefined;
-  if (
-    part &&
-    typeof part.type === "string" &&
-    part.type.length > 0 &&
-    part.type !== FORMULA_PLUGIN_TYPE
-  ) {
-    return {
-      ok: false,
-      opaque: { type: "formula", reason: "invalid_formula_part" },
-    };
-  }
-
-  const partData = part && isPlainObject(part.data) ? part.data : undefined;
-  const rawFormula =
-    partData && typeof partData.formula === "string" ? partData.formula : "";
-
-  if (rawFormula.trim().length === 0) {
-    return {
-      ok: false,
-      opaque: { type: "formula", reason: "missing_formula_part" },
-    };
-  }
-
-  return { ok: true, formula: rawFormula };
-}
 
 function detectOpaqueInElement(
   element: JsonMlElement,
@@ -242,18 +171,6 @@ function resolveOpaqueBlockClassification(
   return { type: tag, reason: `unsupported_block_tag:${tag}` };
 }
 
-export function isJsonMlElement(value: unknown): value is JsonMlElement {
-  return Array.isArray(value) && typeof value[0] === "string";
-}
-
-export function getElementAttrs(element: JsonMlElement): Record<string, unknown> {
-  return isPlainObject(element[1]) ? element[1] : {};
-}
-
-export function getElementChildren(element: JsonMlElement): unknown[] {
-  return isPlainObject(element[1]) ? element.slice(2) : element.slice(1);
-}
-
 function extractPlainText(
   children: unknown[],
   parts?: Record<string, AlidocsPackagePart>,
@@ -293,16 +210,6 @@ function wrapInlineCode(codeText: string): string {
   const needsPadding =
     longest > 0 && (codeText.startsWith("`") || codeText.endsWith("`"));
   return needsPadding ? `${fence} ${codeText} ${fence}` : `${fence}${codeText}${fence}`;
-}
-
-function wrapFencedCodeBlock(codeText: string, syntax: string): string {
-  const matches = codeText.match(/`{3,}/g);
-  const longest = matches
-    ? matches.reduce((max, run) => Math.max(max, run.length), 0)
-    : 0;
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  const lang = syntax && syntax !== "plaintext" ? syntax : "";
-  return `${fence}${lang}\n${codeText}\n${fence}`;
 }
 
 function applyTextMarks(
@@ -421,74 +328,6 @@ function renderInlines(
   return chunks.join("");
 }
 
-function collectStandaloneFormula(
-  children: unknown[],
-  parts: Record<string, AlidocsPackagePart> | undefined,
-  found: string[],
-): boolean {
-  for (const child of children) {
-    if (typeof child === "string") {
-      if (child.trim().length > 0) {
-        return false;
-      }
-      continue;
-    }
-    if (!isJsonMlElement(child)) {
-      continue;
-    }
-    const tag = child[0];
-    const attrs = getElementAttrs(child);
-    const subChildren = getElementChildren(child);
-
-    if (tag === "tag") {
-      const formulaResolution = tryResolveFormulaTag(attrs, parts);
-      if (!formulaResolution?.ok) {
-        return false;
-      }
-      found.push(formulaResolution.formula);
-      if (found.length > 1) {
-        return false;
-      }
-      continue;
-    }
-    if (tag === "span" || tag === "text") {
-      if (!collectStandaloneFormula(subChildren, parts, found)) {
-        return false;
-      }
-      continue;
-    }
-    return false;
-  }
-  return true;
-}
-
-function extractStandaloneFormula(
-  children: unknown[],
-  parts: Record<string, AlidocsPackagePart> | undefined,
-): string | undefined {
-  const found: string[] = [];
-  if (!collectStandaloneFormula(children, parts, found) || found.length !== 1) {
-    return undefined;
-  }
-  return found[0];
-}
-
-function formatStandaloneFormula(formula: string): string {
-  const trimmed = formula.trim();
-  return trimmed.includes("\n") ? `$$\n${trimmed}\n$$` : `$$${trimmed}$$`;
-}
-
-function prefixBlockquote(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => (line.length > 0 ? `> ${line}` : ">"))
-    .join("\n");
-}
-
-export function formatOpaquePlaceholder(blockId: string, type: string): string {
-  return `<!-- block:${blockId} type:${type} -->`;
-}
-
 export function renderAdocMarkdown(
   blocks: readonly NormalizedBlock[],
   options: RenderMarkdownOptions = {},
@@ -532,417 +371,31 @@ export function renderAdocMarkdown(
   return output;
 }
 
-const ALLOWED_TABLE_ATTR_KEYS = new Set([
-  "uuid",
-  "colsWidth",
-  "colWidths",
-  "width",
-  "align",
-  "tableLayout",
-  "sr",
-]);
-
-const ALLOWED_TR_ATTR_KEYS = new Set(["uuid", "height"]);
-
-const ALLOWED_TC_ATTR_KEYS = new Set([
-  "uuid",
-  "width",
-  "align",
-  "vAlign",
-  "colSpan",
-  "rowSpan",
-]);
-
-const ALLOWED_CELL_P_ATTR_KEYS = new Set([
-  "uuid",
-  "align",
-  "textAlign",
-  "dir",
-]);
-
-function isPositiveNumberArray(value: unknown): value is number[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((n) => typeof n === "number" && Number.isFinite(n) && n > 0)
-  );
-}
-
-function isAllowedTableAttrs(
-  attrs: Record<string, unknown>,
-  colCount: number,
-): boolean {
-  if (attrs.sr === true) {
-    return false;
-  }
-  if (hasCommentAnchorAttr(attrs) || hasFootnoteRefAttr(attrs)) {
-    return false;
-  }
-  for (const [key, val] of Object.entries(attrs)) {
-    if (val === undefined) {
-      continue;
-    }
-    if (!ALLOWED_TABLE_ATTR_KEYS.has(key)) {
-      return false;
-    }
-    if (key === "sr" && val !== false) {
-      return false;
-    }
-    if (key === "colsWidth" || key === "colWidths") {
-      if (!isPositiveNumberArray(val) || val.length !== colCount) {
-        return false;
-      }
-    }
-    if (key === "width") {
-      const validNum =
-        typeof val === "number" && Number.isFinite(val) && val > 0;
-      const validStr = typeof val === "string" && val.trim().length > 0;
-      if (!validNum && !validStr) {
-        return false;
-      }
-    }
-    if (key === "align" || key === "tableLayout") {
-      if (typeof val !== "string") {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function isAllowedTrAttrs(attrs: Record<string, unknown>): boolean {
-  if (hasCommentAnchorAttr(attrs) || hasFootnoteRefAttr(attrs)) {
-    return false;
-  }
-  for (const [key, val] of Object.entries(attrs)) {
-    if (val === undefined) {
-      continue;
-    }
-    if (!ALLOWED_TR_ATTR_KEYS.has(key)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isAllowedTcAttrs(attrs: Record<string, unknown>): boolean {
-  if (hasCommentAnchorAttr(attrs) || hasFootnoteRefAttr(attrs)) {
-    return false;
-  }
-  for (const [key, val] of Object.entries(attrs)) {
-    if (val === undefined) {
-      continue;
-    }
-    if (!ALLOWED_TC_ATTR_KEYS.has(key)) {
-      return false;
-    }
-    if ((key === "colSpan" || key === "rowSpan") && val !== 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isAllowedCellParagraph(
-  element: JsonMlElement,
-  parts?: Record<string, AlidocsPackagePart>,
-): boolean {
-  if (element[0] !== "p") {
-    return false;
-  }
-  const attrs = getElementAttrs(element);
-  if (isPlainObject(attrs.list) || attrs.list !== undefined) {
-    return false;
-  }
-  if (attrs.quote === true || attrs.blockquote === true) {
-    return false;
-  }
-  for (const [key, val] of Object.entries(attrs)) {
-    if (val === undefined) {
-      continue;
-    }
-    if (!ALLOWED_CELL_P_ATTR_KEYS.has(key)) {
-      return false;
-    }
-  }
-  return detectOpaqueInElement(element, parts) === undefined;
-}
-
-function isUniformlyBoldCell(children: unknown[]): boolean {
-  let sawBoldLeaf = false;
-
-  const inspect = (nodes: unknown[]): boolean => {
-    for (const node of nodes) {
-      if (typeof node === "string") {
-        if (node.trim().length > 0) {
-          return false;
-        }
-        continue;
-      }
-      if (!isJsonMlElement(node)) {
-        continue;
-      }
-      const tag = node[0];
-      const attrs = getElementAttrs(node);
-      const subChildren = getElementChildren(node);
-
-      if (
-        (tag === "span" && attrs["data-type"] === "leaf") ||
-        tag === "text"
-      ) {
-        const text = extractPlainText(subChildren);
-        if (text.trim().length === 0) {
-          continue;
-        }
-        if (attrs.bold !== true) {
-          return false;
-        }
-        sawBoldLeaf = true;
-        continue;
-      }
-      if (tag === "inlineCode" || tag === "br" || tag === "tag") {
-        continue;
-      }
-      if (!inspect(subChildren)) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  return inspect(children) && sawBoldLeaf;
-}
-
-function formatGfmTableCell(rawMarkdown: string): string {
-  return rawMarkdown
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\n/g, "<br>")
-    .replace(/\|/g, "\\|")
-    .trim();
-}
-
-function tryNormalizeSimpleTable(
-  attrs: Record<string, unknown>,
-  children: unknown[],
-  parts?: Record<string, AlidocsPackagePart>,
-): { type: "table"; markdown: string; text: string } | undefined {
-  if (children.length === 0) {
-    return undefined;
-  }
-
-  const parsedRows: JsonMlElement[][] = [];
-  let expectedColCount: number | undefined;
-
-  for (const rowNode of children) {
-    if (!isJsonMlElement(rowNode) || rowNode[0] !== "tr") {
-      return undefined;
-    }
-    if (!isAllowedTrAttrs(getElementAttrs(rowNode))) {
-      return undefined;
-    }
-
-    const rowChildren = getElementChildren(rowNode);
-    if (rowChildren.length === 0) {
-      return undefined;
-    }
-
-    const cellParagraphs: JsonMlElement[] = [];
-    for (const cellNode of rowChildren) {
-      if (!isJsonMlElement(cellNode) || cellNode[0] !== "tc") {
-        return undefined;
-      }
-      if (!isAllowedTcAttrs(getElementAttrs(cellNode))) {
-        return undefined;
-      }
-      const cellChildren = getElementChildren(cellNode);
-      if (cellChildren.length !== 1) {
-        return undefined;
-      }
-      const onlyChild = cellChildren[0];
-      if (!isJsonMlElement(onlyChild) || !isAllowedCellParagraph(onlyChild, parts)) {
-        return undefined;
-      }
-      cellParagraphs.push(onlyChild);
-    }
-
-    if (expectedColCount === undefined) {
-      expectedColCount = cellParagraphs.length;
-    } else if (cellParagraphs.length !== expectedColCount) {
-      return undefined;
-    }
-
-    parsedRows.push(cellParagraphs);
-  }
-
-  if (expectedColCount === undefined || expectedColCount === 0) {
-    return undefined;
-  }
-  if (!isAllowedTableAttrs(attrs, expectedColCount)) {
-    return undefined;
-  }
-
-  const renderedRows: string[][] = [];
-  const plainTextRows: string[][] = [];
-
-  for (let rowIdx = 0; rowIdx < parsedRows.length; rowIdx += 1) {
-    const row = parsedRows[rowIdx]!;
-    const mdCells: string[] = [];
-    const textCells: string[] = [];
-
-    for (const cellParagraph of row) {
-      const pChildren = getElementChildren(cellParagraph);
-      const stripBold = rowIdx === 0 && isUniformlyBoldCell(pChildren);
-      const rawCellMd = renderInlines(pChildren, {
-        ...(stripBold ? { stripBold: true } : {}),
-        ...(parts ? { parts } : {}),
-      });
-      mdCells.push(formatGfmTableCell(rawCellMd));
-      textCells.push(extractPlainText(pChildren, parts));
-    }
-
-    renderedRows.push(mdCells);
-    plainTextRows.push(textCells);
-  }
-
-  const headerLine = `| ${renderedRows[0]!.join(" | ")} |`;
-  const separatorLine = `| ${Array.from({ length: expectedColCount }, () => "---").join(" | ")} |`;
-  const bodyLines = renderedRows
-    .slice(1)
-    .map((row) => `| ${row.join(" | ")} |`);
-
-  return {
-    type: "table",
-    markdown: [headerLine, separatorLine, ...bodyLines].join("\n"),
-    text: plainTextRows.map((row) => row.join(" | ")).join("\n"),
-  };
-}
-
-function tryNormalizeTextDiagramCard(
-  attrs: Record<string, unknown>,
-  parts: Record<string, AlidocsPackagePart> | undefined,
-):
-  | { opaque: false; type: "text_diagram"; markdown: string; text: string }
-  | { opaque: true; type: string; reason: string }
-  | undefined {
-  if (
-    attrs.cardType !== "hetu" ||
-    !isPlainObject(attrs.metadata) ||
-    attrs.metadata.type !== TEXT_DIAGRAM_PLUGIN_TYPE
-  ) {
-    return undefined;
-  }
-
-  if (hasCommentAnchorAttr(attrs)) {
-    return { opaque: true, type: "comment", reason: "comment_anchor" };
-  }
-  if (hasFootnoteRefAttr(attrs)) {
-    return { opaque: true, type: "footnote", reason: "footnote_ref" };
-  }
-
-  const partId =
-    typeof attrs.metadata.id === "string" ? attrs.metadata.id.trim() : "";
-  const part = partId ? parts?.[partId] : undefined;
-  const partData = part && isPlainObject(part.data) ? part.data : undefined;
-  const code =
-    partData && typeof partData.code === "string" ? partData.code : "";
-
-  if (code.trim().length === 0) {
-    return {
-      opaque: true,
-      type: "card",
-      reason: "missing_text_diagram_part",
-    };
-  }
-
-  const rawLang =
-    partData && typeof partData.type === "string" ? partData.type.trim() : "";
-  const lang = rawLang.length > 0 ? rawLang : "mermaid";
-
-  return {
-    opaque: false,
-    type: "text_diagram",
-    markdown: wrapFencedCodeBlock(code, lang),
-    text: code,
-  };
-}
-
 interface BlockNormalizeContext {
   parts?: Record<string, AlidocsPackagePart>;
   orderedListCounters: Map<string, number>;
 }
 
-function tryNormalizeCalloutContainer(
-  attrs: Record<string, unknown>,
-  children: unknown[],
-  parts: Record<string, AlidocsPackagePart> | undefined,
-):
-  | { opaque: false; type: "callout"; markdown: string; text: string }
-  | { opaque: true; type: "callout"; reason: string }
-  | undefined {
-  if (attrs.subType !== "colorBlocks") {
-    return undefined;
-  }
-
-  if (hasCommentAnchorAttr(attrs)) {
-    return { opaque: true, type: "callout", reason: "callout_comment_anchor" };
-  }
-  if (hasFootnoteRefAttr(attrs)) {
-    return { opaque: true, type: "callout", reason: "callout_footnote_ref" };
-  }
-
-  const childElements: JsonMlElement[] = [];
-  for (const child of children) {
-    if (isJsonMlElement(child)) {
-      childElements.push(child);
-      continue;
-    }
-    if (typeof child === "string" && child.trim().length > 0) {
-      return {
-        opaque: true,
-        type: "callout",
-        reason: "callout_unexpected_child",
-      };
-    }
-  }
-
-  if (childElements.length === 0) {
-    return { opaque: true, type: "callout", reason: "callout_empty" };
-  }
-
-  const childContext: BlockNormalizeContext = {
-    parts,
-    orderedListCounters: new Map<string, number>(),
-  };
-  const innerBlocks: NormalizedBlock[] = [];
-  for (let i = 0; i < childElements.length; i += 1) {
-    const innerBlock = normalizeSingleBlock(childElements[i]!, i, childContext);
-    if (
-      innerBlock.opaque ||
-      !ALLOWED_CALLOUT_CHILD_TYPES.has(innerBlock.type)
-    ) {
-      return {
-        opaque: true,
-        type: "callout",
-        reason: `callout_contains_opaque:${innerBlock.type}`,
-      };
-    }
-    innerBlocks.push(innerBlock);
-  }
-
-  const alertType = resolveCalloutAlertType(attrs);
-  const innerMarkdown = renderAdocMarkdown(innerBlocks);
-  const markdown = `> [!${alertType}]\n${prefixBlockquote(innerMarkdown)}`;
-  const text = innerBlocks
-    .map((block) => block.text)
-    .filter((line) => line.length > 0)
-    .join("\n");
-
+function buildOpaqueBlock(
+  index: number,
+  blockId: string,
+  tag: string,
+  type: string,
+  reason: string,
+  text: string,
+  raw: JsonMlElement,
+): NormalizedBlock {
   return {
-    opaque: false,
-    type: "callout",
-    markdown,
+    index,
+    blockId,
+    uuid: blockId,
+    tag,
+    type,
+    opaque: true,
+    opaqueReason: reason,
+    markdown: formatOpaquePlaceholder(blockId, type),
     text,
+    raw,
   };
 }
 
@@ -963,18 +416,15 @@ function normalizeSingleBlock(
   if (headingMatch?.[1]) {
     const opaqueHit = detectOpaqueInElement(child, context.parts);
     if (opaqueHit) {
-      return {
+      return buildOpaqueBlock(
         index,
-        blockId: rawUuid,
-        uuid: rawUuid,
+        rawUuid,
         tag,
-        type: opaqueHit.type,
-        opaque: true,
-        opaqueReason: opaqueHit.reason,
-        markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
-        text: extractPlainText(children, context.parts),
-        raw: child,
-      };
+        opaqueHit.type,
+        opaqueHit.reason,
+        extractPlainText(children, context.parts),
+        child,
+      );
     }
 
     const level = Number(headingMatch[1]);
@@ -1000,18 +450,15 @@ function normalizeSingleBlock(
   if (tag === "p") {
     const opaqueHit = detectOpaqueInElement(child, context.parts);
     if (opaqueHit) {
-      return {
+      return buildOpaqueBlock(
         index,
-        blockId: rawUuid,
-        uuid: rawUuid,
+        rawUuid,
         tag,
-        type: opaqueHit.type,
-        opaque: true,
-        opaqueReason: opaqueHit.reason,
-        markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
-        text: extractPlainText(children, context.parts),
-        raw: child,
-      };
+        opaqueHit.type,
+        opaqueHit.reason,
+        extractPlainText(children, context.parts),
+        child,
+      );
     }
 
     const inlineMd = renderInlines(
@@ -1115,27 +562,21 @@ function normalizeSingleBlock(
   }
 
   if (tag === "code") {
-    if (hasCommentAnchorAttr(attrs)) {
-      return {
-        index,
-        blockId: rawUuid,
-        uuid: rawUuid,
-        tag,
-        type: "comment",
-        opaque: true,
-        opaqueReason: "comment_anchor",
-        markdown: formatOpaquePlaceholder(rawUuid, "comment"),
-        text:
-          typeof attrs.code === "string"
-            ? attrs.code
-            : extractPlainText(children),
-        raw: child,
-      };
-    }
     const codeText =
       typeof attrs.code === "string"
         ? attrs.code
         : extractPlainText(children);
+    if (hasCommentAnchorAttr(attrs)) {
+      return buildOpaqueBlock(
+        index,
+        rawUuid,
+        tag,
+        "comment",
+        "comment_anchor",
+        codeText,
+        child,
+      );
+    }
     const syntax = typeof attrs.syntax === "string" ? attrs.syntax.trim() : "";
     return {
       index,
@@ -1165,7 +606,12 @@ function normalizeSingleBlock(
   }
 
   if (tag === "table") {
-    const simpleTable = tryNormalizeSimpleTable(attrs, children, context.parts);
+    const simpleTable = tryNormalizeSimpleTable(attrs, children, {
+      parts: context.parts,
+      detectOpaqueInElement,
+      renderInlines,
+      extractPlainText,
+    });
     if (simpleTable) {
       return {
         index,
@@ -1185,18 +631,15 @@ function normalizeSingleBlock(
     const diagramResult = tryNormalizeTextDiagramCard(attrs, context.parts);
     if (diagramResult) {
       if (diagramResult.opaque) {
-        return {
+        return buildOpaqueBlock(
           index,
-          blockId: rawUuid,
-          uuid: rawUuid,
+          rawUuid,
           tag,
-          type: diagramResult.type,
-          opaque: true,
-          opaqueReason: diagramResult.reason,
-          markdown: formatOpaquePlaceholder(rawUuid, diagramResult.type),
-          text: extractPlainText(children),
-          raw: child,
-        };
+          diagramResult.type,
+          diagramResult.reason,
+          extractPlainText(children),
+          child,
+        );
       }
       return {
         index,
@@ -1213,25 +656,25 @@ function normalizeSingleBlock(
   }
 
   if (tag === "container") {
-    const calloutResult = tryNormalizeCalloutContainer(
-      attrs,
-      children,
-      context.parts,
-    );
+    const calloutResult = tryNormalizeCalloutContainer(attrs, children, {
+      normalizeChildBlock: (element, childIdx, orderedListCounters) =>
+        normalizeSingleBlock(element, childIdx, {
+          parts: context.parts,
+          orderedListCounters,
+        }),
+      renderBlocksMarkdown: (innerBlocks) => renderAdocMarkdown(innerBlocks),
+    });
     if (calloutResult) {
       if (calloutResult.opaque) {
-        return {
+        return buildOpaqueBlock(
           index,
-          blockId: rawUuid,
-          uuid: rawUuid,
+          rawUuid,
           tag,
-          type: calloutResult.type,
-          opaque: true,
-          opaqueReason: calloutResult.reason,
-          markdown: formatOpaquePlaceholder(rawUuid, calloutResult.type),
-          text: extractPlainText(children),
-          raw: child,
-        };
+          calloutResult.type,
+          calloutResult.reason,
+          extractPlainText(children),
+          child,
+        );
       }
       return {
         index,
@@ -1248,19 +691,15 @@ function normalizeSingleBlock(
   }
 
   const opaqueClass = resolveOpaqueBlockClassification(tag, attrs);
-  const placeholder = formatOpaquePlaceholder(rawUuid, opaqueClass.type);
-  return {
+  return buildOpaqueBlock(
     index,
-    blockId: rawUuid,
-    uuid: rawUuid,
+    rawUuid,
     tag,
-    type: opaqueClass.type,
-    opaque: true,
-    opaqueReason: opaqueClass.reason,
-    markdown: placeholder,
-    text: extractPlainText(children, context.parts),
-    raw: child,
-  };
+    opaqueClass.type,
+    opaqueClass.reason,
+    extractPlainText(children, context.parts),
+    child,
+  );
 }
 
 export function normalizeAdocBody(

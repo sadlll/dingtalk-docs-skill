@@ -5,12 +5,7 @@ import type {
   UpdatePlan,
   UpdatePlanContext,
 } from "../update-pipeline.js";
-import {
-  combineBodyAndPluginOperations,
-  parseNonEmptyAdocMarkdown,
-  verifyAddedBlocksInReadBack,
-  verifyPluginPartsInReadBack,
-} from "./shared.js";
+import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
 
 /**
  * 末尾追加更新模式（--mode append）：
@@ -52,14 +47,10 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
       }),
     );
 
-    const operations = combineBodyAndPluginOperations(
+    return buildAdocUpdatePlan({
+      mode: "append",
       bodyOperations,
       pluginParts,
-    );
-
-    return {
-      mode: "append",
-      operations,
       targetBlocks: [],
       addedBlocks,
       riskSummary: {
@@ -68,31 +59,10 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
         affectedOpaqueBlocks: [],
         summary: `仅在文档末尾（索引 ${existingChildCount} 起）追加 ${addedBlocks.length} 个新文档块，不改动或删除任何已有文档块及保留块。`,
       },
-      verifyReadBack(readBack) {
-        const checkedBlockIds = addedBlocks.map((b) => b.blockId);
-        const verified = verifyAddedBlocksInReadBack({
-          readBackBlocks: readBack.document.blocks,
-          addedBlocks,
-          blockLabel: "新增块",
-        });
-        const pluginReasons = verifyPluginPartsInReadBack({
-          readBackParts: readBack.document.parts,
-          expectedPluginParts: pluginParts,
-        });
-        const reasons = [...verified.reasons, ...pluginReasons];
-
-        return {
-          ok:
-            reasons.length === 0 &&
-            verified.matchedBlockCount === addedBlocks.length,
-          checkedBlockIds,
-          matchedBlockCount: verified.matchedBlockCount,
-          reasons,
-        };
-      },
+      readBackBlockLabel: "新增块",
       extraData: {
         insertStartIndex: existingChildCount,
       },
-    };
+    });
   },
 };

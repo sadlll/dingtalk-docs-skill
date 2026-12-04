@@ -1,37 +1,18 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli/run-cli.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
-import {
-  startFakeAlidocsServer,
-  type FakeAlidocsServer,
-} from "./helpers/fake-alidocs-server.js";
+import { createTestServerHarness } from "./helpers/test-env.js";
 
 const MAIN_PART_ID = "00000000-0000-0000-0000-000000000001";
 const TEXT_DIAGRAM_PLUGIN_TYPE = "application/x-alidocs-plugin-text-diagram";
 const FLOWCHART_PLUGIN_TYPE = "application/x-alidocs-plugin-flowchart";
 
-const tempDirs: string[] = [];
-const activeServers: FakeAlidocsServer[] = [];
-
-function createTempSessionPath(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-text-diagram-test-"));
-  tempDirs.push(dir);
-  return path.join(dir, "session.json");
-}
-
-function createTestEnv(server: FakeAlidocsServer): Record<string, string> {
-  return {
-    DTDOC_SESSION_PATH: createTempSessionPath(),
-    DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
-    DINGTALK_COOKIE:
-      "doc_atoken=DOC_ATOKEN_DIAGRAM_SECRET_112233; XSRF-TOKEN=XSRF_DIAGRAM_SECRET_445566",
-  };
-}
+const harness = createTestServerHarness({
+  tempDirPrefix: "dtdoc-text-diagram-test-",
+  cookieHeader:
+    "doc_atoken=DOC_ATOKEN_DIAGRAM_SECRET_112233; XSRF-TOKEN=XSRF_DIAGRAM_SECRET_445566",
+});
+const createTestEnv = harness.createTestEnv;
 
 function buildTextDiagramCard(blockUuid: string, partUuid: string): unknown[] {
   return [
@@ -66,24 +47,12 @@ function buildFlowchartCard(blockUuid: string, partUuid: string): unknown[] {
 }
 
 afterEach(async () => {
-  while (activeServers.length > 0) {
-    const server = activeServers.pop();
-    if (server) {
-      await server.close();
-    }
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  await harness.cleanup();
 });
 
 describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增量闭环 (#10)", () => {
   it("读取包含 checkpoint 文本绘图、未合并 init_we_plugin/set_data 增量、画布流程图与缺失 part 卡片的文档", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReadTextDiagram001";
     const cpPartId = "part-cp-mermaid-001";
@@ -262,8 +231,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
   });
 
   it("append 模式写入 mermaid 文本绘图与普通代码块：dry-run 预览正确、单次 /s/delta 原子提交 card + init_we_plugin 并通过回读校验", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeAppendTextDiagram001";
     server.setDocument({
@@ -467,8 +435,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
   });
 
   it("replace --block-id 原地替换文本绘图块，同步提交 t=6 + t=1 + init_we_plugin，并保证周围普通块与画布流程图保留块 100% 无损", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReplaceTextDiagram001";
     const oldPartId = "part-old-mermaid-001";
@@ -583,8 +550,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
   });
 
   it("服务端返回 ack 且仅落盘 card 但丢失插件 part 时，写后纯 HTTP 回读校验返回 WRITE_VERIFICATION_FAILED", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeDiagramVerifyFail001";
     server.setDocument({
@@ -626,8 +592,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
   });
 
   it("仅含普通文本与有效文本绘图块的文档执行 --mode overwrite --yes 无需 --force 直接放行并写入新 Mermaid 图表", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeOverwriteTextDiagram001";
     const existingPartId = "part-existing-mermaid-001";
@@ -706,8 +671,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
   });
 
   it("含画布型流程图或缺失插件 part 的文本绘图文档执行 --mode overwrite --yes 未带 --force 时触发 UNSUPPORTED_OVERWRITE_RISK", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const flowchartNodeId = "nodeOverwriteFlowchartRisk001";
     server.setDocument({
@@ -807,8 +771,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
   });
 
   it("边界场景：支持非 mermaid 语言与默认语言回退、批注锚点卡片安全降级、单次追加多张 Mermaid 图、空 mermaid 围栏安全回退及 --match 定位文本绘图", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeDiagramEdges001";
     server.setDocument({
@@ -950,5 +913,218 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
         text: "sequenceDiagram\n  Alice->>Bob: Updated",
       },
     ]);
+  });
+
+  it("文本绘图卡片关联的插件 part.type 与 application/x-alidocs-plugin-text-diagram 不匹配时降级为保留块，且未传 --force 覆写时返回 UNSUPPORTED_OVERWRITE_RISK", async () => {
+    const server = await harness.startServer();
+
+    const nodeId = "nodeDiagramMismatchedPartType001";
+    const mismatchedPartId = "part-wrong-type-001";
+    server.setDocument({
+      nodeId,
+      title: "文本绘图 part.type 失配保护测试",
+      baseVersion: 2,
+      packageContent: buildAdocPackage(
+        [buildTextDiagramCard("blk-wrong-type-diagram", mismatchedPartId)],
+        {
+          extraParts: {
+            [mismatchedPartId]: {
+              id: mismatchedPartId,
+              type: "application/x-alidocs-plugin-formula",
+              version: 1,
+              data: {
+                type: "mermaid",
+                code: "graph TD\n  WrongType --> ShouldDegrade",
+              },
+            },
+          },
+        },
+      ),
+    });
+
+    const env = createTestEnv(server);
+
+    const readRes = await runCli(
+      ["doc", "read", nodeId, "--format", "json"],
+      { env },
+    );
+    expect(readRes.exitCode).toBe(0);
+    const readData = JSON.parse(readRes.stdout).data;
+    expect(readData.opaqueBlockCount).toBe(1);
+    expect(readData.hasOpaqueBlocks).toBe(true);
+    expect(readData.blocks).toMatchObject([
+      {
+        blockId: "blk-wrong-type-diagram",
+        type: "card",
+        opaque: true,
+        opaqueReason: "invalid_text_diagram_part",
+        markdown: "<!-- block:blk-wrong-type-diagram type:card -->",
+      },
+    ]);
+
+    const overwriteRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "overwrite",
+        "--content",
+        "# 试图覆写",
+        "--yes",
+      ],
+      { env },
+    );
+    expect(overwriteRes.exitCode).toBe(4);
+    expect(JSON.parse(overwriteRes.stdout)).toMatchObject({
+      ok: false,
+      errorCode: "UNSUPPORTED_OVERWRITE_RISK",
+      details: {
+        opaqueBlockCount: 1,
+        affectedOpaqueBlocks: [
+          {
+            blockId: "blk-wrong-type-diagram",
+            type: "card",
+            reason: "invalid_text_diagram_part",
+          },
+        ],
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("写侧支持显式文本绘图语言（plantuml / puml / dot / graphviz / d2 等）路由为文本绘图插件卡片并无损往返，普通代码语言（ts / text / json / bash）保持普通代码块", async () => {
+    const server = await harness.startServer();
+
+    const nodeId = "nodeExplicitDiagramLangs001";
+    server.setDocument({
+      nodeId,
+      title: "多语言文本绘图往返测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([]),
+    });
+
+    const env = createTestEnv(server);
+    const plantumlCode = "@startuml\nAlice -> Bob: Hello\n@enduml";
+    const dotCode = "digraph G {\n  A -> B;\n}";
+    const d2Code = "client -> server: request";
+    const markdown = [
+      "```plantuml",
+      plantumlCode,
+      "```",
+      "",
+      "```puml",
+      "@startuml\nClient -> Gateway: Ping\n@enduml",
+      "```",
+      "",
+      "```dot",
+      dotCode,
+      "```",
+      "",
+      "```d2",
+      d2Code,
+      "```",
+      "",
+      "```ts",
+      "const lang = 'ts';",
+      "```",
+      "",
+      "```text",
+      "@startuml\nPLAIN_CODE_ONLY\n@enduml",
+      "```",
+      "",
+      "```json",
+      "{\"ok\": true}",
+      "```",
+      "",
+      "```bash",
+      "echo hello",
+      "```",
+    ].join("\n");
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--revision",
+        "1",
+        "--content",
+        markdown,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    // 8 body blocks (4 text_diagram + 4 code) + 4 init_we_plugin = 12 operations
+    expect(writeParsed).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        verified: true,
+        operationCount: 12,
+      },
+    });
+    expect(
+      (writeParsed.data.addedBlocks as Array<{ type: string; opaque?: boolean }>).map(
+        (b) => ({ type: b.type, opaque: b.opaque }),
+      ),
+    ).toEqual([
+      { type: "text_diagram", opaque: false },
+      { type: "text_diagram", opaque: false },
+      { type: "text_diagram", opaque: false },
+      { type: "text_diagram", opaque: false },
+      { type: "code", opaque: false },
+      { type: "code", opaque: false },
+      { type: "code", opaque: false },
+      { type: "code", opaque: false },
+    ]);
+
+    // 核对单次 /s/delta 中文本绘图插件 init_we_plugin 的规范 type 与 code 载荷
+    const deltaFrame = server.wsConnections[0]!.frames
+      .filter((f) => f.direction === "inbound")
+      .find((f) => f.frame.path === "/s/delta")!.frame;
+    const ops = JSON.parse(
+      (deltaFrame.payload as Record<string, unknown>).operations as string,
+    ) as Array<{
+      targetType: string;
+      value: {
+        type?: string;
+        payload?: { data?: { type?: string; code?: string } };
+      };
+    }>;
+    const diagramPluginPayloads = ops
+      .filter((op) => op.targetType === TEXT_DIAGRAM_PLUGIN_TYPE)
+      .map((op) => op.value.payload?.data);
+    expect(diagramPluginPayloads).toEqual([
+      { type: "plantuml", code: plantumlCode },
+      { type: "plantuml", code: "@startuml\nClient -> Gateway: Ping\n@enduml" },
+      { type: "graphviz", code: dotCode },
+      { type: "d2", code: d2Code },
+    ]);
+
+    // 纯 HTTP 回读验证 plantuml 等显式文本绘图语言与普通代码块全部无损还原
+    const readRes = await runCli(
+      ["doc", "read", nodeId, "--format", "markdown"],
+      { env },
+    );
+    expect(readRes.exitCode).toBe(0);
+    const readData = JSON.parse(readRes.stdout).data;
+    expect(readData.opaqueBlockCount).toBe(0);
+    expect(readData.markdown).toBe(
+      [
+        `\`\`\`plantuml\n${plantumlCode}\n\`\`\``,
+        "```plantuml\n@startuml\nClient -> Gateway: Ping\n@enduml\n```",
+        `\`\`\`graphviz\n${dotCode}\n\`\`\``,
+        `\`\`\`d2\n${d2Code}\n\`\`\``,
+        "```ts\nconst lang = 'ts';\n```",
+        "```text\n@startuml\nPLAIN_CODE_ONLY\n@enduml\n```",
+        "```json\n{\"ok\": true}\n```",
+        "```bash\necho hello\n```",
+      ].join("\n\n"),
+    );
   });
 });
