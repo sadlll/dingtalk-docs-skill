@@ -4,8 +4,11 @@
 
 export {
   ADOC_RAW_CONTENT_TYPE,
+  CALLOUT_ALERT_BGCOLORS,
+  CALLOUT_ALERT_TYPES,
   TEXT_DIAGRAM_PLUGIN_TYPE,
   adocContentAdapter,
+  buildCalloutMetadata,
   formatOpaquePlaceholder,
   getElementAttrs,
   getElementChildren,
@@ -15,6 +18,8 @@ export {
   normalizeAdocBody,
   parseMarkdownInlines,
   renderAdocMarkdown,
+  resolveCalloutAlertType,
+  type CalloutAlertType,
   type MarkdownToAdocOptions,
   type MarkdownToAdocResult,
   type NormalizeAdocOptions,

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { JsonMlElement, PluginPartInit } from "../types.js";
+import { buildCalloutMetadata, type CalloutAlertType } from "./callout.js";
 import { TEXT_DIAGRAM_PLUGIN_TYPE } from "./normalize.js";
 
 /**
@@ -410,7 +411,8 @@ function computeIndentLevel(rawIndent: string): number {
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/;
 const HR_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
-const BLOCKQUOTE_RE = /^>\s?(.*)$/;
+const BLOCKQUOTE_RE = /^[ \t]*>[ \t]?(.*)$/;
+const ALERT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i;
 const TASK_LIST_RE = /^([ \t]*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
 const BULLET_LIST_RE = /^([ \t]*)[-*+]\s+(.*)$/;
 const ORDERED_LIST_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
@@ -638,7 +640,7 @@ function isBlockBoundaryLine(line: string): boolean {
     HEADING_RE.test(trimmed) ||
     FENCE_OPEN_RE.test(trimmed) ||
     HR_RE.test(line) ||
-    BLOCKQUOTE_RE.test(trimmed) ||
+    BLOCKQUOTE_RE.test(line) ||
     TASK_LIST_RE.test(line) ||
     BULLET_LIST_RE.test(line) ||
     ORDERED_LIST_RE.test(line)
@@ -647,11 +649,16 @@ function isBlockBoundaryLine(line: string): boolean {
 
 type ListKind = "bullet" | "ordered" | "task";
 
-export function markdownToAdoc(
+interface InternalMarkdownToAdocOptions extends MarkdownToAdocOptions {
+  inCallout?: boolean;
+}
+
+function convertMarkdownToAdoc(
   markdown: string,
-  options: MarkdownToAdocOptions = {},
+  options: InternalMarkdownToAdocOptions = {},
 ): MarkdownToAdocResult {
   const generateUuid = options.generateUuid ?? (() => crypto.randomUUID());
+  const inCallout = Boolean(options.inCallout);
   const normalized = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
   const blocks: JsonMlElement[] = [];
@@ -712,7 +719,11 @@ export function markdownToAdoc(
       }
 
       const code = codeLines.join("\n");
-      if (rawSyntax.toLowerCase() === "mermaid" && code.trim().length > 0) {
+      if (
+        !inCallout &&
+        rawSyntax.toLowerCase() === "mermaid" &&
+        code.trim().length > 0
+      ) {
         const blockUuid = generateUuid();
         const partUuid = generateUuid();
         blocks.push([
@@ -853,21 +864,65 @@ export function markdownToAdoc(
       continue;
     }
 
-    // 7. 引用块 > ...
-    const quoteMatch = BLOCKQUOTE_RE.exec(trimmed);
+    // 7. 引用块 > ... 与标准 Markdown Alert > [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]
+    const quoteMatch = BLOCKQUOTE_RE.exec(line);
     if (quoteMatch) {
       resetListContext();
       const quoteLines: string[] = [quoteMatch[1] ?? ""];
       i += 1;
       while (i < lines.length) {
-        const nextTrimmed = (lines[i] ?? "").trim();
-        const nextQuote = BLOCKQUOTE_RE.exec(nextTrimmed);
+        const nextLine = lines[i] ?? "";
+        const nextQuote = BLOCKQUOTE_RE.exec(nextLine);
         if (!nextQuote) {
           break;
         }
         quoteLines.push(nextQuote[1] ?? "");
         i += 1;
       }
+
+      const alertMatch = !inCallout
+        ? ALERT_HEADER_RE.exec((quoteLines[0] ?? "").trim())
+        : null;
+      if (alertMatch?.[1]) {
+        const alertType = alertMatch[1].toUpperCase() as CalloutAlertType;
+        const firstLineRest = (alertMatch[2] ?? "").trim();
+        const bodyLines =
+          firstLineRest.length > 0
+            ? [firstLineRest, ...quoteLines.slice(1)]
+            : quoteLines.slice(1);
+        const innerResult = convertMarkdownToAdoc(bodyLines.join("\n"), {
+          generateUuid,
+          inCallout: true,
+        });
+        if (innerResult.pluginParts.length > 0) {
+          pluginParts.push(...innerResult.pluginParts);
+        }
+        const innerBlocks: JsonMlElement[] =
+          innerResult.blocks.length > 0
+            ? innerResult.blocks
+            : [
+                [
+                  "p",
+                  { uuid: generateUuid() },
+                  [
+                    "span",
+                    { "data-type": "text" },
+                    ["span", { "data-type": "leaf" }, ""],
+                  ],
+                ],
+              ];
+        blocks.push([
+          "container",
+          {
+            subType: "colorBlocks",
+            metadata: buildCalloutMetadata(alertType),
+            uuid: generateUuid(),
+          },
+          ...innerBlocks,
+        ]);
+        continue;
+      }
+
       blocks.push([
         "p",
         { uuid: generateUuid(), quote: true },
@@ -876,8 +931,8 @@ export function markdownToAdoc(
       continue;
     }
 
-    // 8. GFM 简单表格（表头行 + 分隔行 + 数据行）
-    if (isTableStartAt(lines, i)) {
+    // 8. GFM 简单表格（表头行 + 分隔行 + 数据行；高亮块内部不生成原生表格）
+    if (!inCallout && isTableStartAt(lines, i)) {
       resetListContext();
       const headerCells = splitTableRowCells(line);
       const colCount = headerCells.length;
@@ -912,7 +967,10 @@ export function markdownToAdoc(
     i += 1;
     while (i < lines.length) {
       const nextLine = lines[i] ?? "";
-      if (isBlockBoundaryLine(nextLine) || isTableStartAt(lines, i)) {
+      if (
+        isBlockBoundaryLine(nextLine) ||
+        (!inCallout && isTableStartAt(lines, i))
+      ) {
         break;
       }
       paraLines.push(nextLine);
@@ -927,6 +985,13 @@ export function markdownToAdoc(
   }
 
   return { blocks, pluginParts };
+}
+
+export function markdownToAdoc(
+  markdown: string,
+  options: MarkdownToAdocOptions = {},
+): MarkdownToAdocResult {
+  return convertMarkdownToAdoc(markdown, options);
 }
 
 export function markdownToAdocBlocks(

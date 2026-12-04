@@ -264,7 +264,8 @@ describe("dtdoc doc update --mode overwrite 整篇覆写与保留块防误覆盖
       [
         "p",
         { uuid: "p-inner" },
-        ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "高亮提示"]],
+        ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "含图片高亮提示"]],
+        ["img", { uuid: "callout-img", src: "https://example.com/callout-guard.png" }],
       ],
     ];
     const inlineImgParagraph = [
@@ -303,7 +304,7 @@ describe("dtdoc doc update --mode overwrite 整篇覆写与保留块防误覆盖
         blockId: "blk-opaque-callout",
         type: "callout",
         index: 2,
-        reason: "block_callout_container",
+        reason: "callout_contains_opaque:img",
       },
       {
         blockId: "blk-opaque-img",

@@ -107,12 +107,13 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
       {
         uuid: "blk-opaque-callout",
         subType: "colorBlocks",
-        backgroundColor: "#FFF7E6",
+        metadata: { bgcolor: "#FFF7E6" },
       },
       [
         "p",
         { uuid: "callout-inner-p" },
         ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "高亮块重要提醒"]],
+        ["img", { uuid: "callout-inner-img", src: "https://example.com/callout-a.png", width: 320 }],
       ],
     ] as const;
 
@@ -293,6 +294,10 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
         "p",
         { uuid: "callout-p" },
         ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "前置保留高亮块"]],
+      ],
+      [
+        "card",
+        { uuid: "callout-inner-card", cardType: "whiteboard", boardId: "wb-callout-1" },
       ],
     ] as const;
     const targetRaw = [
