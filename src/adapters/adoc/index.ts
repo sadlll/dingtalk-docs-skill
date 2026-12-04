@@ -28,6 +28,7 @@ export {
 } from "./callout.js";
 export {
   ADOC_RAW_CONTENT_TYPE,
+  FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
   formatOpaquePlaceholder,
   getElementAttrs,
@@ -43,6 +44,7 @@ export {
   parseMarkdownInlines,
   type MarkdownToAdocOptions,
   type MarkdownToAdocResult,
+  type ParseMarkdownInlinesOptions,
 } from "./markdown-to-jsonml.js";
 
 let cachedDefaultUpdateModeRegistry: UpdateModeRegistry | undefined;

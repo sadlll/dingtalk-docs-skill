@@ -6,6 +6,7 @@ export {
   ADOC_RAW_CONTENT_TYPE,
   CALLOUT_ALERT_BGCOLORS,
   CALLOUT_ALERT_TYPES,
+  FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
   adocContentAdapter,
   buildCalloutMetadata,
@@ -23,6 +24,7 @@ export {
   type MarkdownToAdocOptions,
   type MarkdownToAdocResult,
   type NormalizeAdocOptions,
+  type ParseMarkdownInlinesOptions,
 } from "./adapters/adoc/index.js";
 export {
   ContentAdapterRegistry,
