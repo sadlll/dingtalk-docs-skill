@@ -7,10 +7,7 @@ import type {
   UpdatePlanContext,
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
-import {
-  parseNonEmptyAdocMarkdown,
-  verifyAddedBlocksInReadBack,
-} from "./shared.js";
+import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
 
 /**
  * 局部精准替换更新模式（--mode replace）：
@@ -177,7 +174,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
         : resolveTargetByMatch(current.document.blocks, locator.value, nodeId);
 
     const targetIndex = targetBlock.index;
-    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
@@ -215,7 +212,6 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
       version: 1,
     }));
 
-    const operations: CollabOperationEnvelope[] = [deleteOp, ...insertOps];
     const targetPreview = toBlockPreview(targetBlock);
     const nonTargetBlocks = current.document.blocks.filter(
       (blk) => blk.index !== targetIndex,
@@ -238,14 +234,16 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
           summary: `仅精准替换索引 ${targetIndex}（blockId=${targetBlock.blockId}）的单个文档块为 ${addedBlocks.length} 个新块，文档内其余 ${nonTargetBlocks.length} 个非目标块（含 ${preservedOpaqueBlocks.length} 个保留块）保持 100% 原样无损。`,
         };
 
-    return {
+    return buildAdocUpdatePlan({
       mode: "replace",
-      operations,
+      bodyOperations: [deleteOp, ...insertOps],
+      pluginParts,
       targetBlocks: [targetPreview],
       removedBlocks: [targetPreview],
       addedBlocks,
       riskSummary,
-      verifyReadBack(readBack) {
+      readBackBlockLabel: "替换后的新块",
+      verifyExtraReadBack({ readBack, addedCheck }) {
         const readBackById = new Map(
           readBack.document.blocks.map((blk) => [blk.blockId, blk]),
         );
@@ -253,23 +251,19 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
         const addedIdSet = new Set(addedBlocks.map((b) => b.blockId));
 
         // 1. 确认旧目标块已被替换移除
-        if (!addedIdSet.has(targetBlock.blockId) && readBackById.has(targetBlock.blockId)) {
+        if (
+          !addedIdSet.has(targetBlock.blockId) &&
+          readBackById.has(targetBlock.blockId)
+        ) {
           reasons.push(`旧目标块 uuid=${targetBlock.blockId} 仍存在于回读文档中`);
         }
 
-        // 2. 校验每个新替换块的 uuid、类型、文本与顺序
-        const addedCheck = verifyAddedBlocksInReadBack({
-          readBackBlocks: readBack.document.blocks,
-          addedBlocks,
-          blockLabel: "替换后的新块",
-        });
-        reasons.push(...addedCheck.reasons);
-        let matchedBlockCount = addedCheck.matchedBlockCount;
+        // 2. 校验所有非目标块（尤其是前后所有保留块）的 blockId、原始 JSONML 与相对顺序 100% 无损
+        let prevNonTargetIndex = -1;
+        let preservedMatchedCount = 0;
         const firstNewIndex = addedCheck.firstIndex;
         const lastNewIndex = addedCheck.lastIndex;
 
-        // 3. 校验所有非目标块（尤其是前后所有保留块）的 blockId、原始 JSONML 与相对顺序 100% 无损
-        let prevNonTargetIndex = -1;
         for (const preserved of nonTargetBlocks) {
           const found = readBackById.get(preserved.blockId);
           if (!found) {
@@ -311,19 +305,13 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
             continue;
           }
           prevNonTargetIndex = found.index;
-          matchedBlockCount += 1;
+          preservedMatchedCount += 1;
         }
 
-        const checkedBlockIds = [
-          ...addedBlocks.map((b) => b.blockId),
-          ...nonTargetBlocks.map((b) => b.blockId),
-        ];
-
         return {
-          ok: reasons.length === 0 && matchedBlockCount === checkedBlockIds.length,
-          checkedBlockIds,
-          matchedBlockCount,
           reasons,
+          extraCheckedBlockIds: nonTargetBlocks.map((b) => b.blockId),
+          extraMatchedBlockCount: preservedMatchedCount,
         };
       },
       extraData: {
@@ -332,6 +320,6 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
         preservedBlockCount: nonTargetBlocks.length,
         preservedOpaqueBlockCount: preservedOpaqueBlocks.length,
       },
-    };
+    });
   },
 };

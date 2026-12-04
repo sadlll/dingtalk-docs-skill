@@ -19,12 +19,20 @@ export interface RawDeltaEntry {
 }
 
 export interface AlidocsPackagePart {
+  id?: string;
   type?: string;
+  version?: number;
   data?: {
     body?: unknown;
     [key: string]: unknown;
   };
   [key: string]: unknown;
+}
+
+export interface PluginPartInit {
+  partId: string;
+  partType: string;
+  data: Record<string, unknown>;
 }
 
 export interface AlidocsPackage {
@@ -73,6 +81,8 @@ export interface NormalizedDocument {
   rootAttrs: Record<string, unknown>;
   /** 折叠全部未合并增量后的完整 JSONML body 树 */
   body: JsonMlElement;
+  /** 同文档包内折叠全部未合并增量后的完整部件映射（含主文档与插件 part） */
+  parts?: Record<string, AlidocsPackagePart>;
   /** 规范化文档块（Block）列表 */
   blocks: NormalizedBlock[];
   /** 保留块（Opaque Block）总数 */
@@ -88,6 +98,8 @@ export interface AdapterParseInput {
   mainPartId: string;
   part: AlidocsPackagePart;
   body: JsonMlElement;
+  /** 同文档包内折叠全部未合并增量后的完整部件映射（含主文档与插件 part） */
+  parts?: Record<string, AlidocsPackagePart>;
 }
 
 export interface AdapterUpdatePlanInput extends UpdatePlanContext {

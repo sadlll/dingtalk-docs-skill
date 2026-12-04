@@ -667,7 +667,12 @@ describe("dtdoc doc read 纯 HTTP 文字文档读取", () => {
         [
           "container",
           { uuid: "b-callout", subType: "colorBlocks", metadata: { bgcolor: "#E8F2FE" } },
-          ["p", { uuid: "co-p" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "提示内容"]]],
+          [
+            "p",
+            { uuid: "co-p" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "含图片的复杂高亮块"]],
+            ["img", { uuid: "co-img-1", src: "https://example.com/callout.png", width: 200 }],
+          ],
         ],
         [
           "card",

@@ -1,12 +1,27 @@
-import { markdownToAdocBlocks } from "../../adapters/adoc/markdown-to-jsonml.js";
+import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
-import type { JsonMlElement, NormalizedBlock } from "../../adapters/types.js";
+import type {
+  AlidocsPackagePart,
+  JsonMlElement,
+  NormalizedBlock,
+  PluginPartInit,
+} from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
-import { toBlockPreview, type BlockPreview } from "../update-pipeline.js";
+import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
+import { isPlainObject } from "../../utils/guards.js";
+import type { ReadDocumentNodeResult } from "../http-reader.js";
+import {
+  toBlockPreview,
+  type BlockPreview,
+  type UpdateMode,
+  type UpdatePlan,
+  type UpdateRiskSummary,
+} from "../update-pipeline.js";
 
 /**
  * 更新模式（append / replace / overwrite）共享辅助：
- * 统一非空 Markdown 转换、规范化新增块预览及写后回读块级校验逻辑。
+ * 统一非空 Markdown 转换、同文档包插件 init_we_plugin 组装、规范化新增块预览、
+ * 单块内容比对及写后回读校验封装。
  */
 
 export interface ParseAdocMarkdownOptions {
@@ -21,7 +36,60 @@ export interface ParseAdocMarkdownOptions {
 
 export interface ParsedAdocMarkdownResult {
   newNodes: JsonMlElement[];
+  pluginParts: PluginPartInit[];
   addedBlocks: BlockPreview[];
+}
+
+export function buildSyntheticPartsMap(
+  pluginParts: readonly PluginPartInit[],
+): Record<string, AlidocsPackagePart> | undefined {
+  if (pluginParts.length === 0) {
+    return undefined;
+  }
+  const parts: Record<string, AlidocsPackagePart> = {};
+  for (const part of pluginParts) {
+    parts[part.partId] = {
+      id: part.partId,
+      type: part.partType,
+      version: 1,
+      data: structuredClone(part.data),
+    };
+  }
+  return parts;
+}
+
+export function buildPluginInitOperations(
+  pluginParts: readonly PluginPartInit[],
+): CollabOperationEnvelope[] {
+  return pluginParts.map((part) => ({
+    targetId: part.partId,
+    targetType: part.partType,
+    version: 1,
+    value: {
+      type: "init_we_plugin",
+      payload: {
+        id: part.partId,
+        type: part.partType,
+        version: 1,
+        data: structuredClone(part.data),
+      },
+    },
+    groupKey: "host",
+  }));
+}
+
+export function combineBodyAndPluginOperations(
+  bodyOperations: readonly CollabOperationEnvelope[],
+  pluginParts: readonly PluginPartInit[],
+): CollabOperationEnvelope[] {
+  if (pluginParts.length === 0) {
+    return [...bodyOperations];
+  }
+  const groupedBodyOps: CollabOperationEnvelope[] = bodyOperations.map((op) => ({
+    ...op,
+    groupKey: op.groupKey ?? "host",
+  }));
+  return [...groupedBodyOps, ...buildPluginInitOperations(pluginParts)];
 }
 
 export function parseNonEmptyAdocMarkdown(
@@ -31,23 +99,28 @@ export function parseNonEmptyAdocMarkdown(
     throw new CliError("INVALID_ARGUMENT", options.emptyContentMessage);
   }
 
-  const newNodes = markdownToAdocBlocks(options.markdownContent, {
-    generateUuid: options.generateUuid,
-  });
+  const { blocks: newNodes, pluginParts } = markdownToAdoc(
+    options.markdownContent,
+    {
+      generateUuid: options.generateUuid,
+    },
+  );
   if (newNodes.length === 0) {
     throw new CliError("INVALID_ARGUMENT", options.emptyParsedMessage);
   }
 
+  const syntheticParts = buildSyntheticPartsMap(pluginParts);
   const normalizedNew = normalizeAdocBody(["root", { sectPr: {} }, ...newNodes], {
     mainPartId: options.mainPartId,
     rawContentType: options.rawContentType,
+    ...(syntheticParts ? { parts: syntheticParts } : {}),
   });
 
   const addedBlocks = normalizedNew.blocks.map((blk, i) =>
     toBlockPreview(blk, options.startIndex + i),
   );
 
-  return { newNodes, addedBlocks };
+  return { newNodes, pluginParts, addedBlocks };
 }
 
 export interface VerifyAddedBlocksOptions {
@@ -64,6 +137,26 @@ export interface VerifyAddedBlocksResult {
   firstIndex?: number;
   lastIndex?: number;
   reasons: string[];
+}
+
+function matchExpectedBlock(
+  actual: NormalizedBlock,
+  expected: BlockPreview,
+  blockLabel: string,
+): string | undefined {
+  if (actual.type !== expected.type) {
+    return `${blockLabel} uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${actual.type}）`;
+  }
+  if (expected.opaque !== undefined && actual.opaque !== expected.opaque) {
+    return `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(actual.opaque)}）`;
+  }
+  if (actual.text !== expected.text) {
+    return `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`;
+  }
+  if (expected.type === "callout" && actual.markdown !== expected.markdown) {
+    return `${blockLabel} uuid=${expected.blockId} 高亮块内容或语义类型不匹配`;
+  }
+  return undefined;
 }
 
 export function verifyAddedBlocksInReadBack(
@@ -89,16 +182,9 @@ export function verifyAddedBlocksInReadBack(
         );
         continue;
       }
-      if (actual.type !== expected.type) {
-        reasons.push(
-          `${blockLabel} uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${actual.type}）`,
-        );
-        continue;
-      }
-      if (actual.text !== expected.text) {
-        reasons.push(
-          `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`,
-        );
+      const mismatch = matchExpectedBlock(actual, expected, blockLabel);
+      if (mismatch) {
+        reasons.push(mismatch);
         continue;
       }
       if (firstIndex === undefined) {
@@ -121,16 +207,9 @@ export function verifyAddedBlocksInReadBack(
       reasons.push(`未在回读文档中找到${blockLabel} uuid=${expected.blockId}`);
       continue;
     }
-    if (found.text !== expected.text) {
-      reasons.push(
-        `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${found.text}"）`,
-      );
-      continue;
-    }
-    if (found.type !== expected.type) {
-      reasons.push(
-        `${blockLabel} uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${found.type}）`,
-      );
+    const mismatch = matchExpectedBlock(found, expected, blockLabel);
+    if (mismatch) {
+      reasons.push(mismatch);
       continue;
     }
     if (found.index <= prevIndex) {
@@ -146,4 +225,143 @@ export function verifyAddedBlocksInReadBack(
   }
 
   return { matchedBlockCount, firstIndex, lastIndex, reasons };
+}
+
+export interface VerifyPluginPartsOptions {
+  readBackParts?: Record<string, AlidocsPackagePart>;
+  expectedPluginParts: readonly PluginPartInit[];
+}
+
+export function verifyPluginPartsInReadBack(
+  options: VerifyPluginPartsOptions,
+): string[] {
+  const { readBackParts, expectedPluginParts } = options;
+  if (expectedPluginParts.length === 0) {
+    return [];
+  }
+
+  const reasons: string[] = [];
+  for (const expected of expectedPluginParts) {
+    const actualPart = readBackParts?.[expected.partId];
+    if (!actualPart) {
+      reasons.push(
+        `回读文档缺少插件 part（id=${expected.partId}，type=${expected.partType}）`,
+      );
+      continue;
+    }
+    if (actualPart.type && actualPart.type !== expected.partType) {
+      reasons.push(
+        `回读插件 part（id=${expected.partId}）类型不匹配（预期 ${expected.partType}，实际 ${actualPart.type}）`,
+      );
+      continue;
+    }
+    if (!isPlainObject(actualPart.data)) {
+      reasons.push(`回读插件 part（id=${expected.partId}）缺少 data 字段`);
+      continue;
+    }
+    for (const [key, expectedVal] of Object.entries(expected.data)) {
+      const actualVal = actualPart.data[key];
+      if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
+        reasons.push(
+          `回读插件 part（id=${expected.partId}）字段 ${key} 内容不匹配`,
+        );
+      }
+    }
+  }
+  return reasons;
+}
+
+export interface ExtraReadBackCheckResult {
+  reasons: string[];
+  extraCheckedBlockIds?: string[];
+  extraMatchedBlockCount?: number;
+}
+
+export interface BuildAdocUpdatePlanOptions {
+  mode: UpdateMode;
+  bodyOperations: readonly CollabOperationEnvelope[];
+  pluginParts: readonly PluginPartInit[];
+  targetBlocks: BlockPreview[];
+  removedBlocks?: BlockPreview[];
+  addedBlocks: BlockPreview[];
+  riskSummary: UpdateRiskSummary;
+  preWriteError?: CliError;
+  extraData?: Record<string, unknown>;
+  readBackBlockLabel: string;
+  exactPosition?: boolean;
+  verifyExtraReadBack?: (context: {
+    readBack: ReadDocumentNodeResult;
+    addedCheck: VerifyAddedBlocksResult;
+  }) => ExtraReadBackCheckResult;
+}
+
+/**
+ * 统一封装多 part 操作组装（主文档 body + 插件 init_we_plugin）与写后纯 HTTP 回读校验
+ * （新增块校验 + 插件 part 载荷校验 + 模式专属扩展校验），避免各更新模式重复编排多 part 通道。
+ */
+export function buildAdocUpdatePlan(
+  options: BuildAdocUpdatePlanOptions,
+): UpdatePlan {
+  const {
+    mode,
+    bodyOperations,
+    pluginParts,
+    targetBlocks,
+    removedBlocks,
+    addedBlocks,
+    riskSummary,
+    preWriteError,
+    extraData,
+    readBackBlockLabel,
+    exactPosition,
+    verifyExtraReadBack,
+  } = options;
+
+  const operations = combineBodyAndPluginOperations(
+    bodyOperations,
+    pluginParts,
+  );
+
+  return {
+    mode,
+    operations,
+    targetBlocks,
+    ...(removedBlocks ? { removedBlocks } : {}),
+    addedBlocks,
+    riskSummary,
+    ...(preWriteError ? { preWriteError } : {}),
+    verifyReadBack(readBack) {
+      const addedCheck = verifyAddedBlocksInReadBack({
+        readBackBlocks: readBack.document.blocks,
+        addedBlocks,
+        blockLabel: readBackBlockLabel,
+        exactPosition,
+      });
+      const pluginReasons = verifyPluginPartsInReadBack({
+        readBackParts: readBack.document.parts,
+        expectedPluginParts: pluginParts,
+      });
+      const extraCheck = verifyExtraReadBack?.({ readBack, addedCheck });
+
+      const reasons = [
+        ...addedCheck.reasons,
+        ...pluginReasons,
+        ...(extraCheck?.reasons ?? []),
+      ];
+      const checkedBlockIds = [
+        ...addedBlocks.map((b) => b.blockId),
+        ...(extraCheck?.extraCheckedBlockIds ?? []),
+      ];
+      const matchedBlockCount =
+        addedCheck.matchedBlockCount + (extraCheck?.extraMatchedBlockCount ?? 0);
+
+      return {
+        ok: reasons.length === 0 && matchedBlockCount === checkedBlockIds.length,
+        checkedBlockIds,
+        matchedBlockCount,
+        reasons,
+      };
+    },
+    ...(extraData ? { extraData } : {}),
+  };
 }

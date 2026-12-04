@@ -4,16 +4,27 @@
 
 export {
   ADOC_RAW_CONTENT_TYPE,
+  CALLOUT_ALERT_BGCOLORS,
+  CALLOUT_ALERT_TYPES,
+  FORMULA_PLUGIN_TYPE,
+  TEXT_DIAGRAM_PLUGIN_TYPE,
   adocContentAdapter,
+  buildCalloutMetadata,
   formatOpaquePlaceholder,
   getElementAttrs,
   getElementChildren,
   isJsonMlElement,
+  markdownToAdoc,
   markdownToAdocBlocks,
   normalizeAdocBody,
   parseMarkdownInlines,
   renderAdocMarkdown,
+  resolveCalloutAlertType,
+  type CalloutAlertType,
   type MarkdownToAdocOptions,
+  type MarkdownToAdocResult,
+  type NormalizeAdocOptions,
+  type ParseMarkdownInlinesOptions,
 } from "./adapters/adoc/index.js";
 export {
   ContentAdapterRegistry,
@@ -29,6 +40,7 @@ export type {
   JsonMlNode,
   NormalizedBlock,
   NormalizedDocument,
+  PluginPartInit,
   RawDeltaEntry,
   RenderMarkdownOptions,
 } from "./adapters/types.js";
@@ -80,10 +92,14 @@ export {
 } from "./config/runtime.js";
 export {
   foldDocumentDeltas,
+  type AnyDeltaOperationValue,
   type DeltaOperationEnvelope,
   type DeltaOperationValue,
   type FoldDeltasInput,
   type FoldDeltasResult,
+  type InitWePluginOperationValue,
+  type PluginDeltaOperationValue,
+  type SetDataPluginOperationValue,
 } from "./doc/delta-folder.js";
 export {
   readDocumentNode,

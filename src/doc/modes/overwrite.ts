@@ -8,10 +8,7 @@ import type {
   UpdateRiskSummary,
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
-import {
-  parseNonEmptyAdocMarkdown,
-  verifyAddedBlocksInReadBack,
-} from "./shared.js";
+import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
 
 export interface AffectedOpaqueBlockSummary {
   blockId: string;
@@ -40,7 +37,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
   plan(context: UpdatePlanContext): UpdatePlan {
     const { nodeId, current, markdownContent, force, generateUuid } = context;
 
-    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
@@ -65,11 +62,11 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       }));
     const affectsOpaqueBlocks = affectedOpaqueBlocks.length > 0;
 
-    const operations: CollabOperationEnvelope[] = [];
+    const bodyOperations: CollabOperationEnvelope[] = [];
 
     // 从后向前依次删除既有顶层子节点，避免前序删除导致后续索引漂移
     for (let i = rawChildren.length - 1; i >= 0; i -= 1) {
-      operations.push({
+      bodyOperations.push({
         targetId: current.document.mainPartId,
         targetType: current.document.rawContentType,
         value: {
@@ -85,7 +82,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
 
     // 从索引 0 起依次插入新文档块
     for (let i = 0; i < newNodes.length; i += 1) {
-      operations.push({
+      bodyOperations.push({
         targetId: current.document.mainPartId,
         targetType: current.document.rawContentType,
         value: {
@@ -139,17 +136,19 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       summary: riskSummaryText,
     };
 
-    return {
+    return buildAdocUpdatePlan({
       mode: "overwrite",
-      operations,
+      bodyOperations,
+      pluginParts,
       targetBlocks: existingPreviews,
       removedBlocks: existingPreviews,
       addedBlocks,
       riskSummary,
-      ...(preWriteError ? { preWriteError } : {}),
-      verifyReadBack(readBack) {
+      preWriteError,
+      readBackBlockLabel: "新文档块",
+      exactPosition: true,
+      verifyExtraReadBack({ readBack }) {
         const reasons: string[] = [];
-        const checkedBlockIds = addedBlocks.map((b) => b.blockId);
         const actualBlocks = readBack.document.blocks;
 
         if (actualBlocks.length !== addedBlocks.length) {
@@ -158,7 +157,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
           );
         }
 
-        const expectedIdSet = new Set(checkedBlockIds);
+        const expectedIdSet = new Set(addedBlocks.map((b) => b.blockId));
         const oldRemovedIds = new Set(
           existingBlocks
             .map((blk) => blk.blockId)
@@ -170,22 +169,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
           }
         }
 
-        const addedCheck = verifyAddedBlocksInReadBack({
-          readBackBlocks: actualBlocks,
-          addedBlocks,
-          blockLabel: "新文档块",
-          exactPosition: true,
-        });
-        reasons.push(...addedCheck.reasons);
-
-        return {
-          ok:
-            reasons.length === 0 &&
-            addedCheck.matchedBlockCount === addedBlocks.length,
-          checkedBlockIds,
-          matchedBlockCount: addedCheck.matchedBlockCount,
-          reasons,
-        };
+        return { reasons };
       },
       extraData: {
         overwrittenBlockCount: existingBlocks.length,
@@ -194,6 +178,6 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
         opaqueBlockCount: affectedOpaqueBlocks.length,
         requiresForce: affectsOpaqueBlocks,
       },
-    };
+    });
   },
 };

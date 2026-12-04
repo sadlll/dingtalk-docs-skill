@@ -552,6 +552,7 @@ export async function readDocumentNode(
     body: rawBody as JsonMlElement,
     baseVersion,
     mainPartId,
+    parts: pkg.parts,
     inlineDeltas,
     remoteDeltas,
   });
@@ -559,8 +560,9 @@ export async function readDocumentNode(
   const normalized = adapter.parse({
     rawContentType: detected.rawContentType,
     mainPartId,
-    part: mainPart,
+    part: folded.parts[mainPartId] ?? mainPart,
     body: folded.body,
+    parts: folded.parts,
   });
 
   return {

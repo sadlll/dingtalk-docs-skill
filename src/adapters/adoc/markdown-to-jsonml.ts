@@ -1,19 +1,52 @@
 import crypto from "node:crypto";
-import type { JsonMlElement } from "../types.js";
+import type { JsonMlElement, PluginPartInit } from "../types.js";
+import {
+  createCalloutContainerNode,
+  type CalloutAlertType,
+} from "./callout.js";
+import {
+  createFormulaTagNode,
+  tryFindInlineFormulaEnd,
+  tryParseBlockFormula,
+} from "./formula.js";
+import type { AdocBuildContext } from "./jsonml.js";
+import {
+  buildSimpleTableBlock,
+  hasUnescapedPipe,
+  isTableStartAt,
+  splitTableRowCells,
+} from "./table.js";
+import {
+  createTextDiagramCardNode,
+  resolveTextDiagramLanguage,
+} from "./text-diagram.js";
 
 /**
  * Markdown → 文字文档（adoc）规范 JSONML 文档块转换器：
  * - 为每个顶层文档块生成唯一 uuid（默认 crypto.randomUUID()）
  * - 文本采用钉钉三层规范结构：["span", {"data-type":"text"}, ["span", {"data-type":"leaf", ...marks}, "..."]]
  * - 列表按钉钉扁平 p + attrs.list 规范输出（支持无序/有序/任务列表与缩进层级）
- * - 代码块采用 ["code", { uuid, syntax, code }] 规范，保留原样代码正文
+ * - 围栏代码块支持 ```mermaid 及显式文本绘图语言路由为钉钉原生文本绘图卡片 + 插件 part 初始化载荷，普通语言保留 ["code", ...]
+ * - 数学公式支持行内 $...$ 与独立公式段 $$...$$ 路由为钉钉原生公式标签 + 插件 part 初始化载荷
  */
 
 export interface MarkdownToAdocOptions {
   generateUuid?: () => string;
 }
 
-interface TextMarks {
+export interface ParseMarkdownInlinesOptions {
+  defaultMarks?: TextMarks;
+  buildContext?: AdocBuildContext;
+  generateUuid?: () => string;
+  pluginParts?: PluginPartInit[];
+}
+
+export interface MarkdownToAdocResult {
+  blocks: JsonMlElement[];
+  pluginParts: PluginPartInit[];
+}
+
+export interface TextMarks {
   bold?: true;
   italic?: true;
   strike?: true;
@@ -22,7 +55,8 @@ interface TextMarks {
 type InlineToken =
   | { kind: "leaf"; text: string; marks: TextMarks }
   | { kind: "inlineCode"; code: string }
-  | { kind: "link"; href: string; label: string }
+  | { kind: "formula"; formula: string }
+  | { kind: "link"; href: string; label: string; marks: TextMarks }
   | { kind: "br" };
 
 function hasAnyMark(marks: TextMarks): boolean {
@@ -51,7 +85,10 @@ function buildLeafNode(text: string, marks: TextMarks): JsonMlElement {
   return ["span", attrs, text];
 }
 
-function tokensToJsonMlInlines(tokens: InlineToken[]): JsonMlElement[] {
+function tokensToJsonMlInlines(
+  tokens: InlineToken[],
+  buildContext?: AdocBuildContext,
+): JsonMlElement[] {
   const result: JsonMlElement[] = [];
   let pendingLeaves: Array<{ text: string; marks: TextMarks }> = [];
 
@@ -94,8 +131,21 @@ function tokensToJsonMlInlines(tokens: InlineToken[]): JsonMlElement[] {
       continue;
     }
 
+    if (token.kind === "formula") {
+      if (buildContext) {
+        result.push(createFormulaTagNode(token.formula, buildContext));
+      } else {
+        pendingLeaves.push({ text: `$${token.formula}$`, marks: {} });
+      }
+      continue;
+    }
+
     if (token.kind === "link") {
-      const labelTokens = tokenizeInline(token.label, {});
+      const labelTokens = tokenizeInline(
+        token.label,
+        token.marks,
+        Boolean(buildContext),
+      );
       const isPlainLabel =
         labelTokens.length === 1 &&
         labelTokens[0]?.kind === "leaf" &&
@@ -105,7 +155,11 @@ function tokensToJsonMlInlines(tokens: InlineToken[]): JsonMlElement[] {
       } else if (labelTokens.length === 0) {
         result.push(["a", { href: token.href }, token.href]);
       } else {
-        result.push(["a", { href: token.href }, ...tokensToJsonMlInlines(labelTokens)]);
+        result.push([
+          "a",
+          { href: token.href },
+          ...tokensToJsonMlInlines(labelTokens, buildContext),
+        ]);
       }
       continue;
     }
@@ -213,7 +267,11 @@ function parseMarkdownLinkAt(
   return { label, href, end: j + 1 };
 }
 
-function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
+function tokenizeInline(
+  input: string,
+  activeMarks: TextMarks,
+  enableFormula: boolean,
+): InlineToken[] {
   const tokens: InlineToken[] = [];
   let plainBuffer = "";
   let i = 0;
@@ -228,10 +286,10 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
   while (i < input.length) {
     const ch = input[i]!;
 
-    // 1. 反斜杠转义
+    // 1. 反斜杠转义（含 \$）
     if (ch === "\\" && i + 1 < input.length) {
       const next = input[i + 1]!;
-      if (/[\\`*_{}[\]()#+\-.!~|>]/.test(next)) {
+      if (/[\\`*_{}[\]()#+\-.!~|>$]/.test(next)) {
         plainBuffer += next;
         i += 2;
         continue;
@@ -266,7 +324,21 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
       continue;
     }
 
-    // 3. 链接 [label](href)
+    // 3. 行内数学公式 $...$（优先于链接与强调，避免公式内 _ / * / [] 被误解析）
+    if (enableFormula && ch === "$") {
+      const closeIdx = tryFindInlineFormulaEnd(input, i);
+      if (closeIdx > i + 1) {
+        flushPlain();
+        tokens.push({
+          kind: "formula",
+          formula: input.slice(i + 1, closeIdx),
+        });
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    // 4. 链接 [label](href)
     if (ch === "[") {
       const parsedLink = parseMarkdownLinkAt(input, i);
       if (parsedLink) {
@@ -275,13 +347,14 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
           kind: "link",
           href: parsedLink.href,
           label: parsedLink.label,
+          marks: { ...activeMarks },
         });
         i = parsedLink.end;
         continue;
       }
     }
 
-    // 4. 加粗斜体 ***text*** 或 ___text___
+    // 5. 加粗斜体 ***text*** 或 ___text___
     if (input.startsWith("***", i) || input.startsWith("___", i)) {
       const delim = input.slice(i, i + 3);
       const closeIdx = findMatchingDelimiter(input, i + 3, delim);
@@ -289,18 +362,22 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
         flushPlain();
         const inner = input.slice(i + 3, closeIdx);
         tokens.push(
-          ...tokenizeInline(inner, {
-            ...activeMarks,
-            bold: true,
-            italic: true,
-          }),
+          ...tokenizeInline(
+            inner,
+            {
+              ...activeMarks,
+              bold: true,
+              italic: true,
+            },
+            enableFormula,
+          ),
         );
         i = closeIdx + 3;
         continue;
       }
     }
 
-    // 5. 加粗 **text** 或 __text__
+    // 6. 加粗 **text** 或 __text__
     if (input.startsWith("**", i) || input.startsWith("__", i)) {
       const delim = input.slice(i, i + 2);
       const closeIdx = findMatchingDelimiter(input, i + 2, delim);
@@ -308,34 +385,42 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
         flushPlain();
         const inner = input.slice(i + 2, closeIdx);
         tokens.push(
-          ...tokenizeInline(inner, {
-            ...activeMarks,
-            bold: true,
-          }),
+          ...tokenizeInline(
+            inner,
+            {
+              ...activeMarks,
+              bold: true,
+            },
+            enableFormula,
+          ),
         );
         i = closeIdx + 2;
         continue;
       }
     }
 
-    // 6. 删除线 ~~text~~
+    // 7. 删除线 ~~text~~
     if (input.startsWith("~~", i)) {
       const closeIdx = findMatchingDelimiter(input, i + 2, "~~");
       if (closeIdx > i + 2) {
         flushPlain();
         const inner = input.slice(i + 2, closeIdx);
         tokens.push(
-          ...tokenizeInline(inner, {
-            ...activeMarks,
-            strike: true,
-          }),
+          ...tokenizeInline(
+            inner,
+            {
+              ...activeMarks,
+              strike: true,
+            },
+            enableFormula,
+          ),
         );
         i = closeIdx + 2;
         continue;
       }
     }
 
-    // 7. 斜体 *text* 或 _text_
+    // 8. 斜体 *text* 或 _text_
     if (ch === "*" || ch === "_") {
       const prev = i > 0 ? input[i - 1] : undefined;
       const next = input[i + 1];
@@ -352,10 +437,14 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
             flushPlain();
             const inner = input.slice(i + 1, closeIdx);
             tokens.push(
-              ...tokenizeInline(inner, {
-                ...activeMarks,
-                italic: true,
-              }),
+              ...tokenizeInline(
+                inner,
+                {
+                  ...activeMarks,
+                  italic: true,
+                },
+                enableFormula,
+              ),
             );
             i = closeIdx + 1;
             continue;
@@ -372,16 +461,37 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
   return tokens;
 }
 
-export function parseMarkdownInlines(text: string): JsonMlElement[] {
+function resolveInlineBuildContext(
+  options: ParseMarkdownInlinesOptions,
+): AdocBuildContext | undefined {
+  if (options.buildContext) {
+    return options.buildContext;
+  }
+  if (options.pluginParts) {
+    return {
+      pluginParts: options.pluginParts,
+      generateUuid: options.generateUuid ?? (() => crypto.randomUUID()),
+    };
+  }
+  return undefined;
+}
+
+export function parseMarkdownInlines(
+  text: string,
+  options: ParseMarkdownInlinesOptions = {},
+): JsonMlElement[] {
+  const defaultMarks = options.defaultMarks ?? {};
+  const buildContext = resolveInlineBuildContext(options);
+  const enableFormula = Boolean(buildContext);
   const lines = text.split("\n");
   const allTokens: InlineToken[] = [];
   for (let idx = 0; idx < lines.length; idx += 1) {
     if (idx > 0) {
       allTokens.push({ kind: "br" });
     }
-    allTokens.push(...tokenizeInline(lines[idx] ?? "", {}));
+    allTokens.push(...tokenizeInline(lines[idx] ?? "", defaultMarks, enableFormula));
   }
-  return tokensToJsonMlInlines(allTokens);
+  return tokensToJsonMlInlines(allTokens, buildContext);
 }
 
 function computeIndentLevel(rawIndent: string): number {
@@ -395,12 +505,13 @@ function computeIndentLevel(rawIndent: string): number {
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/;
 const HR_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
-const BLOCKQUOTE_RE = /^>\s?(.*)$/;
+const BLOCKQUOTE_RE = /^[ \t]*>[ \t]?(.*)$/;
+const ALERT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i;
 const TASK_LIST_RE = /^([ \t]*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
 const BULLET_LIST_RE = /^([ \t]*)[-*+]\s+(.*)$/;
 const ORDERED_LIST_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
 
-function isBlockBoundaryLine(line: string): boolean {
+function isBlockBoundaryLine(line: string, inCallout = false): boolean {
   const trimmed = line.trim();
   if (trimmed.length === 0) {
     return true;
@@ -408,8 +519,8 @@ function isBlockBoundaryLine(line: string): boolean {
   return (
     HEADING_RE.test(trimmed) ||
     FENCE_OPEN_RE.test(trimmed) ||
-    HR_RE.test(line) ||
-    BLOCKQUOTE_RE.test(trimmed) ||
+    (!inCallout && HR_RE.test(line)) ||
+    BLOCKQUOTE_RE.test(line) ||
     TASK_LIST_RE.test(line) ||
     BULLET_LIST_RE.test(line) ||
     ORDERED_LIST_RE.test(line)
@@ -418,14 +529,15 @@ function isBlockBoundaryLine(line: string): boolean {
 
 type ListKind = "bullet" | "ordered" | "task";
 
-export function markdownToAdocBlocks(
+function convertMarkdownBlocks(
   markdown: string,
-  options: MarkdownToAdocOptions = {},
+  buildContext: AdocBuildContext,
+  inCallout: boolean,
 ): JsonMlElement[] {
-  const generateUuid = options.generateUuid ?? (() => crypto.randomUUID());
   const normalized = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
   const blocks: JsonMlElement[] = [];
+  const inlineOptions: ParseMarkdownInlinesOptions = { buildContext };
 
   let activeListKind: ListKind | undefined;
   let activeListId: string | undefined;
@@ -440,7 +552,7 @@ export function markdownToAdocBlocks(
   const ensureListId = (kind: ListKind): string => {
     if (activeListKind !== kind || !activeListId) {
       activeListKind = kind;
-      activeListId = generateUuid();
+      activeListId = buildContext.generateUuid();
       startedOrderedLevels.clear();
     }
     return activeListId;
@@ -465,7 +577,8 @@ export function markdownToAdocBlocks(
       const fenceMarker = fenceOpen[1];
       const fenceChar = fenceMarker[0]!;
       const fenceLen = fenceMarker.length;
-      const syntax = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] || "plaintext";
+      const rawSyntax = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] || "";
+      const syntax = rawSyntax || "plaintext";
       const codeLines: string[] = [];
       i += 1;
 
@@ -480,14 +593,36 @@ export function markdownToAdocBlocks(
         i += 1;
       }
 
+      const code = codeLines.join("\n");
+      const diagramLang = !inCallout
+        ? resolveTextDiagramLanguage(rawSyntax)
+        : undefined;
+      if (diagramLang && code.trim().length > 0) {
+        blocks.push(createTextDiagramCardNode(diagramLang, code, buildContext));
+        continue;
+      }
+
       blocks.push([
         "code",
         {
-          uuid: generateUuid(),
+          uuid: buildContext.generateUuid(),
           syntax,
-          code: codeLines.join("\n"),
+          code,
         },
       ]);
+      continue;
+    }
+
+    // 1.5 独立数学公式段 $$...$$（单行与多行）
+    const blockFormula = tryParseBlockFormula(lines, i);
+    if (blockFormula) {
+      resetListContext();
+      blocks.push([
+        "p",
+        { uuid: buildContext.generateUuid() },
+        createFormulaTagNode(blockFormula.formula, buildContext),
+      ]);
+      i = blockFormula.nextIndex;
       continue;
     }
 
@@ -499,17 +634,17 @@ export function markdownToAdocBlocks(
       const content = (headingMatch[2] ?? "").replace(/\s+#+\s*$/, "").trim();
       blocks.push([
         `h${level}`,
-        { uuid: generateUuid() },
-        ...parseMarkdownInlines(content),
+        { uuid: buildContext.generateUuid() },
+        ...parseMarkdownInlines(content, inlineOptions),
       ]);
       i += 1;
       continue;
     }
 
-    // 3. 水平分割线
-    if (HR_RE.test(line)) {
+    // 3. 水平分割线（高亮块内部不生成原生 hr，避免超出简单高亮块白名单）
+    if (!inCallout && HR_RE.test(line)) {
       resetListContext();
-      blocks.push(["hr", { uuid: generateUuid() }]);
+      blocks.push(["hr", { uuid: buildContext.generateUuid() }]);
       i += 1;
       continue;
     }
@@ -524,7 +659,7 @@ export function markdownToAdocBlocks(
       blocks.push([
         "p",
         {
-          uuid: generateUuid(),
+          uuid: buildContext.generateUuid(),
           list: {
             listId,
             level,
@@ -533,7 +668,7 @@ export function markdownToAdocBlocks(
             isChecked,
           },
         },
-        ...parseMarkdownInlines(itemText),
+        ...parseMarkdownInlines(itemText, inlineOptions),
       ]);
       i += 1;
       continue;
@@ -548,14 +683,14 @@ export function markdownToAdocBlocks(
       blocks.push([
         "p",
         {
-          uuid: generateUuid(),
+          uuid: buildContext.generateUuid(),
           list: {
             listId,
             level,
             isOrdered: false,
           },
         },
-        ...parseMarkdownInlines(itemText),
+        ...parseMarkdownInlines(itemText, inlineOptions),
       ]);
       i += 1;
       continue;
@@ -581,45 +716,103 @@ export function markdownToAdocBlocks(
       blocks.push([
         "p",
         {
-          uuid: generateUuid(),
+          uuid: buildContext.generateUuid(),
           list: listAttr,
         },
-        ...parseMarkdownInlines(itemText),
+        ...parseMarkdownInlines(itemText, inlineOptions),
       ]);
       i += 1;
       continue;
     }
 
-    // 7. 引用块 > ...
-    const quoteMatch = BLOCKQUOTE_RE.exec(trimmed);
+    // 7. 引用块 > ... 与标准 Markdown Alert > [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]
+    const quoteMatch = BLOCKQUOTE_RE.exec(line);
     if (quoteMatch) {
       resetListContext();
       const quoteLines: string[] = [quoteMatch[1] ?? ""];
       i += 1;
       while (i < lines.length) {
-        const nextTrimmed = (lines[i] ?? "").trim();
-        const nextQuote = BLOCKQUOTE_RE.exec(nextTrimmed);
+        const nextLine = lines[i] ?? "";
+        const nextQuote = BLOCKQUOTE_RE.exec(nextLine);
         if (!nextQuote) {
           break;
         }
         quoteLines.push(nextQuote[1] ?? "");
         i += 1;
       }
+
+      const alertMatch = !inCallout
+        ? ALERT_HEADER_RE.exec((quoteLines[0] ?? "").trim())
+        : null;
+      if (alertMatch?.[1]) {
+        const alertType = alertMatch[1].toUpperCase() as CalloutAlertType;
+        const firstLineRest = (alertMatch[2] ?? "").trim();
+        const bodyLines =
+          firstLineRest.length > 0
+            ? [firstLineRest, ...quoteLines.slice(1)]
+            : quoteLines.slice(1);
+        const innerBlocks = convertMarkdownBlocks(
+          bodyLines.join("\n"),
+          buildContext,
+          true,
+        );
+        blocks.push(
+          createCalloutContainerNode(alertType, innerBlocks, buildContext),
+        );
+        continue;
+      }
+
       blocks.push([
         "p",
-        { uuid: generateUuid(), quote: true },
-        ...parseMarkdownInlines(quoteLines.join("\n")),
+        { uuid: buildContext.generateUuid(), quote: true },
+        ...parseMarkdownInlines(quoteLines.join("\n"), inlineOptions),
       ]);
       continue;
     }
 
-    // 8. 普通段落（合并连续非边界行）
+    // 8. GFM 简单表格（表头行 + 分隔行 + 数据行；高亮块内部不生成原生表格）
+    if (!inCallout && isTableStartAt(lines, i)) {
+      resetListContext();
+      const headerCells = splitTableRowCells(line);
+      const colCount = headerCells.length;
+      const tableRows: string[][] = [headerCells];
+      i += 2;
+
+      while (i < lines.length) {
+        const nextLine = lines[i] ?? "";
+        if (
+          nextLine.trim().length === 0 ||
+          isBlockBoundaryLine(nextLine, inCallout) ||
+          !hasUnescapedPipe(nextLine)
+        ) {
+          break;
+        }
+        const rawCells = splitTableRowCells(nextLine);
+        const normalizedRow = Array.from(
+          { length: colCount },
+          (_, colIdx) => rawCells[colIdx] ?? "",
+        );
+        tableRows.push(normalizedRow);
+        i += 1;
+      }
+
+      blocks.push(
+        buildSimpleTableBlock(tableRows, buildContext, parseMarkdownInlines),
+      );
+      continue;
+    }
+
+    // 9. 普通段落（合并连续非边界行）
     resetListContext();
     const paraLines: string[] = [line];
     i += 1;
     while (i < lines.length) {
       const nextLine = lines[i] ?? "";
-      if (isBlockBoundaryLine(nextLine)) {
+      if (
+        isBlockBoundaryLine(nextLine, inCallout) ||
+        (!inCallout && isTableStartAt(lines, i)) ||
+        tryParseBlockFormula(lines, i)
+      ) {
         break;
       }
       paraLines.push(nextLine);
@@ -628,10 +821,29 @@ export function markdownToAdocBlocks(
 
     blocks.push([
       "p",
-      { uuid: generateUuid() },
-      ...parseMarkdownInlines(paraLines.join("\n")),
+      { uuid: buildContext.generateUuid() },
+      ...parseMarkdownInlines(paraLines.join("\n"), inlineOptions),
     ]);
   }
 
   return blocks;
+}
+
+export function markdownToAdoc(
+  markdown: string,
+  options: MarkdownToAdocOptions = {},
+): MarkdownToAdocResult {
+  const buildContext: AdocBuildContext = {
+    generateUuid: options.generateUuid ?? (() => crypto.randomUUID()),
+    pluginParts: [],
+  };
+  const blocks = convertMarkdownBlocks(markdown, buildContext, false);
+  return { blocks, pluginParts: buildContext.pluginParts };
+}
+
+export function markdownToAdocBlocks(
+  markdown: string,
+  options: MarkdownToAdocOptions = {},
+): JsonMlElement[] {
+  return markdownToAdoc(markdown, options).blocks;
 }
