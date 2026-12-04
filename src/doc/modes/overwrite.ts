@@ -8,12 +8,7 @@ import type {
   UpdateRiskSummary,
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
-import {
-  combineBodyAndPluginOperations,
-  parseNonEmptyAdocMarkdown,
-  verifyAddedBlocksInReadBack,
-  verifyPluginPartsInReadBack,
-} from "./shared.js";
+import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
 
 export interface AffectedOpaqueBlockSummary {
   blockId: string;
@@ -101,11 +96,6 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       });
     }
 
-    const operations = combineBodyAndPluginOperations(
-      bodyOperations,
-      pluginParts,
-    );
-
     const existingPreviews = existingBlocks.map((blk) => toBlockPreview(blk));
 
     const riskLevel: "low" | "medium" | "high" = affectsOpaqueBlocks
@@ -146,17 +136,19 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       summary: riskSummaryText,
     };
 
-    return {
+    return buildAdocUpdatePlan({
       mode: "overwrite",
-      operations,
+      bodyOperations,
+      pluginParts,
       targetBlocks: existingPreviews,
       removedBlocks: existingPreviews,
       addedBlocks,
       riskSummary,
-      ...(preWriteError ? { preWriteError } : {}),
-      verifyReadBack(readBack) {
+      preWriteError,
+      readBackBlockLabel: "新文档块",
+      exactPosition: true,
+      verifyExtraReadBack({ readBack }) {
         const reasons: string[] = [];
-        const checkedBlockIds = addedBlocks.map((b) => b.blockId);
         const actualBlocks = readBack.document.blocks;
 
         if (actualBlocks.length !== addedBlocks.length) {
@@ -165,7 +157,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
           );
         }
 
-        const expectedIdSet = new Set(checkedBlockIds);
+        const expectedIdSet = new Set(addedBlocks.map((b) => b.blockId));
         const oldRemovedIds = new Set(
           existingBlocks
             .map((blk) => blk.blockId)
@@ -177,28 +169,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
           }
         }
 
-        const addedCheck = verifyAddedBlocksInReadBack({
-          readBackBlocks: actualBlocks,
-          addedBlocks,
-          blockLabel: "新文档块",
-          exactPosition: true,
-        });
-        reasons.push(...addedCheck.reasons);
-        reasons.push(
-          ...verifyPluginPartsInReadBack({
-            readBackParts: readBack.document.parts,
-            expectedPluginParts: pluginParts,
-          }),
-        );
-
-        return {
-          ok:
-            reasons.length === 0 &&
-            addedCheck.matchedBlockCount === addedBlocks.length,
-          checkedBlockIds,
-          matchedBlockCount: addedCheck.matchedBlockCount,
-          reasons,
-        };
+        return { reasons };
       },
       extraData: {
         overwrittenBlockCount: existingBlocks.length,
@@ -207,6 +178,6 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
         opaqueBlockCount: affectedOpaqueBlocks.length,
         requiresForce: affectsOpaqueBlocks,
       },
-    };
+    });
   },
 };

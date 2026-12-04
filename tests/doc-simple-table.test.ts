@@ -1,33 +1,14 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli/run-cli.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
-import {
-  startFakeAlidocsServer,
-  type FakeAlidocsServer,
-} from "./helpers/fake-alidocs-server.js";
+import { createTestServerHarness } from "./helpers/test-env.js";
 
-const tempDirs: string[] = [];
-const activeServers: FakeAlidocsServer[] = [];
-
-function createTempSessionPath(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-simple-table-test-"));
-  tempDirs.push(dir);
-  return path.join(dir, "session.json");
-}
-
-function createTestEnv(server: FakeAlidocsServer): Record<string, string> {
-  return {
-    DTDOC_SESSION_PATH: createTempSessionPath(),
-    DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
-    DINGTALK_COOKIE:
-      "doc_atoken=DOC_ATOKEN_TABLE_SECRET_112233; XSRF-TOKEN=XSRF_TABLE_SECRET_445566",
-  };
-}
+const harness = createTestServerHarness({
+  tempDirPrefix: "dtdoc-simple-table-test-",
+  cookieHeader:
+    "doc_atoken=DOC_ATOKEN_TABLE_SECRET_112233; XSRF-TOKEN=XSRF_TABLE_SECRET_445566",
+});
+const createTestEnv = harness.createTestEnv;
 
 function buildTextCell(
   tcUuid: string,
@@ -51,24 +32,12 @@ function buildTextCell(
 }
 
 afterEach(async () => {
-  while (activeServers.length > 0) {
-    const server = activeServers.pop();
-    if (server) {
-      await server.close();
-    }
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  await harness.cleanup();
 });
 
 describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表格白名单保护 (#11)", () => {
   it("读取原生简单表格（含表头加粗、行内格式、<br> 换行与竖线转义）还原为标准 GFM 表格并附带稳定 blockId", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReadSimpleTable001";
     server.setDocument({
@@ -191,8 +160,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
   });
 
   it("严格白名单保护复杂表格（合并单元格、着色/样式、多段落/列表/代码块/图片/批注、不一致列数与 sr:true 分栏），读侧输出占位注释且 overwrite 返回 UNSUPPORTED_OVERWRITE_RISK", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReadComplexTables001";
     server.setDocument({
@@ -430,8 +398,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
   });
 
   it("doc update --mode append 将标准 GFM 表格写入为原生 table/tr/tc（含自动估算 colsWidth、表头加粗、行内格式、<br> 与 \\| 转义），并通过写后纯 HTTP 回读校验与无损读回", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeAppendSimpleTable001";
     server.setDocument({
@@ -556,8 +523,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
   });
 
   it("写入简单表格后若服务端 ack 但未落盘，写后纯 HTTP 回读校验返回 WRITE_VERIFICATION_FAILED", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeAppendTableVerifyFail001";
     server.setDocument({
@@ -603,8 +569,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
   });
 
   it("仅含普通文本与简单表格的文档执行 --mode overwrite --yes 无需 --force 直接放行并写入新表格", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeOverwriteSimpleTable001";
     server.setDocument({
@@ -684,8 +649,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
   });
 
   it("doc update --mode replace（--block-id 与 --match）精准替换简单表格，周围复杂表格与分栏保留块 100% 原样无损", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const complexMergedTableRaw = [
       "table",
@@ -857,8 +821,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
   });
 
   it("边界语法：无外框竖线表格、单列表格、表头含链接/斜体、缺省/多余列规范化，以及无分隔行的含竖线普通段落不误判为表格", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeTableEdgeCases001";
     server.setDocument({
@@ -926,5 +889,165 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
         "| 单列数据 |",
       ].join("\n"),
     );
+  });
+
+  it("表格单元格内含竖线 | 的行内公式（$|x|$、$P(A|B)$ 及 LaTeX 范数 $\\|x\\|$）读 → 写 → 读 100% 无损往返", async () => {
+    const server = await harness.startServer();
+
+    const FORMULA_PLUGIN_TYPE = "application/x-alidocs-plugin-formula";
+    const absPartId = "part-formula-abs-001";
+    const condPartId = "part-formula-cond-002";
+    const normPartId = "part-formula-norm-003";
+
+    const buildFormulaTag = (tagUuid: string, partUuid: string): unknown[] => [
+      "tag",
+      {
+        tagType: "hetu",
+        height: 28,
+        width: 98,
+        metadata: { id: partUuid, type: FORMULA_PLUGIN_TYPE },
+        uuid: tagUuid,
+      },
+      ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+    ];
+
+    const sourceNodeId = "nodeTableFormulaPipeSource001";
+    server.setDocument({
+      nodeId: sourceNodeId,
+      title: "表内含竖线公式往返测试（源文档）",
+      baseVersion: 1,
+      packageContent: buildAdocPackage(
+        [
+          [
+            "table",
+            { uuid: "blk-pipe-formula-table", colsWidth: [140, 280] },
+            [
+              "tr",
+              { uuid: "tr-pf-head" },
+              buildTextCell("tc-pf-h1", "p-pf-h1", "概念", { bold: true }),
+              buildTextCell("tc-pf-h2", "p-pf-h2", "公式", { bold: true }),
+            ],
+            [
+              "tr",
+              { uuid: "tr-pf-r1" },
+              buildTextCell("tc-pf-r1c1", "p-pf-r1c1", "绝对值"),
+              [
+                "tc",
+                { uuid: "tc-pf-r1c2" },
+                ["p", { uuid: "p-pf-r1c2" }, buildFormulaTag("tag-abs", absPartId)],
+              ],
+            ],
+            [
+              "tr",
+              { uuid: "tr-pf-r2" },
+              buildTextCell("tc-pf-r2c1", "p-pf-r2c1", "条件概率"),
+              [
+                "tc",
+                { uuid: "tc-pf-r2c2" },
+                ["p", { uuid: "p-pf-r2c2" }, buildFormulaTag("tag-cond", condPartId)],
+              ],
+            ],
+            [
+              "tr",
+              { uuid: "tr-pf-r3" },
+              buildTextCell("tc-pf-r3c1", "p-pf-r3c1", "范数"),
+              [
+                "tc",
+                { uuid: "tc-pf-r3c2" },
+                ["p", { uuid: "p-pf-r3c2" }, buildFormulaTag("tag-norm", normPartId)],
+              ],
+            ],
+          ],
+        ],
+        {
+          extraParts: {
+            [absPartId]: {
+              id: absPartId,
+              type: FORMULA_PLUGIN_TYPE,
+              version: 1,
+              data: { formula: "|x|" },
+            },
+            [condPartId]: {
+              id: condPartId,
+              type: FORMULA_PLUGIN_TYPE,
+              version: 1,
+              data: { formula: "P(A|B)" },
+            },
+            [normPartId]: {
+              id: normPartId,
+              type: FORMULA_PLUGIN_TYPE,
+              version: 1,
+              data: { formula: "\\|x\\|" },
+            },
+          },
+        },
+      ),
+    });
+
+    const targetNodeId = "nodeTableFormulaPipeTarget002";
+    server.setDocument({
+      nodeId: targetNodeId,
+      title: "表内含竖线公式往返测试（目标文档）",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([]),
+    });
+
+    const env = createTestEnv(server);
+
+    // 1. 从源文档读取为 GFM 表格 Markdown
+    const firstReadRes = await runCli(
+      ["doc", "read", sourceNodeId, "--format", "markdown"],
+      { env },
+    );
+    expect(firstReadRes.exitCode).toBe(0);
+    const readMarkdown = JSON.parse(firstReadRes.stdout).data.markdown as string;
+    expect(readMarkdown).toBe(
+      [
+        "| 概念 | 公式 |",
+        "| --- | --- |",
+        "| 绝对值 | $\\|x\\|$ |",
+        "| 条件概率 | $P(A\\|B)$ |",
+        "| 范数 | $\\\\\\|x\\\\\\|$ |",
+      ].join("\n"),
+    );
+
+    // 2. 将读出的 GFM 表格写回目标文档
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        targetNodeId,
+        "--mode",
+        "append",
+        "--revision",
+        "1",
+        "--content",
+        readMarkdown,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode).toBe(0);
+    expect(JSON.parse(writeRes.stdout).data.verified).toBe(true);
+
+    // 3. 检查落盘的公式插件 part 载荷未被污染为 \|x\| 或 P(A\|B)
+    const persistedDoc = server.getDocument(targetNodeId);
+    const persistedParts = (
+      persistedDoc?.packageContent as {
+        parts: Record<string, { type?: string; data?: { formula?: string } }>;
+      }
+    ).parts;
+    const storedFormulas = Object.values(persistedParts)
+      .filter((p) => p.type === FORMULA_PLUGIN_TYPE)
+      .map((p) => p.data?.formula);
+    expect(storedFormulas).toEqual(["|x|", "P(A|B)", "\\|x\\|"]);
+
+    // 4. 再次从目标文档读出，验证与首轮读出的 Markdown 100% 一致
+    const secondReadRes = await runCli(
+      ["doc", "read", targetNodeId, "--format", "markdown"],
+      { env },
+    );
+    expect(secondReadRes.exitCode).toBe(0);
+    expect(JSON.parse(secondReadRes.stdout).data.markdown).toBe(readMarkdown);
   });
 });

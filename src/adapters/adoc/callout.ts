@@ -1,9 +1,27 @@
 import { isPlainObject } from "../../utils/guards.js";
+import type { JsonMlElement, NormalizedBlock } from "../types.js";
+import {
+  hasCommentAnchorAttr,
+  hasFootnoteRefAttr,
+  isJsonMlElement,
+  prefixBlockquote,
+  type AdocBuildContext,
+} from "./jsonml.js";
 
 /**
  * 简单高亮块（Markdown Alert ↔ 钉钉原生 container[subType="colorBlocks"]）
- * 语义类型与柔和底色双向映射模块。
+ * 语义类型、柔和底色映射及读写转换模块。
  */
+
+export const ALLOWED_CALLOUT_CHILD_TYPES = new Set([
+  "paragraph",
+  "heading",
+  "bullet_list_item",
+  "ordered_list_item",
+  "task_list_item",
+  "blockquote",
+  "code",
+]);
 
 export const CALLOUT_ALERT_TYPES = [
   "NOTE",
@@ -160,4 +178,119 @@ export function buildCalloutMetadata(
     bgcolor: CALLOUT_ALERT_BGCOLORS[alertType],
     showstk: false,
   };
+}
+
+export type CalloutNormalizationResult =
+  | { opaque: false; type: "callout"; markdown: string; text: string }
+  | { opaque: true; type: "callout"; reason: string };
+
+export interface CalloutNormalizeHelpers {
+  normalizeChildBlock: (
+    element: JsonMlElement,
+    index: number,
+    orderedListCounters: Map<string, number>,
+  ) => NormalizedBlock;
+  renderBlocksMarkdown: (blocks: readonly NormalizedBlock[]) => string;
+}
+
+export function tryNormalizeCalloutContainer(
+  attrs: Record<string, unknown>,
+  children: unknown[],
+  helpers: CalloutNormalizeHelpers,
+): CalloutNormalizationResult | undefined {
+  if (attrs.subType !== "colorBlocks") {
+    return undefined;
+  }
+
+  if (hasCommentAnchorAttr(attrs)) {
+    return { opaque: true, type: "callout", reason: "callout_comment_anchor" };
+  }
+  if (hasFootnoteRefAttr(attrs)) {
+    return { opaque: true, type: "callout", reason: "callout_footnote_ref" };
+  }
+
+  const childElements: JsonMlElement[] = [];
+  for (const child of children) {
+    if (isJsonMlElement(child)) {
+      childElements.push(child);
+      continue;
+    }
+    if (typeof child === "string" && child.trim().length > 0) {
+      return {
+        opaque: true,
+        type: "callout",
+        reason: "callout_unexpected_child",
+      };
+    }
+  }
+
+  if (childElements.length === 0) {
+    return { opaque: true, type: "callout", reason: "callout_empty" };
+  }
+
+  const orderedListCounters = new Map<string, number>();
+  const innerBlocks: NormalizedBlock[] = [];
+  for (let i = 0; i < childElements.length; i += 1) {
+    const innerBlock = helpers.normalizeChildBlock(
+      childElements[i]!,
+      i,
+      orderedListCounters,
+    );
+    if (
+      innerBlock.opaque ||
+      !ALLOWED_CALLOUT_CHILD_TYPES.has(innerBlock.type)
+    ) {
+      return {
+        opaque: true,
+        type: "callout",
+        reason: `callout_contains_opaque:${innerBlock.type}`,
+      };
+    }
+    innerBlocks.push(innerBlock);
+  }
+
+  const alertType = resolveCalloutAlertType(attrs);
+  const innerMarkdown = helpers.renderBlocksMarkdown(innerBlocks);
+  const markdown = `> [!${alertType}]\n${prefixBlockquote(innerMarkdown)}`;
+  const text = innerBlocks
+    .map((block) => block.text)
+    .filter((line) => line.length > 0)
+    .join("\n");
+
+  return {
+    opaque: false,
+    type: "callout",
+    markdown,
+    text,
+  };
+}
+
+export function createCalloutContainerNode(
+  alertType: CalloutAlertType,
+  innerBlocks: readonly JsonMlElement[],
+  buildContext: AdocBuildContext,
+): JsonMlElement {
+  const safeChildren: JsonMlElement[] =
+    innerBlocks.length > 0
+      ? [...innerBlocks]
+      : [
+          [
+            "p",
+            { uuid: buildContext.generateUuid() },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf" }, ""],
+            ],
+          ],
+        ];
+  return [
+    "container",
+    {
+      subType: "colorBlocks",
+      metadata: buildCalloutMetadata(alertType),
+      uuid: buildContext.generateUuid(),
+    },
+    ...safeChildren,
+  ];
 }

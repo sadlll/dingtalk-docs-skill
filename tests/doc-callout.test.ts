@@ -1,33 +1,14 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli/run-cli.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
-import {
-  startFakeAlidocsServer,
-  type FakeAlidocsServer,
-} from "./helpers/fake-alidocs-server.js";
+import { createTestServerHarness } from "./helpers/test-env.js";
 
-const tempDirs: string[] = [];
-const activeServers: FakeAlidocsServer[] = [];
-
-function createTempSessionPath(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-callout-test-"));
-  tempDirs.push(dir);
-  return path.join(dir, "session.json");
-}
-
-function createTestEnv(server: FakeAlidocsServer): Record<string, string> {
-  return {
-    DTDOC_SESSION_PATH: createTempSessionPath(),
-    DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_BASE_URL: server.baseUrl,
-    DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
-    DINGTALK_COOKIE:
-      "doc_atoken=DOC_ATOKEN_CALLOUT_SECRET_112233; XSRF-TOKEN=XSRF_CALLOUT_SECRET_445566",
-  };
-}
+const harness = createTestServerHarness({
+  tempDirPrefix: "dtdoc-callout-test-",
+  cookieHeader:
+    "doc_atoken=DOC_ATOKEN_CALLOUT_SECRET_112233; XSRF-TOKEN=XSRF_CALLOUT_SECRET_445566",
+});
+const createTestEnv = harness.createTestEnv;
 
 function buildSimpleCallout(
   uuid: string,
@@ -55,24 +36,12 @@ function buildSimpleCallout(
 }
 
 afterEach(async () => {
-  while (activeServers.length > 0) {
-    const server = activeServers.pop();
-    if (server) {
-      await server.close();
-    }
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  await harness.cleanup();
 });
 
 describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写与嵌套保留块降级 (#12)", () => {
   it("读取含 5 类语义底色、未知底色兜底及多段/列表/代码子块的简单高亮块，按底色还原为 Alert 且标记 opaque: false，普通引用零回归", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReadSimpleCallouts001";
     server.setDocument({
@@ -222,8 +191,7 @@ describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写
   });
 
   it("内部嵌套图片、复杂表格、内嵌卡片、评论锚点、嵌套高亮块或空内容的高亮块安全降级为保留块（type: callout），并在未传 --force 覆写时返回 UNSUPPORTED_OVERWRITE_RISK", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReadComplexCallouts001";
     server.setDocument({
@@ -354,8 +322,7 @@ describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写
   });
 
   it("doc update --mode append 将 5 类标准 Markdown Alert（含大小写不敏感、多段/列表/行内格式与单行 Alert）写入为原生 colorBlocks，普通引用零回归，且纯 HTTP 回读完全无损往返", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeAppendCallouts001";
     server.setDocument({
@@ -524,8 +491,7 @@ describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写
   });
 
   it("doc update --mode replace 支持按 --block-id 与 --match 原地替换简单高亮块，周围复杂保留高亮块 100% 无损", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeReplaceCallout001";
     const complexCalloutRaw = buildSimpleCallout(
@@ -640,8 +606,7 @@ describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写
   });
 
   it("仅含普通文本与简单高亮块的文档执行 --mode overwrite --yes 无需 --force 直接放行并完成回读校验", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeOverwriteSimpleCallout001";
     server.setDocument({
@@ -705,8 +670,7 @@ describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写
   });
 
   it("写后纯 HTTP 回读校验在服务端未落盘或高亮块语义底色被篡改时返回 WRITE_VERIFICATION_FAILED", async () => {
-    const server = await startFakeAlidocsServer();
-    activeServers.push(server);
+    const server = await harness.startServer();
 
     const nodeId = "nodeCalloutVerifyFail001";
     server.setDocument({
@@ -785,5 +749,121 @@ describe("简单高亮块（Markdown Alert ↔ 原生 colorBlocks）双向读写
     expect(JSON.parse(tamperedRes.stdout).errorCode).toBe(
       "WRITE_VERIFICATION_FAILED",
     );
+  });
+
+  it("高亮块内部包含水平分割线（hr）时严格降级为保留块（type: callout），且写侧 Alert 内不会生成 hr 子块", async () => {
+    const server = await harness.startServer();
+
+    const readNodeId = "nodeReadCalloutWithHr001";
+    server.setDocument({
+      nodeId: readNodeId,
+      title: "含 hr 的高亮块降级测试",
+      baseVersion: 2,
+      packageContent: buildAdocPackage([
+        buildSimpleCallout("blk-callout-hr", "rgba(22, 119, 255, 0.08)", [
+          [
+            "p",
+            { uuid: "p-before-hr" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "上段"]],
+          ],
+          ["hr", { uuid: "hr-in-callout" }],
+          [
+            "p",
+            { uuid: "p-after-hr" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "下段"]],
+          ],
+        ]),
+      ]),
+    });
+
+    const writeNodeId = "nodeWriteCalloutNoHr002";
+    server.setDocument({
+      nodeId: writeNodeId,
+      title: "写侧 Alert 禁止生成 hr 子块测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([]),
+    });
+
+    const env = createTestEnv(server);
+
+    // 1. 读侧：含 hr 的高亮块必须降级为保留块
+    const readRes = await runCli(
+      ["doc", "read", readNodeId, "--format", "json"],
+      { env },
+    );
+    expect(readRes.exitCode).toBe(0);
+    const readData = JSON.parse(readRes.stdout).data;
+    expect(readData.opaqueBlockCount).toBe(1);
+    expect(readData.hasOpaqueBlocks).toBe(true);
+    expect(readData.blocks).toMatchObject([
+      {
+        blockId: "blk-callout-hr",
+        type: "callout",
+        opaque: true,
+        opaqueReason: "callout_contains_opaque:hr",
+        markdown: "<!-- block:blk-callout-hr type:callout -->",
+      },
+    ]);
+
+    // 未传 --force 执行 overwrite 必须被安全拦截
+    const overwriteRes = await runCli(
+      [
+        "doc",
+        "update",
+        readNodeId,
+        "--mode",
+        "overwrite",
+        "--content",
+        "# 试图覆写",
+        "--yes",
+      ],
+      { env },
+    );
+    expect(overwriteRes.exitCode).toBe(4);
+    expect(JSON.parse(overwriteRes.stdout).errorCode).toBe(
+      "UNSUPPORTED_OVERWRITE_RISK",
+    );
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 2. 写侧：Alert 内的 --- 不得生成 hr 子块，保持简单高亮块可无损回读
+    const alertWithDashes = [
+      "> [!NOTE]",
+      "> 上段",
+      ">",
+      "> ---",
+      ">",
+      "> 下段",
+    ].join("\n");
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        writeNodeId,
+        "--mode",
+        "append",
+        "--revision",
+        "1",
+        "--content",
+        alertWithDashes,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode).toBe(0);
+    expect(JSON.parse(writeRes.stdout).data.verified).toBe(true);
+
+    const writeReadJson = JSON.parse(
+      (await runCli(["doc", "read", writeNodeId, "--format", "json"], { env }))
+        .stdout,
+    ).data;
+    expect(writeReadJson.opaqueBlockCount).toBe(0);
+    expect(writeReadJson.blocks[0]).toMatchObject({
+      type: "callout",
+      opaque: false,
+    });
+    const rawChildren = (writeReadJson.blocks[0].raw as unknown[]).slice(2) as Array<
+      [string, ...unknown[]]
+    >;
+    expect(rawChildren.some((child) => child[0] === "hr")).toBe(false);
   });
 });

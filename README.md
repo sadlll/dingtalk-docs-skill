@@ -197,7 +197,7 @@ dtdoc doc update "<nodeId>" --mode overwrite --revision 14 --content-file ./full
 | 富文本块类型 | 标准 Markdown 写法 | 钉钉原生映射 | 白名单与保留块边界 |
 |---|---|---|---|
 | **简单表格**（`table`） | 标准 GFM 表格（表头 + `\| --- \|` 分隔行 + 数据行），支持行内格式、行内公式、`<br>` 与 `\\|` 转义 | `table` / `tr` / `tc`（自动估算 `colsWidth` 并加粗表头） | 含合并单元格、自定义单元格背景色/样式、单元格多段落/嵌套列表/保留元素或分栏布局（`sr: true`）的表格维持为**保留块** |
-| **文本绘图**（`text_diagram`） | `` ```mermaid `` 围栏代码块（支持流程图、时序图、状态图、类图、ER 图、甘特图） | `card[cardType="hetu"]` + `application/x-alidocs-plugin-text-diagram` 插件 `part` | 默认原生渲染为文本绘图卡片；需展示纯文本代码请用 `` ```text ``；已有画布型流程图（`/lct`，`application/x-alidocs-plugin-flowchart`）维持为**保留块** |
+| **文本绘图**（`text_diagram`） | `` ```mermaid ``（及显式文本绘图语言：`plantuml`/`puml`、`graphviz`/`dot`、`d2`、`nomnoml`、`wavedrom`、`vega`、`vegalite`）围栏代码块 | `card[cardType="hetu"]` + `application/x-alidocs-plugin-text-diagram` 插件 `part` | 默认原生渲染为文本绘图卡片；需展示纯文本代码请用 `` ```text `` 或普通代码语言；已有画布型流程图（`/lct`，`application/x-alidocs-plugin-flowchart`）或插件 `part` 缺失/类型不匹配时维持为**保留块** |
 | **简单高亮块**（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | `container[subType="colorBlocks"]`（按语义映射柔和底色；未知底色读回兜底 `NOTE`） | 支持多段落、列表、行内格式与公式；普通 `> ...` 保持标准引用；块内嵌套图片、复杂表格、内嵌卡片或评论锚点时整块安全降级为**保留块** |
 | **数学公式**（行内 / 独立段） | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$`（单行/多行） | 行内 `tag[tagType="hetu"]` + `application/x-alidocs-plugin-formula` 插件 `part` | 普通货币或孤立 `$`（如 `$100`、`\$`）不误解析；支持在段落、简单表格单元格与简单高亮块中使用；缺失对应插件 `part` 时降级为**保留块** |
 
@@ -259,6 +259,9 @@ npm test
 ### 手工线上冒烟校验（Live Smoke）
 
 独立于 `npm test` 提供手工线上冒烟脚本，用于在个人测试文档上随时探测钉钉线上协议是否发生漂移。该脚本**严格只读 + `--dry-run`（零 WebSocket 建连、零文档修改）**，依次校验 `auth status` → `doc read --with-ids` → `doc read --format json` → `doc update --mode append --dry-run` → `doc update --mode overwrite --dry-run`，同时检查 `transport: "http"`、权威 `revision` 与零凭据泄露：
+
+- **四类无损富文本块与多 `part` 增量折叠校验（`ADR-0003`）**：当测试文档包含**简单表格**（`table`）、**文本绘图**（`text_diagram`，如 `` ```mermaid `` / `` ```plantuml ``）、**简单高亮块**（`callout`）或**数学公式**（`$...$` / `$$...$$`）时，`doc read --with-ids` 与 `--format json` 会验证同文档包插件 `part` 的 `init_we_plugin` / `set_data` 增量折叠结果，并将其识别为普通**文档块（Block）**（`opaque: false`）。
+- **整篇覆写风险与保留块护栏语义（`GLOSSARY.md`）**：`doc update --mode overwrite --dry-run` 会核对 `riskSummary.affectsOpaqueBlocks`、`requiresForce` 与读取结果 `hasOpaqueBlocks` 完全一致——仅含普通文本与上述四类无损富文本块的文档报告 `affectsOpaqueBlocks: false` / `requiresForce: false`（正式执行 `--mode overwrite --yes` 无需 `--force`）；仅当文档包含**保留块（Opaque Block）**（如复杂合并/着色表格、分栏布局、画布型流程图 `/lct`、嵌套保留元素或含 `hr` 的高亮块、缺失/类型不匹配插件 `part`、图片或评论挂载块）时才报告 `affectsOpaqueBlocks: true` / `requiresForce: true`（未带 `--force` 正式覆写将返回 `UNSUPPORTED_OVERWRITE_RISK` 阻断）。
 
 ```bash
 # 方式 1：命令行传入测试文档 URL 或 nodeId

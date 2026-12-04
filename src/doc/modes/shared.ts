@@ -9,11 +9,19 @@ import type {
 import { CliError } from "../../cli/errors.js";
 import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import { isPlainObject } from "../../utils/guards.js";
-import { toBlockPreview, type BlockPreview } from "../update-pipeline.js";
+import type { ReadDocumentNodeResult } from "../http-reader.js";
+import {
+  toBlockPreview,
+  type BlockPreview,
+  type UpdateMode,
+  type UpdatePlan,
+  type UpdateRiskSummary,
+} from "../update-pipeline.js";
 
 /**
  * 更新模式（append / replace / overwrite）共享辅助：
- * 统一非空 Markdown 转换、同文档包插件 init_we_plugin 组装、规范化新增块预览及写后回读校验逻辑。
+ * 统一非空 Markdown 转换、同文档包插件 init_we_plugin 组装、规范化新增块预览、
+ * 单块内容比对及写后回读校验封装。
  */
 
 export interface ParseAdocMarkdownOptions {
@@ -131,6 +139,26 @@ export interface VerifyAddedBlocksResult {
   reasons: string[];
 }
 
+function matchExpectedBlock(
+  actual: NormalizedBlock,
+  expected: BlockPreview,
+  blockLabel: string,
+): string | undefined {
+  if (actual.type !== expected.type) {
+    return `${blockLabel} uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${actual.type}）`;
+  }
+  if (expected.opaque !== undefined && actual.opaque !== expected.opaque) {
+    return `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(actual.opaque)}）`;
+  }
+  if (actual.text !== expected.text) {
+    return `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`;
+  }
+  if (expected.type === "callout" && actual.markdown !== expected.markdown) {
+    return `${blockLabel} uuid=${expected.blockId} 高亮块内容或语义类型不匹配`;
+  }
+  return undefined;
+}
+
 export function verifyAddedBlocksInReadBack(
   options: VerifyAddedBlocksOptions,
 ): VerifyAddedBlocksResult {
@@ -154,31 +182,9 @@ export function verifyAddedBlocksInReadBack(
         );
         continue;
       }
-      if (actual.type !== expected.type) {
-        reasons.push(
-          `${blockLabel} uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${actual.type}）`,
-        );
-        continue;
-      }
-      if (expected.opaque !== undefined && actual.opaque !== expected.opaque) {
-        reasons.push(
-          `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(actual.opaque)}）`,
-        );
-        continue;
-      }
-      if (actual.text !== expected.text) {
-        reasons.push(
-          `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`,
-        );
-        continue;
-      }
-      if (
-        expected.type === "callout" &&
-        actual.markdown !== expected.markdown
-      ) {
-        reasons.push(
-          `${blockLabel} uuid=${expected.blockId} 高亮块内容或语义类型不匹配`,
-        );
+      const mismatch = matchExpectedBlock(actual, expected, blockLabel);
+      if (mismatch) {
+        reasons.push(mismatch);
         continue;
       }
       if (firstIndex === undefined) {
@@ -201,28 +207,9 @@ export function verifyAddedBlocksInReadBack(
       reasons.push(`未在回读文档中找到${blockLabel} uuid=${expected.blockId}`);
       continue;
     }
-    if (found.text !== expected.text) {
-      reasons.push(
-        `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${found.text}"）`,
-      );
-      continue;
-    }
-    if (found.type !== expected.type) {
-      reasons.push(
-        `${blockLabel} uuid=${expected.blockId} 类型不匹配（预期 ${expected.type}，实际 ${found.type}）`,
-      );
-      continue;
-    }
-    if (expected.opaque !== undefined && found.opaque !== expected.opaque) {
-      reasons.push(
-        `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(found.opaque)}）`,
-      );
-      continue;
-    }
-    if (expected.type === "callout" && found.markdown !== expected.markdown) {
-      reasons.push(
-        `${blockLabel} uuid=${expected.blockId} 高亮块内容或语义类型不匹配`,
-      );
+    const mismatch = matchExpectedBlock(found, expected, blockLabel);
+    if (mismatch) {
+      reasons.push(mismatch);
       continue;
     }
     if (found.index <= prevIndex) {
@@ -282,4 +269,99 @@ export function verifyPluginPartsInReadBack(
     }
   }
   return reasons;
+}
+
+export interface ExtraReadBackCheckResult {
+  reasons: string[];
+  extraCheckedBlockIds?: string[];
+  extraMatchedBlockCount?: number;
+}
+
+export interface BuildAdocUpdatePlanOptions {
+  mode: UpdateMode;
+  bodyOperations: readonly CollabOperationEnvelope[];
+  pluginParts: readonly PluginPartInit[];
+  targetBlocks: BlockPreview[];
+  removedBlocks?: BlockPreview[];
+  addedBlocks: BlockPreview[];
+  riskSummary: UpdateRiskSummary;
+  preWriteError?: CliError;
+  extraData?: Record<string, unknown>;
+  readBackBlockLabel: string;
+  exactPosition?: boolean;
+  verifyExtraReadBack?: (context: {
+    readBack: ReadDocumentNodeResult;
+    addedCheck: VerifyAddedBlocksResult;
+  }) => ExtraReadBackCheckResult;
+}
+
+/**
+ * 统一封装多 part 操作组装（主文档 body + 插件 init_we_plugin）与写后纯 HTTP 回读校验
+ * （新增块校验 + 插件 part 载荷校验 + 模式专属扩展校验），避免各更新模式重复编排多 part 通道。
+ */
+export function buildAdocUpdatePlan(
+  options: BuildAdocUpdatePlanOptions,
+): UpdatePlan {
+  const {
+    mode,
+    bodyOperations,
+    pluginParts,
+    targetBlocks,
+    removedBlocks,
+    addedBlocks,
+    riskSummary,
+    preWriteError,
+    extraData,
+    readBackBlockLabel,
+    exactPosition,
+    verifyExtraReadBack,
+  } = options;
+
+  const operations = combineBodyAndPluginOperations(
+    bodyOperations,
+    pluginParts,
+  );
+
+  return {
+    mode,
+    operations,
+    targetBlocks,
+    ...(removedBlocks ? { removedBlocks } : {}),
+    addedBlocks,
+    riskSummary,
+    ...(preWriteError ? { preWriteError } : {}),
+    verifyReadBack(readBack) {
+      const addedCheck = verifyAddedBlocksInReadBack({
+        readBackBlocks: readBack.document.blocks,
+        addedBlocks,
+        blockLabel: readBackBlockLabel,
+        exactPosition,
+      });
+      const pluginReasons = verifyPluginPartsInReadBack({
+        readBackParts: readBack.document.parts,
+        expectedPluginParts: pluginParts,
+      });
+      const extraCheck = verifyExtraReadBack?.({ readBack, addedCheck });
+
+      const reasons = [
+        ...addedCheck.reasons,
+        ...pluginReasons,
+        ...(extraCheck?.reasons ?? []),
+      ];
+      const checkedBlockIds = [
+        ...addedBlocks.map((b) => b.blockId),
+        ...(extraCheck?.extraCheckedBlockIds ?? []),
+      ];
+      const matchedBlockCount =
+        addedCheck.matchedBlockCount + (extraCheck?.extraMatchedBlockCount ?? 0);
+
+      return {
+        ok: reasons.length === 0 && matchedBlockCount === checkedBlockIds.length,
+        checkedBlockIds,
+        matchedBlockCount,
+        reasons,
+      };
+    },
+    ...(extraData ? { extraData } : {}),
+  };
 }
