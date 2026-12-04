@@ -4,7 +4,7 @@
 
 在企业未开放钉钉开放平台应用授权（无法使用官方 `dws` CLI 与服务端 OpenAPI）的场景下，本项目通过用户本机钉钉网页版扫码产生的**网页会话（Web Session）**，以**纯 HTTP 读取 + Node.js 原生 WebSocket 增量写入**完成单篇文字文档的亚秒级原地更新，并内置乐观锁、保留块防误覆盖与写后回读校验等安全护栏。
 
-> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)；核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）与 [`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）。
+> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)；核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）与 [`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（无损往返富文本块白名单与文本绘图优先方案）。
 
 ---
 
@@ -12,9 +12,10 @@
 
 - **零企业开放平台授权**：复用用户本机网页会话访问当前账号有权限的**文档节点（Document Node）**，同时兼容知识库内文档与个人文档空间文档。
 - **日常读写零浏览器依赖**：
-  - `dtdoc doc read`：100% 纯 HTTP 读取（`GET /i/nodes/<nodeId>` → `POST /api/document/data` → `GET /api/collab/v2/getDeltasWithVersion`），自动折叠未合并增量并计算权威**修订版本（Revision）**。
-  - `dtdoc doc update`：100% Node.js 原生 WebSocket（`wss://collab-ws.dingtalk.com/ws/editing/v3.2`）提交明文 JSONML 增量操作，支持 `replace`（局部精准替换）、`append`（末尾追加）、`overwrite`（整篇覆写）三种**更新模式（Update Mode）**。
+  - `dtdoc doc read`：100% 纯 HTTP 读取（`GET /i/nodes/<nodeId>` → `POST /api/document/data` → `GET /api/collab/v2/getDeltasWithVersion`），自动按版本升序折叠主文档 `body` 及同文档包插件 `part` 的未合并增量（`init_we_plugin` / `set_data`），计算权威**修订版本（Revision）**。
+  - `dtdoc doc update`：100% Node.js 原生 WebSocket（`wss://collab-ws.dingtalk.com/ws/editing/v3.2`）提交明文 JSONML 增量操作（含同批次插件 `init_we_plugin` 原子提交），支持 `replace`（局部精准替换）、`append`（末尾追加）、`overwrite`（整篇覆写）三种**更新模式（Update Mode）**。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
+- **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
 - **明确的产品边界（`ADR-0002`）**：
   - 仅支持通过已知 URL（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）或 `nodeId` 操作单篇**已有**文字文档（`adoc`）。
   - 不包含知识库空间枚举、目录树浏览/新建/移动/删除、协作者权限与分享管理，也不包含电子表格（`axls`）、多维表（`able`）、脑图（`amind`）、白板（`adraw`）等非 `adoc` 内容类型（已通过**内容适配器（Content Adapter）**预留后续扩展边界）。
@@ -182,19 +183,63 @@ dtdoc doc update "<nodeId>" \
 # 2. 若文档不含保留块，传入 --yes 即可提交
 dtdoc doc update "<nodeId>" --mode overwrite --revision 14 --content-file ./full-doc.md --yes
 
-# 3. 若文档含表格/图片/白板卡片等保留块，默认返回 UNSUPPORTED_OVERWRITE_RISK 阻断；
+# 3. 若文档含复杂表格/画布型流程图/图片/白板卡片等保留块，默认返回 UNSUPPORTED_OVERWRITE_RISK 阻断；
 #    仅在明确知晓将永久删除保留块时，显式同时传入 --force --yes
 dtdoc doc update "<nodeId>" --mode overwrite --revision 14 --content-file ./full-doc.md --force --yes
 ```
 
 ---
 
+## 双向无损富文本块与保留块白名单（`ADR-0003`）
+
+遵循 [`GLOSSARY.md`](GLOSSARY.md) 与 [`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)，仅将以下四类可与标准 Markdown 双向无损往返的富文本块归为普通**文档块（Block）**（不触发 `UNSUPPORTED_OVERWRITE_RISK`）：
+
+| 富文本块类型 | 标准 Markdown 写法 | 钉钉原生映射 | 白名单与保留块边界 |
+|---|---|---|---|
+| **简单表格**（`table`） | 标准 GFM 表格（表头 + `\| --- \|` 分隔行 + 数据行），支持行内格式、行内公式、`<br>` 与 `\\|` 转义 | `table` / `tr` / `tc`（自动估算 `colsWidth` 并加粗表头） | 含合并单元格、自定义单元格背景色/样式、单元格多段落/嵌套列表/保留元素或分栏布局（`sr: true`）的表格维持为**保留块** |
+| **文本绘图**（`text_diagram`） | `` ```mermaid `` 围栏代码块（支持流程图、时序图、状态图、类图、ER 图、甘特图） | `card[cardType="hetu"]` + `application/x-alidocs-plugin-text-diagram` 插件 `part` | 默认原生渲染为文本绘图卡片；需展示纯文本代码请用 `` ```text ``；已有画布型流程图（`/lct`，`application/x-alidocs-plugin-flowchart`）维持为**保留块** |
+| **简单高亮块**（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | `container[subType="colorBlocks"]`（按语义映射柔和底色；未知底色读回兜底 `NOTE`） | 支持多段落、列表、行内格式与公式；普通 `> ...` 保持标准引用；块内嵌套图片、复杂表格、内嵌卡片或评论锚点时整块安全降级为**保留块** |
+| **数学公式**（行内 / 独立段） | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$`（单行/多行） | 行内 `tag[tagType="hetu"]` + `application/x-alidocs-plugin-formula` 插件 `part` | 普通货币或孤立 `$`（如 `$100`、`\$`）不误解析；支持在段落、简单表格单元格与简单高亮块中使用；缺失对应插件 `part` 时降级为**保留块** |
+
+### 富文本块写入与块级修订示例
+
+修改已有表格、文本绘图、高亮块或含公式段落时，统一遵循**文档块（Block）级**粒度（先 `dtdoc doc read --with-ids` 获取稳定 `blockId`，再整块 `--mode replace --block-id` 替换，不引入单元格级或图内节点级子命令）：
+
+````bash
+# 追加包含简单表格（表内公式）、Mermaid 文本绘图、高亮块与独立公式的混合内容
+cat <<'EOF' | dtdoc doc update "<nodeId>" --mode append --revision 15 --yes
+| 指标 | 公式 |
+| --- | --- |
+| 质能方程 | $E = mc^2$ |
+
+```mermaid
+flowchart LR
+  Read["doc read --with-ids"] --> Replace["doc update --mode replace"]
+```
+
+> [!TIP]
+> 复杂合并表格与画布型流程图会自动作为保留块保护，局部替换不会触碰它们。
+
+$$\int_0^1 x^2 \, dx = \frac{1}{3}$$
+EOF
+
+# 替换单张已有表格或流程图：先 read --with-ids 取得目标 blockId，再整块 replace
+dtdoc doc update "<nodeId>" \
+  --mode replace \
+  --block-id "<diagramBlockId>" \
+  --revision 16 \
+  --content-file ./updated-diagram.md \
+  --yes
+````
+
+---
+
 ## 内置安全护栏
 
 1. **乐观锁修订版本校验（`--revision`）**：写前校验本地预期 `revision` 与远端最新修订版本是否一致，WS 提交时同步携带 `contextVersion`；任一环节检测到并发修改即返回 `REVISION_CONFLICT`（退出码 `4`）。
-2. **保留块（Opaque Block）无损保护**：表格、高亮块、白板/群聊卡片、附件、内嵌图片、@提及、公式、脚注及评论挂载块等无法无损转纯 Markdown 的复杂块，在 Markdown 中以 `<!-- block:<blockId> type:<type> -->` 显式占位；`--mode replace` 与 `--mode append` 不触碰非目标保留块，`--mode overwrite` 命中保留块时默认以 `UNSUPPORTED_OVERWRITE_RISK` 拦截。
+2. **保留块（Opaque Block）无损保护**：含合并单元格/自定义着色/多块单元格的复杂表格、分栏布局（`sr: true`）、含嵌套保留元素的高亮块、画布型流程图（`/lct`）、内嵌白板/脑图/路线图/电子表格卡片、附件、内嵌图片、@提及、脚注及评论挂载块等无法无损往返的复杂块，在 Markdown 中以 `<!-- block:<blockId> type:<type> -->` 显式占位；`--mode replace` 与 `--mode append` 不触碰非目标保留块，`--mode overwrite` 命中保留块时默认以 `UNSUPPORTED_OVERWRITE_RISK` 拦截（仅含普通文本与上述四类无损富文本块的文档可直接放行）。
 3. **写前预览与确认门禁（`--dry-run` / `--yes`）**：`--dry-run` 仅走纯 HTTP 返回变更计划与风险摘要；实际提交未传 `--yes` 时一律返回 `CONFIRMATION_REQUIRED`，绝不静默写入。
-4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，自动再走一次纯 HTTP 读取，核对修订版本递增且新增/替换块及非目标块真实落地，否则返回 `WRITE_VERIFICATION_FAILED`。
+4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，自动再走一次纯 HTTP 读取，核对修订版本递增、主文档新增/替换块（含表格单元格与高亮块文本）、关联插件 `part` 载荷（文本绘图 `code`、公式 `formula`）及非目标保留块全部真实落地，否则返回 `WRITE_VERIFICATION_FAILED`。
 5. **全局凭据脱敏**：所有 `stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor` 脱敏，确保 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 与 WS `token` 参数零泄露。
 
 ---
@@ -265,4 +310,4 @@ npm run smoke:live -- "<nodeId>" --skip-overwrite-dry-run
 - **Cursor**：
   - 将仓库目录链接或复制到 `~/.cursor/skills/dingtalk-docs-skill`（或当前工作区的 `.cursor/skills/dingtalk-docs-skill`），确保目录内包含 `SKILL.md`。
 
-挂载完成后，直接向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图，Agent 将自动遵循 `SKILL.md` 中的安全读写契约调用 `dtdoc`。
+挂载完成后，直接向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图，Agent 将自动遵循 `SKILL.md` 中的安全读写、四类富文本块语法与防魔改契约调用 `dtdoc`。

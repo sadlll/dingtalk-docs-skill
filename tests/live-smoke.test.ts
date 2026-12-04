@@ -526,6 +526,33 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     }
   });
 
+  it("SKILL.md 包含防魔改硬性契约、四类无损富文本块推荐语法及块级修订规范", () => {
+    const skillPath = path.join(REPO_ROOT, "SKILL.md");
+    const content = fs.readFileSync(skillPath, "utf8");
+
+    // 硬性防魔改契约：严禁复制/临时魔改 dtdoc 源码或绕过 CLI 私自拼接未验证 JSONML 协议
+    expect(content).toMatch(/严禁.*(?:复制|魔改).*dtdoc/);
+    expect(content).toMatch(/JSONML/);
+    expect(content).toMatch(/(?:说明能力边界|说明限制|告知用户)/);
+
+    // 四类无损富文本块推荐 Markdown 语法
+    expect(content).toMatch(/\\?\| --- \\?\|/);
+    expect(content).toContain("```mermaid");
+    for (const alertType of ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]) {
+      expect(content).toContain(alertType);
+    }
+    expect(content).toContain("[!NOTE");
+    expect(content).toContain("$...$");
+    expect(content).toContain("$$...$$");
+
+    // 块级修订工作流：先 read --with-ids 再整块 replace --block-id
+    expect(content).toContain("read");
+    expect(content).toContain("--with-ids");
+    expect(content).toContain("replace");
+    expect(content).toContain("--block-id");
+    expect(content).toMatch(/整块.*replace|replace.*--block-id/);
+  });
+
   it("README.md 包含完整的安装、认证、CLI 用法、手工冒烟与 Agent Skill 挂载说明", () => {
     const readmePath = path.join(REPO_ROOT, "README.md");
     const content = fs.readFileSync(readmePath, "utf8");
@@ -544,5 +571,31 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     ]) {
       expect(content).toContain(expected);
     }
+  });
+
+  it("README.md 与 GLOSSARY.md、ADR-0003 及四类富文本块白名单/保留块边界保持一致", () => {
+    const readmePath = path.join(REPO_ROOT, "README.md");
+    const content = fs.readFileSync(readmePath, "utf8");
+
+    // 引用 ADR-0003 与四类双向无损富文本块语法
+    expect(content).toContain("ADR-0003");
+    expect(content).toContain("0003-lossless-rich-blocks-and-text-diagram-first.md");
+    expect(content).toContain("简单表格");
+    expect(content).toContain("文本绘图");
+    expect(content).toContain("```mermaid");
+    expect(content).toContain("简单高亮块");
+    for (const alertType of ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]) {
+      expect(content).toContain(alertType);
+    }
+    expect(content).toContain("$...$");
+    expect(content).toContain("$$...$$");
+
+    // 区分无损简单块与复杂保留块白名单，避免过时的一刀切表述
+    expect(content).toContain("合并单元格");
+    expect(content).toContain("画布型流程图");
+    expect(content).toContain("UNSUPPORTED_OVERWRITE_RISK");
+    expect(content).not.toContain(
+      "表格、高亮块、白板/群聊卡片、附件、内嵌图片、@提及、公式、脚注及评论挂载块等无法无损转纯 Markdown 的复杂块",
+    );
   });
 });
