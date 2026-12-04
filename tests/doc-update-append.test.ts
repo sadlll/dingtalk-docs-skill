@@ -1066,6 +1066,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
       "append",
       "insert",
       "replace",
+      "delete",
       "overwrite",
     ]);
 

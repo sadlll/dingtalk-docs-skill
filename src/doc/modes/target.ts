@@ -1,15 +1,21 @@
 import type { NormalizedBlock } from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
 
-type SingleBlockLocator =
-  | { kind: "blockId"; value: string }
-  | { kind: "match"; value: string };
+type MatchLocator = { kind: "match"; value: string };
+type SingleBlockLocator = { kind: "blockId"; value: string } | MatchLocator;
 
 export interface BlockRangeLocator {
   kind: "range";
   startBlockId: string;
   endBlockId: string;
 }
+
+interface BlockIdsLocator {
+  kind: "blockIds";
+  values: string[];
+}
+
+type DeleteLocator = BlockRangeLocator | BlockIdsLocator | MatchLocator;
 
 export function parseBlockRangeLocator({
   startBlockId,
@@ -70,7 +76,11 @@ export function parseSingleBlockLocator(
     return { kind: "blockId", value: trimmed };
   }
 
-  const trimmedMatch = (match ?? "").trim();
+  return parseMatchLocator(match ?? "");
+}
+
+function parseMatchLocator(match: string): MatchLocator {
+  const trimmedMatch = match.trim();
   if (trimmedMatch.length === 0) {
     throw new CliError(
       "INVALID_ARGUMENT",
@@ -78,6 +88,51 @@ export function parseSingleBlockLocator(
     );
   }
   return { kind: "match", value: trimmedMatch };
+}
+
+export function parseDeleteLocator(options: {
+  blockId?: string;
+  blockIds?: readonly string[];
+  startBlockId?: string;
+  endBlockId?: string;
+  match?: string;
+}): DeleteLocator {
+  const { blockId, blockIds = [], startBlockId, endBlockId, match } = options;
+  const rawIds = blockId === undefined ? blockIds : [blockId, ...blockIds];
+  const range = parseBlockRangeLocator({ startBlockId, endBlockId, blockId: rawIds[0], match });
+  if (range) {
+    return range;
+  }
+  if (rawIds.length === 0) {
+    if (match === undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "delete 模式必须指定目标块：请使用 --block-id、--start-block-id 与 --end-block-id，或 --match。",
+      );
+    }
+    return parseMatchLocator(match);
+  }
+  if (match !== undefined) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      "参数 --block-id 与 --match 不能同时传入，请仅指定其中一种目标块定位方式。",
+    );
+  }
+
+  const ids = new Set<string>();
+  for (const rawId of rawIds) {
+    for (const fragment of rawId.split(",")) {
+      const id = fragment.trim();
+      if (!id) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --block-id 包含空白块标识。");
+      }
+      if (ids.has(id)) {
+        throw new CliError("INVALID_ARGUMENT", `参数 --block-id 包含重复块标识：${id}。`);
+      }
+      ids.add(id);
+    }
+  }
+  return { kind: "blockIds", values: [...ids] };
 }
 
 function resolveTargetByBlockId(
@@ -198,4 +253,45 @@ export function resolveBlockRange(
     );
   }
   return blocks.filter((block) => block.index >= start.index && block.index <= end.index);
+}
+
+export function resolveDeleteTargets(
+  blocks: readonly NormalizedBlock[],
+  locator: DeleteLocator,
+  nodeId: string,
+): NormalizedBlock[] {
+  if (locator.kind === "range") {
+    return resolveBlockRange(blocks, locator, nodeId);
+  }
+  if (locator.kind === "match") {
+    return [resolveTargetByMatch(blocks, locator.value, nodeId)];
+  }
+
+  const { values: blockIds } = locator;
+  const targetIds = new Set(blockIds);
+  const targets = blocks.filter((block) => targetIds.has(block.blockId));
+  const foundIds = new Set<string>();
+  const ambiguousBlockIds = new Set<string>();
+  for (const block of targets) {
+    if (foundIds.has(block.blockId)) {
+      ambiguousBlockIds.add(block.blockId);
+    }
+    foundIds.add(block.blockId);
+  }
+  const missingBlockIds = blockIds.filter((id) => !foundIds.has(id));
+  if (missingBlockIds.length > 0) {
+    throw new CliError(
+      "TARGET_NOT_FOUND",
+      `未找到指定的目标文档块：${missingBlockIds.join(", ")}。请先执行 dtdoc doc read --with-ids 确认最新块标识。`,
+      { locator: locator.kind, blockIds, missingBlockIds, nodeId },
+    );
+  }
+  if (ambiguousBlockIds.size > 0) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `目标块标识在文档中出现多次，无法唯一定位：${[...ambiguousBlockIds].join(", ")}。`,
+      { locator: locator.kind, ambiguousBlockIds: [...ambiguousBlockIds], nodeId },
+    );
+  }
+  return targets;
 }

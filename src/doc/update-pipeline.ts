@@ -14,7 +14,7 @@ import type { AffectedOpaqueBlockSummary } from "./modes/opaque-risk.js";
 
 /**
  * 共享文档安全写入管线：
- * 供 --mode append（#4）、--mode replace（#5）、--mode overwrite（#6）共同复用。
+ * 供 append、insert、replace、delete、overwrite 更新模式共同复用。
  *
  * 强制安全执行顺序：
  * 1. 纯 HTTP 读取目标文字文档，获取最新修订版本（Revision）、docKey、accessToken 与规范化块列表
@@ -27,7 +27,7 @@ import type { AffectedOpaqueBlockSummary } from "./modes/opaque-risk.js";
  * 8. 写后自动纯 HTTP 回读校验，确认 revision 递增且写入内容真实落地，否则返回 WRITE_VERIFICATION_FAILED
  */
 
-export const VALID_UPDATE_MODES = ["append", "insert", "replace", "overwrite"] as const;
+export const VALID_UPDATE_MODES = ["append", "insert", "replace", "delete", "overwrite"] as const;
 
 export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
 export type InsertPosition = "before" | "after";
@@ -91,6 +91,7 @@ export interface UpdatePlanContext {
   dryRun: boolean;
   force: boolean;
   blockId?: string;
+  blockIds?: readonly string[];
   startBlockId?: string;
   endBlockId?: string;
   match?: string;
@@ -165,6 +166,7 @@ export interface ExecuteDocumentUpdateOptions {
   yes: boolean;
   force: boolean;
   blockId?: string;
+  blockIds?: readonly string[];
   startBlockId?: string;
   endBlockId?: string;
   match?: string;
@@ -196,6 +198,7 @@ export async function executeDocumentUpdate(
     yes,
     force,
     blockId,
+    blockIds,
     startBlockId,
     endBlockId,
     match,
@@ -246,6 +249,7 @@ export async function executeDocumentUpdate(
     dryRun,
     force,
     blockId,
+    blockIds,
     startBlockId,
     endBlockId,
     match,

@@ -1,5 +1,6 @@
 import { UpdateModeRegistry } from "../update-pipeline.js";
 import { appendUpdateModeHandler } from "./append.js";
+import { deleteUpdateModeHandler } from "./delete.js";
 import { insertUpdateModeHandler } from "./insert.js";
 import { overwriteUpdateModeHandler } from "./overwrite.js";
 import { replaceUpdateModeHandler } from "./replace.js";
@@ -12,11 +13,13 @@ export function createDefaultUpdateModeRegistry(): UpdateModeRegistry {
     appendUpdateModeHandler,
     insertUpdateModeHandler,
     replaceUpdateModeHandler,
+    deleteUpdateModeHandler,
     overwriteUpdateModeHandler,
   ]);
 }
 
 export { appendUpdateModeHandler } from "./append.js";
+export { deleteUpdateModeHandler } from "./delete.js";
 export { insertUpdateModeHandler } from "./insert.js";
 export {
   overwriteUpdateModeHandler,
