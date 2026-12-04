@@ -296,11 +296,12 @@ function wrapFencedCodeBlock(codeText: string, syntax: string): string {
 function applyTextMarks(
   rawText: string,
   marks: Record<string, unknown>,
+  stripBold = false,
 ): string {
   if (!rawText) {
     return "";
   }
-  const hasBold = marks.bold === true;
+  const hasBold = !stripBold && marks.bold === true;
   const hasItalic = marks.italic === true;
   const hasStrike = marks.strike === true || marks.dstrike === true;
 
@@ -329,11 +330,18 @@ function applyTextMarks(
   return `${leading}${formatted}${trailing}`;
 }
 
+interface RenderInlinesOptions {
+  stripBold?: boolean;
+  parts?: Record<string, AlidocsPackagePart>;
+}
+
 function renderInlines(
   children: unknown[],
-  parts?: Record<string, AlidocsPackagePart>,
+  options?: RenderInlinesOptions,
 ): string {
   const chunks: string[] = [];
+  const stripBold = Boolean(options?.stripBold);
+  const parts = options?.parts;
 
   for (const child of children) {
     if (typeof child === "string") {
@@ -351,21 +359,21 @@ function renderInlines(
     if (tag === "span") {
       const dataType = attrs["data-type"];
       if (dataType === "text") {
-        chunks.push(renderInlines(subChildren, parts));
+        chunks.push(renderInlines(subChildren, options));
         continue;
       }
       if (dataType === "leaf") {
         const text = extractPlainText(subChildren, parts);
-        chunks.push(applyTextMarks(text, attrs));
+        chunks.push(applyTextMarks(text, attrs, stripBold));
         continue;
       }
-      chunks.push(renderInlines(subChildren, parts));
+      chunks.push(renderInlines(subChildren, options));
       continue;
     }
 
     if (tag === "text") {
       const text = extractPlainText(subChildren, parts);
-      chunks.push(applyTextMarks(text, attrs));
+      chunks.push(applyTextMarks(text, attrs, stripBold));
       continue;
     }
 
@@ -385,7 +393,7 @@ function renderInlines(
 
     if (tag === "a") {
       const href = typeof attrs.href === "string" ? attrs.href.trim() : "";
-      const label = renderInlines(subChildren, parts) || href;
+      const label = renderInlines(subChildren, options) || href;
       chunks.push(href ? `[${label}](${href})` : label);
       continue;
     }
@@ -512,6 +520,292 @@ export function renderAdocMarkdown(
   return output;
 }
 
+const ALLOWED_TABLE_ATTR_KEYS = new Set([
+  "uuid",
+  "colsWidth",
+  "colWidths",
+  "width",
+  "align",
+  "tableLayout",
+  "sr",
+]);
+
+const ALLOWED_TR_ATTR_KEYS = new Set(["uuid", "height"]);
+
+const ALLOWED_TC_ATTR_KEYS = new Set([
+  "uuid",
+  "width",
+  "align",
+  "vAlign",
+  "colSpan",
+  "rowSpan",
+]);
+
+const ALLOWED_CELL_P_ATTR_KEYS = new Set([
+  "uuid",
+  "align",
+  "textAlign",
+  "dir",
+]);
+
+function isPositiveNumberArray(value: unknown): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((n) => typeof n === "number" && Number.isFinite(n) && n > 0)
+  );
+}
+
+function isAllowedTableAttrs(
+  attrs: Record<string, unknown>,
+  colCount: number,
+): boolean {
+  if (attrs.sr === true) {
+    return false;
+  }
+  if (hasCommentAnchorAttr(attrs) || hasFootnoteRefAttr(attrs)) {
+    return false;
+  }
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined) {
+      continue;
+    }
+    if (!ALLOWED_TABLE_ATTR_KEYS.has(key)) {
+      return false;
+    }
+    if (key === "sr" && val !== false) {
+      return false;
+    }
+    if (key === "colsWidth" || key === "colWidths") {
+      if (!isPositiveNumberArray(val) || val.length !== colCount) {
+        return false;
+      }
+    }
+    if (key === "width") {
+      const validNum =
+        typeof val === "number" && Number.isFinite(val) && val > 0;
+      const validStr = typeof val === "string" && val.trim().length > 0;
+      if (!validNum && !validStr) {
+        return false;
+      }
+    }
+    if (key === "align" || key === "tableLayout") {
+      if (typeof val !== "string") {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function isAllowedTrAttrs(attrs: Record<string, unknown>): boolean {
+  if (hasCommentAnchorAttr(attrs) || hasFootnoteRefAttr(attrs)) {
+    return false;
+  }
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined) {
+      continue;
+    }
+    if (!ALLOWED_TR_ATTR_KEYS.has(key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isAllowedTcAttrs(attrs: Record<string, unknown>): boolean {
+  if (hasCommentAnchorAttr(attrs) || hasFootnoteRefAttr(attrs)) {
+    return false;
+  }
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined) {
+      continue;
+    }
+    if (!ALLOWED_TC_ATTR_KEYS.has(key)) {
+      return false;
+    }
+    if ((key === "colSpan" || key === "rowSpan") && val !== 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isAllowedCellParagraph(
+  element: JsonMlElement,
+  parts?: Record<string, AlidocsPackagePart>,
+): boolean {
+  if (element[0] !== "p") {
+    return false;
+  }
+  const attrs = getElementAttrs(element);
+  if (isPlainObject(attrs.list) || attrs.list !== undefined) {
+    return false;
+  }
+  if (attrs.quote === true || attrs.blockquote === true) {
+    return false;
+  }
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined) {
+      continue;
+    }
+    if (!ALLOWED_CELL_P_ATTR_KEYS.has(key)) {
+      return false;
+    }
+  }
+  return detectOpaqueInElement(element, parts) === undefined;
+}
+
+function isUniformlyBoldCell(children: unknown[]): boolean {
+  let sawBoldLeaf = false;
+
+  const inspect = (nodes: unknown[]): boolean => {
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        if (node.trim().length > 0) {
+          return false;
+        }
+        continue;
+      }
+      if (!isJsonMlElement(node)) {
+        continue;
+      }
+      const tag = node[0];
+      const attrs = getElementAttrs(node);
+      const subChildren = getElementChildren(node);
+
+      if (
+        (tag === "span" && attrs["data-type"] === "leaf") ||
+        tag === "text"
+      ) {
+        const text = extractPlainText(subChildren);
+        if (text.trim().length === 0) {
+          continue;
+        }
+        if (attrs.bold !== true) {
+          return false;
+        }
+        sawBoldLeaf = true;
+        continue;
+      }
+      if (tag === "inlineCode" || tag === "br" || tag === "tag") {
+        continue;
+      }
+      if (!inspect(subChildren)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  return inspect(children) && sawBoldLeaf;
+}
+
+function formatGfmTableCell(rawMarkdown: string): string {
+  return rawMarkdown
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\n/g, "<br>")
+    .replace(/\|/g, "\\|")
+    .trim();
+}
+
+function tryNormalizeSimpleTable(
+  attrs: Record<string, unknown>,
+  children: unknown[],
+  parts?: Record<string, AlidocsPackagePart>,
+): { type: "table"; markdown: string; text: string } | undefined {
+  if (children.length === 0) {
+    return undefined;
+  }
+
+  const parsedRows: JsonMlElement[][] = [];
+  let expectedColCount: number | undefined;
+
+  for (const rowNode of children) {
+    if (!isJsonMlElement(rowNode) || rowNode[0] !== "tr") {
+      return undefined;
+    }
+    if (!isAllowedTrAttrs(getElementAttrs(rowNode))) {
+      return undefined;
+    }
+
+    const rowChildren = getElementChildren(rowNode);
+    if (rowChildren.length === 0) {
+      return undefined;
+    }
+
+    const cellParagraphs: JsonMlElement[] = [];
+    for (const cellNode of rowChildren) {
+      if (!isJsonMlElement(cellNode) || cellNode[0] !== "tc") {
+        return undefined;
+      }
+      if (!isAllowedTcAttrs(getElementAttrs(cellNode))) {
+        return undefined;
+      }
+      const cellChildren = getElementChildren(cellNode);
+      if (cellChildren.length !== 1) {
+        return undefined;
+      }
+      const onlyChild = cellChildren[0];
+      if (!isJsonMlElement(onlyChild) || !isAllowedCellParagraph(onlyChild, parts)) {
+        return undefined;
+      }
+      cellParagraphs.push(onlyChild);
+    }
+
+    if (expectedColCount === undefined) {
+      expectedColCount = cellParagraphs.length;
+    } else if (cellParagraphs.length !== expectedColCount) {
+      return undefined;
+    }
+
+    parsedRows.push(cellParagraphs);
+  }
+
+  if (expectedColCount === undefined || expectedColCount === 0) {
+    return undefined;
+  }
+  if (!isAllowedTableAttrs(attrs, expectedColCount)) {
+    return undefined;
+  }
+
+  const renderedRows: string[][] = [];
+  const plainTextRows: string[][] = [];
+
+  for (let rowIdx = 0; rowIdx < parsedRows.length; rowIdx += 1) {
+    const row = parsedRows[rowIdx]!;
+    const mdCells: string[] = [];
+    const textCells: string[] = [];
+
+    for (const cellParagraph of row) {
+      const pChildren = getElementChildren(cellParagraph);
+      const stripBold = rowIdx === 0 && isUniformlyBoldCell(pChildren);
+      const rawCellMd = renderInlines(pChildren, {
+        ...(stripBold ? { stripBold: true } : {}),
+        ...(parts ? { parts } : {}),
+      });
+      mdCells.push(formatGfmTableCell(rawCellMd));
+      textCells.push(extractPlainText(pChildren, parts));
+    }
+
+    renderedRows.push(mdCells);
+    plainTextRows.push(textCells);
+  }
+
+  const headerLine = `| ${renderedRows[0]!.join(" | ")} |`;
+  const separatorLine = `| ${Array.from({ length: expectedColCount }, () => "---").join(" | ")} |`;
+  const bodyLines = renderedRows
+    .slice(1)
+    .map((row) => `| ${row.join(" | ")} |`);
+
+  return {
+    type: "table",
+    markdown: [headerLine, separatorLine, ...bodyLines].join("\n"),
+    text: plainTextRows.map((row) => row.join(" | ")).join("\n"),
+  };
+}
+
 function tryNormalizeTextDiagramCard(
   attrs: Record<string, unknown>,
   parts: Record<string, AlidocsPackagePart> | undefined,
@@ -612,7 +906,10 @@ export function normalizeAdocBody(
       }
 
       const level = Number(headingMatch[1]);
-      const inlineMd = renderInlines(children, options.parts);
+      const inlineMd = renderInlines(
+        children,
+        options.parts ? { parts: options.parts } : undefined,
+      );
       const isQuote = attrs.quote === true || attrs.blockquote === true;
       const headingMd = `${"#".repeat(level)} ${inlineMd}`;
       blocks.push({
@@ -647,7 +944,10 @@ export function normalizeAdocBody(
         continue;
       }
 
-      const inlineMd = renderInlines(children, options.parts);
+      const inlineMd = renderInlines(
+        children,
+        options.parts ? { parts: options.parts } : undefined,
+      );
       const plainText = extractPlainText(children, options.parts);
 
       if (isPlainObject(attrs.list)) {
@@ -803,6 +1103,24 @@ export function normalizeAdocBody(
         raw: child,
       });
       continue;
+    }
+
+    if (tag === "table") {
+      const simpleTable = tryNormalizeSimpleTable(attrs, children, options.parts);
+      if (simpleTable) {
+        blocks.push({
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: simpleTable.type,
+          opaque: false,
+          markdown: simpleTable.markdown,
+          text: simpleTable.text,
+          raw: child,
+        });
+        continue;
+      }
     }
 
     if (tag === "card") {
