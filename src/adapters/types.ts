@@ -44,7 +44,7 @@ export interface AlidocsPackage {
 }
 
 export interface NormalizedBlock {
-  /** 在文档顶层块列表中的 0-based 位置索引 */
+  /** 在原始 JSONML 根节点子项中的 0-based 位置索引，包含未规范化为文档块的子项 */
   index: number;
   /** 稳定块标识（优先取 JSONML attrs.uuid，缺失时回退为确定性索引标识） */
   blockId: string;

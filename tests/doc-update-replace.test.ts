@@ -889,6 +889,7 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
         applied: false,
         baseRevision: 6,
         operationCount: 3, // 1 条 t=6 + 2 条 t=1
+        removedBlockCount: 1,
         targetIndex: 0,
         preservedBlockCount: 1,
         preservedOpaqueBlockCount: 1,
@@ -929,6 +930,9 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
         mode: "replace",
         nodeId,
         baseRevision: 6,
+        removedBlockCount: 1,
+        removedBlocks: [{ blockId: "blk-safe-target", index: 0 }],
+        addedBlocks: [{ text: "未确认的替换", index: 0 }],
       },
     });
     expect(server.wsConnections).toHaveLength(0);
@@ -1076,7 +1080,7 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
     expect(combinedOutput).not.toContain(secretDocAtoken);
   });
 
-  it("显式通过 --block-id 定位保留块时在 riskSummary 标红高风险，确认后仅替换该目标并保护其余保留块；若回读发现非目标保留块受损则触发 WRITE_VERIFICATION_FAILED", async () => {
+  it("单块替换预览保留块摘要，要求 --force，并校验其余保留块无损", async () => {
     const server = await startFakeAlidocsServer();
     activeServers.push(server);
 
@@ -1108,6 +1112,14 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
     });
 
     const env = createServerEnv(server);
+    const affectedOpaqueBlocks = [{
+      blockId: "blk-card-target",
+      type: "card",
+      index: 0,
+      reason: expect.any(String),
+      subtype: "vote",
+      summary: "cardType:vote",
+    }];
 
     // 1. 显式 --block-id 指向保留块：--dry-run 必须返回高风险 riskSummary
     const opaqueDryRun = await runCli(
@@ -1135,27 +1147,28 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
         riskSummary: {
           level: "high",
           affectsOpaqueBlocks: true,
-          affectedOpaqueBlocks: [{ blockId: "blk-card-target", type: "card" }],
+          affectedOpaqueBlocks,
         },
         preservedOpaqueBlockCount: 1,
       },
     });
     expect(server.wsConnections).toHaveLength(0);
 
-    // 2. 确认 --yes 后成功替换该保留块，同时相邻保留表格与普通段落 100% 无损
+    const updateArgs = [
+      "doc", "update", nodeId, "--mode", "replace", "--block-id", "blk-card-target",
+      "--content", "替换为纯文本说明",
+    ];
+    const protectedReplace = await runCli([...updateArgs, "--yes"], { env });
+    expect(protectedReplace.exitCode, protectedReplace.stdout).toBe(4);
+    expect(JSON.parse(protectedReplace.stdout)).toMatchObject({
+      errorCode: "OPAQUE_BLOCK_PROTECTED",
+      details: { affectedOpaqueBlocks },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 2. 经 --force --yes 确认后仅替换该保留块。
     const opaqueReplace = await runCli(
-      [
-        "doc",
-        "update",
-        nodeId,
-        "--mode",
-        "replace",
-        "--block-id",
-        "blk-card-target",
-        "--content",
-        "替换为纯文本说明",
-        "--yes",
-      ],
+      [...updateArgs, "--force", "--yes"],
       { env },
     );
     expect(opaqueReplace.exitCode).toBe(0);
@@ -1169,7 +1182,7 @@ describe("dtdoc doc update --mode replace 局部精准替换与非目标块无�
         riskSummary: {
           level: "high",
           affectsOpaqueBlocks: true,
-          affectedOpaqueBlocks: [{ blockId: "blk-card-target", type: "card" }],
+          affectedOpaqueBlocks,
         },
       },
     });

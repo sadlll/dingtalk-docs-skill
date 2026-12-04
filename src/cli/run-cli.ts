@@ -16,7 +16,7 @@ import {
 } from "../config/runtime.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
-import { parseSingleBlockLocator } from "../doc/modes/target.js";
+import { parseBlockRangeLocator, parseSingleBlockLocator } from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
   executeDocumentUpdate,
@@ -298,6 +298,8 @@ interface ParsedDocUpdateArgs {
   yes: boolean;
   force: boolean;
   blockId?: string;
+  startBlockId?: string;
+  endBlockId?: string;
   match?: string;
   position?: InsertPosition;
 }
@@ -349,6 +351,8 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   let yes = false;
   let force = false;
   const blockIds: string[] = [];
+  let startBlockId: string | undefined;
+  let endBlockId: string | undefined;
   let match: string | undefined;
   let position: InsertPosition | undefined;
 
@@ -394,6 +398,24 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     if (token === "--block-id" || token.startsWith("--block-id=")) {
       const parsed = readOptionValue(args, i, "--block-id");
       blockIds.push(parsed.value);
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--start-block-id" || token.startsWith("--start-block-id=")) {
+      const parsed = readOptionValue(args, i, "--start-block-id");
+      if (startBlockId !== undefined || parsed.value.startsWith("--")) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --start-block-id 需要一个起点块标识。");
+      }
+      startBlockId = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--end-block-id" || token.startsWith("--end-block-id=")) {
+      const parsed = readOptionValue(args, i, "--end-block-id");
+      if (endBlockId !== undefined || parsed.value.startsWith("--")) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --end-block-id 需要一个终点块标识。");
+      }
+      endBlockId = parsed.value;
       i = parsed.nextIndex;
       continue;
     }
@@ -450,6 +472,20 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     );
   }
   const blockId = blockIds.at(-1);
+  const hasRange = startBlockId !== undefined || endBlockId !== undefined;
+  if (hasRange && mode !== "replace") {
+    throw new CliError("INVALID_ARGUMENT", "区间定位参数仅适用于 replace 模式。");
+  }
+  if (mode === "insert" || mode === "replace") {
+    if (blockIds.length > 1) {
+      throw new CliError("INVALID_ARGUMENT", `${mode} 模式仅允许传入一个 --block-id。`);
+    }
+    if (!parseBlockRangeLocator({ startBlockId, endBlockId, blockId, match })) {
+      parseSingleBlockLocator(mode, blockId, match);
+    }
+  } else if (blockId !== undefined || match !== undefined) {
+    throw new CliError("INVALID_ARGUMENT", `${mode} 模式不接受目标块定位参数。`);
+  }
   if (mode === "insert") {
     if (position === undefined) {
       throw new CliError(
@@ -457,10 +493,6 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
         "insert 模式必须传入 --position <before|after>。",
       );
     }
-    if (blockIds.length > 1) {
-      throw new CliError("INVALID_ARGUMENT", "insert 模式仅允许传入一个 --block-id。");
-    }
-    parseSingleBlockLocator(mode, blockId, match);
   } else if (position !== undefined) {
     throw new CliError("INVALID_ARGUMENT", "参数 --position 仅适用于 insert 模式。");
   }
@@ -481,6 +513,8 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     yes,
     force,
     blockId,
+    startBlockId,
+    endBlockId,
     match,
     position,
   };
@@ -634,6 +668,8 @@ async function handleDocCommand(
       yes: parsedArgs.yes,
       force: parsedArgs.force,
       blockId: parsedArgs.blockId,
+      startBlockId: parsedArgs.startBlockId,
+      endBlockId: parsedArgs.endBlockId,
       match: parsedArgs.match,
       position: parsedArgs.position,
       httpClient,
