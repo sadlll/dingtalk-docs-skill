@@ -1,7 +1,10 @@
-import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import { toBlockPreview, type UpdateModeHandler } from "../update-pipeline.js";
 import { planOpaqueRemoval } from "./opaque-risk.js";
-import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
+import {
+  buildAdocUpdatePlan,
+  buildBlockInsertionOperations,
+  parseNonEmptyAdocMarkdown,
+} from "./shared.js";
 import {
   parseBlockRangeLocator,
   parseSingleBlockLocator,
@@ -14,10 +17,10 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
   mode: "replace",
 
   plan(context) {
-    const { nodeId, current, markdownContent, blockId, match, force, generateUuid } = context;
+    const { nodeId, current, markdownContent, force, generateUuid } = context;
     const { document } = current;
     const { blocks, mainPartId, rawContentType } = document;
-    const locator = parseBlockRangeLocator(context) ?? parseSingleBlockLocator("replace", blockId, match);
+    const locator = parseBlockRangeLocator(context) ?? parseSingleBlockLocator("replace", context);
     const targets = locator.kind === "range"
       ? resolveBlockRange(blocks, locator, nodeId)
       : [resolveSingleBlockTarget(blocks, locator, nodeId)];
@@ -33,12 +36,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
     });
 
     const deleteOps = buildBlockRemovalOperations(document, targets);
-    const insertOps: CollabOperationEnvelope[] = newNodes.map((node, i) => ({
-      targetId: mainPartId,
-      targetType: rawContentType,
-      value: { t: 1, p: [targetIndex + i], n: node, v: 1, rt: "body" },
-      version: 1,
-    }));
+    const insertOps = buildBlockInsertionOperations(document, newNodes, targetIndex);
 
     const targetBlocks = targets.map((block) => toBlockPreview(block));
     const { preWriteError, ...opaqueRisk } = planOpaqueRemoval({

@@ -16,7 +16,12 @@ import {
 } from "../config/runtime.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
-import { parseBlockRangeLocator, parseDeleteLocator, parseSingleBlockLocator } from "../doc/modes/target.js";
+import {
+  parseBlockRangeLocator,
+  parseDeleteLocator,
+  parseSingleBlockLocator,
+  type BlockLocatorOptions,
+} from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
   executeDocumentUpdate,
@@ -297,11 +302,7 @@ interface ParsedDocUpdateArgs {
   dryRun: boolean;
   yes: boolean;
   force: boolean;
-  blockId?: string;
-  blockIds?: readonly string[];
-  startBlockId?: string;
-  endBlockId?: string;
-  match?: string;
+  locator: BlockLocatorOptions;
   position?: InsertPosition;
 }
 
@@ -333,7 +334,7 @@ function readOptionValue(
     return { value: token.slice(eqPrefix.length), nextIndex: index };
   }
   const next = args[index + 1];
-  if (next === undefined) {
+  if (next === undefined || next.startsWith("--")) {
     throw new CliError(
       "INVALID_ARGUMENT",
       `参数 ${flagName} 缺少取值。`,
@@ -398,16 +399,13 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     }
     if (token === "--block-id" || token.startsWith("--block-id=")) {
       const parsed = readOptionValue(args, i, "--block-id");
-      if (token === "--block-id" && parsed.value.startsWith("--")) {
-        throw new CliError("INVALID_ARGUMENT", "参数 --block-id 缺少取值。");
-      }
       blockIds.push(parsed.value);
       i = parsed.nextIndex;
       continue;
     }
     if (token === "--start-block-id" || token.startsWith("--start-block-id=")) {
       const parsed = readOptionValue(args, i, "--start-block-id");
-      if (startBlockId !== undefined || parsed.value.startsWith("--")) {
+      if (startBlockId !== undefined) {
         throw new CliError("INVALID_ARGUMENT", "参数 --start-block-id 需要一个起点块标识。");
       }
       startBlockId = parsed.value;
@@ -416,7 +414,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     }
     if (token === "--end-block-id" || token.startsWith("--end-block-id=")) {
       const parsed = readOptionValue(args, i, "--end-block-id");
-      if (endBlockId !== undefined || parsed.value.startsWith("--")) {
+      if (endBlockId !== undefined) {
         throw new CliError("INVALID_ARGUMENT", "参数 --end-block-id 需要一个终点块标识。");
       }
       endBlockId = parsed.value;
@@ -476,6 +474,12 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     );
   }
   const blockId = blockIds[0];
+  const locator: BlockLocatorOptions = {
+    ...(mode === "delete" ? { blockIds } : { blockId }),
+    startBlockId,
+    endBlockId,
+    match,
+  };
   const hasRange = startBlockId !== undefined || endBlockId !== undefined;
   if (hasRange && mode !== "replace" && mode !== "delete") {
     throw new CliError("INVALID_ARGUMENT", "区间定位参数仅适用于 replace 与 delete 模式。");
@@ -484,13 +488,13 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     if (content !== undefined || contentFile !== undefined) {
       throw new CliError("INVALID_ARGUMENT", "delete 模式不接受 --content 或 --content-file。");
     }
-    parseDeleteLocator({ blockIds, startBlockId, endBlockId, match });
+    parseDeleteLocator(locator);
   } else if (mode === "insert" || mode === "replace") {
     if (blockIds.length > 1) {
       throw new CliError("INVALID_ARGUMENT", `${mode} 模式仅允许传入一个 --block-id。`);
     }
-    if (!parseBlockRangeLocator({ startBlockId, endBlockId, blockId, match })) {
-      parseSingleBlockLocator(mode, blockId, match);
+    if (!parseBlockRangeLocator(locator)) {
+      parseSingleBlockLocator(mode, locator);
     }
   } else if (blockId !== undefined || match !== undefined) {
     throw new CliError("INVALID_ARGUMENT", `${mode} 模式不接受目标块定位参数。`);
@@ -521,10 +525,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     dryRun,
     yes,
     force,
-    ...(mode === "delete" ? { blockIds } : { blockId }),
-    startBlockId,
-    endBlockId,
-    match,
+    locator,
     position,
   };
 }
@@ -679,11 +680,7 @@ async function handleDocCommand(
       dryRun: parsedArgs.dryRun,
       yes: parsedArgs.yes,
       force: parsedArgs.force,
-      blockId: parsedArgs.blockId,
-      blockIds: parsedArgs.blockIds,
-      startBlockId: parsedArgs.startBlockId,
-      endBlockId: parsedArgs.endBlockId,
-      match: parsedArgs.match,
+      ...parsedArgs.locator,
       position: parsedArgs.position,
       httpClient,
       adapterRegistry: deps.adapterRegistry,

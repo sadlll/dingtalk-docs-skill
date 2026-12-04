@@ -17,17 +17,20 @@ interface BlockIdsLocator {
 
 type DeleteLocator = BlockRangeLocator | BlockIdsLocator | MatchLocator;
 
+export interface BlockLocatorOptions {
+  blockId?: string;
+  blockIds?: readonly string[];
+  startBlockId?: string;
+  endBlockId?: string;
+  match?: string;
+}
+
 export function parseBlockRangeLocator({
   startBlockId,
   endBlockId,
   blockId,
   match,
-}: {
-  startBlockId?: string;
-  endBlockId?: string;
-  blockId?: string;
-  match?: string;
-}): BlockRangeLocator | undefined {
+}: BlockLocatorOptions): BlockRangeLocator | undefined {
   if (startBlockId === undefined && endBlockId === undefined) {
     return undefined;
   }
@@ -44,8 +47,7 @@ export function parseBlockRangeLocator({
 
 export function parseSingleBlockLocator(
   mode: "insert" | "replace",
-  blockId: string | undefined,
-  match: string | undefined,
+  { blockId, match }: BlockLocatorOptions,
 ): SingleBlockLocator {
   const hasBlockId = blockId !== undefined;
   const hasMatch = match !== undefined;
@@ -90,13 +92,7 @@ function parseMatchLocator(match: string): MatchLocator {
   return { kind: "match", value: trimmedMatch };
 }
 
-export function parseDeleteLocator(options: {
-  blockId?: string;
-  blockIds?: readonly string[];
-  startBlockId?: string;
-  endBlockId?: string;
-  match?: string;
-}): DeleteLocator {
+export function parseDeleteLocator(options: BlockLocatorOptions): DeleteLocator {
   const { blockId, blockIds = [], startBlockId, endBlockId, match } = options;
   const rawIds = blockId === undefined ? blockIds : [blockId, ...blockIds];
   const range = parseBlockRangeLocator({ startBlockId, endBlockId, blockId: rawIds[0], match });
@@ -135,13 +131,45 @@ export function parseDeleteLocator(options: {
   return { kind: "blockIds", values: [...ids] };
 }
 
+function findBlocksByIds(blocks: readonly NormalizedBlock[], blockIds: readonly string[]) {
+  const targetIds = new Set(blockIds);
+  const targets = blocks.filter((block) => targetIds.has(block.blockId));
+  const foundIds = new Set<string>();
+  const ambiguousIds = new Set<string>();
+  for (const block of targets) {
+    if (foundIds.has(block.blockId)) {
+      ambiguousIds.add(block.blockId);
+    }
+    foundIds.add(block.blockId);
+  }
+  return {
+    targets,
+    missingBlockIds: blockIds.filter((id) => !foundIds.has(id)),
+    ambiguousBlockIds: [...ambiguousIds],
+  };
+}
+
+function assertUniqueBlockIds(
+  ambiguousBlockIds: string[],
+  locator: "blockId" | "blockIds",
+  nodeId: string,
+): void {
+  if (ambiguousBlockIds.length > 0) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `目标块标识在文档中出现多次，无法唯一定位：${ambiguousBlockIds.join(", ")}。`,
+      { locator, ambiguousBlockIds, nodeId },
+    );
+  }
+}
+
 function resolveTargetByBlockId(
   blocks: readonly NormalizedBlock[],
   blockId: string,
   nodeId: string,
 ): NormalizedBlock {
-  const found = blocks.find((blk) => blk.blockId === blockId);
-  if (!found) {
+  const { targets: [target], ambiguousBlockIds } = findBlocksByIds(blocks, [blockId]);
+  if (!target) {
     throw new CliError(
       "TARGET_NOT_FOUND",
       `未找到指定的目标文档块（blockId=${blockId}）。请先执行 dtdoc doc read --with-ids 确认最新块标识。`,
@@ -152,7 +180,8 @@ function resolveTargetByBlockId(
       },
     );
   }
-  return found;
+  assertUniqueBlockIds(ambiguousBlockIds, "blockId", nodeId);
+  return target;
 }
 
 const TEXT_PREVIEW_MAX_LEN = 80;
@@ -268,17 +297,7 @@ export function resolveDeleteTargets(
   }
 
   const { values: blockIds } = locator;
-  const targetIds = new Set(blockIds);
-  const targets = blocks.filter((block) => targetIds.has(block.blockId));
-  const foundIds = new Set<string>();
-  const ambiguousBlockIds = new Set<string>();
-  for (const block of targets) {
-    if (foundIds.has(block.blockId)) {
-      ambiguousBlockIds.add(block.blockId);
-    }
-    foundIds.add(block.blockId);
-  }
-  const missingBlockIds = blockIds.filter((id) => !foundIds.has(id));
+  const { targets, missingBlockIds, ambiguousBlockIds } = findBlocksByIds(blocks, blockIds);
   if (missingBlockIds.length > 0) {
     throw new CliError(
       "TARGET_NOT_FOUND",
@@ -286,12 +305,6 @@ export function resolveDeleteTargets(
       { locator: locator.kind, blockIds, missingBlockIds, nodeId },
     );
   }
-  if (ambiguousBlockIds.size > 0) {
-    throw new CliError(
-      "INVALID_ARGUMENT",
-      `目标块标识在文档中出现多次，无法唯一定位：${[...ambiguousBlockIds].join(", ")}。`,
-      { locator: locator.kind, ambiguousBlockIds: [...ambiguousBlockIds], nodeId },
-    );
-  }
+  assertUniqueBlockIds(ambiguousBlockIds, locator.kind, nodeId);
   return targets;
 }

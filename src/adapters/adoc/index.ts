@@ -67,6 +67,7 @@ export const adocContentAdapter: ContentAdapter = {
       mainPartId: input.mainPartId,
       rawContentType: input.rawContentType,
       parts: input.parts,
+      redactText: input.redactText,
     });
   },
   planUpdate(input: AdapterUpdatePlanInput) {

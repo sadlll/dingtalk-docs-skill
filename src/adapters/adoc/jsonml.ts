@@ -84,15 +84,20 @@ function escapeCommentValue(text: string): string {
     .replace(/-{2,}/g, (run) => "&#45;".repeat(run.length));
 }
 
+function escapeCommentToken(text: string): string {
+  return escapeCommentValue(text).replace(/\s/g, (space) => `&#${space.charCodeAt(0)};`);
+}
+
 export function formatOpaquePlaceholder(
   blockId: string,
   type: string,
-  metadata: { opaqueSubtype?: string; opaqueSummary?: string } = {},
+  metadata: { opaqueSubtype?: string; opaqueSummary?: string; empty?: boolean } = {},
 ): string {
-  const { opaqueSubtype, opaqueSummary } = metadata;
+  const { opaqueSubtype, opaqueSummary, empty } = metadata;
   const subtype = opaqueSubtype
-    ? ` subtype:${escapeCommentValue(opaqueSubtype).replace(/\s/g, "&#32;")}`
+    ? ` subtype:${escapeCommentToken(opaqueSubtype)}`
     : "";
   const summary = opaqueSummary ? ` summary:"${escapeCommentValue(opaqueSummary)}"` : "";
-  return `<!-- block:${blockId} type:${type}${subtype}${summary} -->`;
+  const emptyMarker = empty ? " empty:true" : "";
+  return `<!-- block:${escapeCommentToken(blockId)} type:${escapeCommentToken(type)}${subtype}${summary}${emptyMarker} -->`;
 }

@@ -53,6 +53,7 @@ export interface NormalizeAdocOptions {
   mainPartId: string;
   rawContentType?: string;
   parts?: Record<string, AlidocsPackagePart>;
+  redactText?: (text: string) => string;
 }
 
 const LIST_BLOCK_TYPES = new Set([
@@ -349,7 +350,7 @@ export function renderAdocMarkdown(
           block.text === "" &&
           block.markdown === ""
         ) {
-          return `<!-- block:${block.blockId} type:paragraph empty:true -->`;
+          return formatOpaquePlaceholder(block.blockId, block.type, { empty: true });
         }
         return `${formatOpaquePlaceholder(block.blockId, block.type)}\n${block.markdown}`;
       })
@@ -382,6 +383,7 @@ export function renderAdocMarkdown(
 
 interface BlockNormalizeContext {
   parts?: Record<string, AlidocsPackagePart>;
+  redactText?: (text: string) => string;
   orderedListCounters: Map<string, number>;
 }
 
@@ -391,13 +393,14 @@ function buildOpaqueBlock(
   detection: OpaqueDetection,
   text: string,
   raw: JsonMlElement,
-  parts: BlockNormalizeContext["parts"],
+  { parts, redactText }: BlockNormalizeContext,
 ): NormalizedBlock {
   const { type, reason } = detection;
   const metadata = describeOpaqueBlock(
     { raw, type, text, opaqueReason: reason },
     parts,
     (children) => extractPlainText(children, parts),
+    redactText,
   );
   return {
     index,
@@ -437,7 +440,7 @@ function normalizeSingleBlock(
         opaqueHit,
         extractPlainText(children, context.parts),
         child,
-        context.parts,
+        context,
       );
     }
 
@@ -470,7 +473,7 @@ function normalizeSingleBlock(
         opaqueHit,
         extractPlainText(children, context.parts),
         child,
-        context.parts,
+        context,
       );
     }
 
@@ -586,7 +589,7 @@ function normalizeSingleBlock(
         { type: "comment", reason: "comment_anchor" },
         codeText,
         child,
-        context.parts,
+        context,
       );
     }
     const syntax = typeof attrs.syntax === "string" ? attrs.syntax.trim() : "";
@@ -649,7 +652,7 @@ function normalizeSingleBlock(
           diagramResult,
           extractPlainText(children),
           child,
-          context.parts,
+          context,
         );
       }
       return {
@@ -683,7 +686,7 @@ function normalizeSingleBlock(
           calloutResult,
           extractPlainText(children),
           child,
-          context.parts,
+          context,
         );
       }
       return {
@@ -707,7 +710,7 @@ function normalizeSingleBlock(
     opaqueClass,
     extractPlainText(children, context.parts),
     child,
-    context.parts,
+    context,
   );
 }
 
@@ -727,6 +730,7 @@ export function normalizeAdocBody(
   const blocks: NormalizedBlock[] = [];
   const context: BlockNormalizeContext = {
     parts: options.parts,
+    redactText: options.redactText,
     orderedListCounters: new Map<string, number>(),
   };
 

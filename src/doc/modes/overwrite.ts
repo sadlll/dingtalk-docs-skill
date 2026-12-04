@@ -9,7 +9,11 @@ import type {
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
 import { describeAffectedOpaqueBlock, type AffectedOpaqueBlockSummary } from "./opaque-risk.js";
-import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
+import {
+  buildAdocUpdatePlan,
+  buildBlockInsertionOperations,
+  parseNonEmptyAdocMarkdown,
+} from "./shared.js";
 
 export type { AffectedOpaqueBlockSummary } from "./opaque-risk.js";
 
@@ -53,11 +57,11 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       .map(describeAffectedOpaqueBlock);
     const affectsOpaqueBlocks = affectedOpaqueBlocks.length > 0;
 
-    const bodyOperations: CollabOperationEnvelope[] = [];
+    const deleteOps: CollabOperationEnvelope[] = [];
 
     // 从后向前依次删除既有顶层子节点，避免前序删除导致后续索引漂移
     for (let i = rawChildren.length - 1; i >= 0; i -= 1) {
-      bodyOperations.push({
+      deleteOps.push({
         targetId: current.document.mainPartId,
         targetType: current.document.rawContentType,
         value: {
@@ -71,21 +75,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       });
     }
 
-    // 从索引 0 起依次插入新文档块
-    for (let i = 0; i < newNodes.length; i += 1) {
-      bodyOperations.push({
-        targetId: current.document.mainPartId,
-        targetType: current.document.rawContentType,
-        value: {
-          t: 1,
-          p: [i],
-          n: newNodes[i],
-          v: 1,
-          rt: "body",
-        },
-        version: 1,
-      });
-    }
+    const insertOps = buildBlockInsertionOperations(current.document, newNodes, 0);
 
     const existingPreviews = existingBlocks.map((blk) => toBlockPreview(blk));
 
@@ -129,7 +119,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
 
     return buildAdocUpdatePlan({
       mode: "overwrite",
-      bodyOperations,
+      bodyOperations: [...deleteOps, ...insertOps],
       pluginParts,
       targetBlocks: existingPreviews,
       removedBlocks: existingPreviews,

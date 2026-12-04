@@ -63,6 +63,47 @@ afterEach(async () => {
 });
 
 describe("doc update --mode insert (#19)", () => {
+  it("检测与后备标识冲突的锚点，拒绝插入且不建立 WebSocket", async () => {
+    const { server, update } = await setup([
+      paragraph("block-2", "显式 UUID"),
+      opening,
+      closing,
+    ]);
+    const result = await update([
+      "--block-id=block-2", "--position=before", "--content=补充", "--yes",
+    ]);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(result.exitCode, result.stdout).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      errorCode: "INVALID_ARGUMENT", details: { ambiguousBlockIds: ["block-2"] },
+    });
+  });
+
+  it("拒绝将 --dry-run 当成缺省的 --content", async () => {
+    const { server, update } = await setup();
+    const result = await update([
+      "--block-id=blk-opening", "--position=after", "--content", "--dry-run", "--yes",
+    ]);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(server.requests).toHaveLength(0);
+    expect(result.exitCode, result.stdout).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      errorCode: "INVALID_ARGUMENT", message: expect.stringContaining("--content"),
+    });
+  });
+
+  it("允许等号形式传入以 -- 开头的 Markdown 内容", async () => {
+    const { server, update } = await setup();
+    const result = await update([
+      "--block-id=blk-opening", "--position=after", "--content=--dry-run", "--dry-run",
+    ]);
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).data).toMatchObject({
+      applied: false, addedBlocks: [{ text: "--dry-run" }],
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
   it("在保留块前预览并原子插入普通块及四类富文本块，保留全部既有文档块", async () => {
     const { server, update, read } = await setup();
     const content = [

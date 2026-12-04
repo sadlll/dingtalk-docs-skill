@@ -1,21 +1,25 @@
 import { isDeepStrictEqual } from "node:util";
 import { getElementChildren } from "../../adapters/adoc/jsonml.js";
 import { CliError } from "../../cli/errors.js";
-import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import { toBlockPreview, type UpdateModeHandler } from "../update-pipeline.js";
-import { buildAdocUpdatePlan, parseNonEmptyAdocMarkdown } from "./shared.js";
+import {
+  buildAdocUpdatePlan,
+  buildBlockInsertionOperations,
+  parseNonEmptyAdocMarkdown,
+} from "./shared.js";
 import { parseSingleBlockLocator, resolveSingleBlockTarget } from "./target.js";
 
 export const insertUpdateModeHandler: UpdateModeHandler = {
   mode: "insert",
 
-  plan({ nodeId, current, markdownContent, blockId, match, position, generateUuid }) {
+  plan(context) {
+    const { nodeId, current, markdownContent, position, generateUuid } = context;
     if (position !== "before" && position !== "after") {
       throw new CliError("INVALID_ARGUMENT", "insert 模式必须指定 --position <before|after>。");
     }
 
     const { body, blocks, parts, mainPartId, rawContentType } = current.document;
-    const locator = parseSingleBlockLocator("insert", blockId, match);
+    const locator = parseSingleBlockLocator("insert", context);
     const anchor = resolveSingleBlockTarget(blocks, locator, nodeId);
     const insertIndex = position === "before" ? anchor.index : anchor.index + 1;
     const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
@@ -28,12 +32,7 @@ export const insertUpdateModeHandler: UpdateModeHandler = {
       generateUuid,
     });
 
-    const bodyOperations: CollabOperationEnvelope[] = newNodes.map((node, i) => ({
-      targetId: mainPartId,
-      targetType: rawContentType,
-      value: { t: 1, p: [insertIndex + i], n: node, v: 1, rt: "body" },
-      version: 1,
-    }));
+    const bodyOperations = buildBlockInsertionOperations(current.document, newNodes, insertIndex);
 
     const existingChildren = getElementChildren(body);
     const insertEndIndex = insertIndex + newNodes.length;

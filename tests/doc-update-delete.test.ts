@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli, type StdinInput } from "../src/cli/run-cli.js";
 import type { FoldDeltasResult } from "../src/doc/delta-folder.js";
+import {
+  deleteUpdateModeHandler,
+  DingTalkHttpClient,
+  loadWebSession,
+  readDocumentNode,
+  resolveRuntimeConfig,
+  SecretRedactor,
+} from "../src/index.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
 import { createTestServerHarness } from "./helpers/test-env.js";
 
@@ -42,6 +50,8 @@ async function setup(blocks: unknown[] = [first, example, keptFlowchart, blank, 
   const env = harness.createTestEnv(server);
   return {
     server,
+    env,
+    nodeId,
     update: (args: string[], stdin?: StdinInput) =>
       runCli(["doc", "update", nodeId, "--mode", "delete", ...args], { env, stdin }),
     read: () => runCli(["doc", "read", nodeId, "--format", "json"], { env }),
@@ -172,6 +182,29 @@ describe("doc update --mode delete", () => {
     expect(server.wsConnections).toHaveLength(0);
   });
 
+  it.each([
+    { markdownContent: "误传内容" },
+    { position: "before" as const },
+  ])("直接调用 delete 处理程序也拒绝无关参数 %j", async (overrides) => {
+    const { server, env, nodeId } = await setup();
+    const config = resolveRuntimeConfig(env);
+    const redactor = new SecretRedactor();
+    const session = loadWebSession(config.sessionPath, config.cookieEnv, redactor)!;
+    const httpClient = new DingTalkHttpClient({ config, session, redactor });
+    const current = await readDocumentNode({ nodeId, httpClient });
+
+    expect(() => deleteUpdateModeHandler.plan({
+      nodeId,
+      current,
+      markdownContent: "",
+      dryRun: true,
+      force: false,
+      blockId: "blk-example",
+      ...overrides,
+    })).toThrow(expect.objectContaining({ errorCode: "INVALID_ARGUMENT" }));
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
   it("一次报告批量定位中全部缺失的块，且零 WebSocket 建连", async () => {
     const { server, update, read } = await setup();
     const result = await update(["--block-id=blk-example,missing-one", "--block-id=missing-two", "--yes"]);
@@ -195,6 +228,43 @@ describe("doc update --mode delete", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({
       errorCode: "INVALID_ARGUMENT",
       details: { ambiguousBlockIds: ["blk-example"] },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it.each([
+    ["dup", "end"],
+    ["keep", "dup"],
+  ])("拒绝指向重复块标识的区间 %s 到 %s，且不建立 WebSocket", async (start, end) => {
+    const { server, update } = await setup([
+      ["p", { uuid: "dup" }, "较早的重复块"],
+      ["p", { uuid: "keep" }, "应保留"],
+      ["p", { uuid: "dup" }, "较晚的重复块"],
+      ["p", { uuid: "end" }, "终点"],
+      last,
+    ]);
+    const result = await update(["--start-block-id", start, "--end-block-id", end, "--yes"]);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(result.exitCode, result.stdout).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      errorCode: "INVALID_ARGUMENT", details: { ambiguousBlockIds: ["dup"] },
+    });
+  });
+
+  it("拒绝将 --dry-run 当成缺省的 --match，允许等号形式的字面值", async () => {
+    const { server, update } = await setup([first, ["p", { uuid: "flag" }, "--dry-run"], last]);
+    const rejected = await update(["--match", "--dry-run", "--yes"]);
+    expect(server.wsConnections).toHaveLength(0);
+    expect(server.requests).toHaveLength(0);
+    expect(rejected.exitCode, rejected.stdout).toBe(2);
+    expect(JSON.parse(rejected.stdout)).toMatchObject({
+      errorCode: "INVALID_ARGUMENT", message: expect.stringContaining("--match"),
+    });
+
+    const preview = await update(["--match=--dry-run", "--dry-run"]);
+    expect(preview.exitCode, preview.stdout).toBe(0);
+    expect(JSON.parse(preview.stdout).data).toMatchObject({
+      applied: false, removedBlocks: [{ blockId: "flag" }],
     });
     expect(server.wsConnections).toHaveLength(0);
   });
