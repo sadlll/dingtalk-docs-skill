@@ -1,0 +1,37 @@
+{
+  "name": "dingtalk-docs-skill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "钉钉网页版文字文档（adoc）读写与安全更新 CLI（dtdoc）",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "dtdoc": "./dist/bin/dtdoc.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/bin/dtdoc.js', 0o755))\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "presmoke:live": "npm run build --silent",
+    "smoke:live": "node scripts/live-smoke.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4",
+    "ws": "^8.23.1"
+  }
+}

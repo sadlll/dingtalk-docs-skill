@@ -1,0 +1,63 @@
+import {
+  createDefaultUpdateModeRegistry,
+  type UpdateModeRegistry,
+} from "../../doc/modes/index.js";
+import type {
+  AdapterParseInput,
+  AdapterUpdatePlanInput,
+  ContentAdapter,
+  NormalizedDocument,
+} from "../types.js";
+import {
+  ADOC_RAW_CONTENT_TYPE,
+  normalizeAdocBody,
+} from "./normalize.js";
+
+/**
+ * 文字文档（adoc / application/x-alidocs-word）内容适配器：
+ * 同时封装文字文档的读取规范化（parse）与写入更新规划（planUpdate），
+ * 为未来扩展 axls / able / amind 等内容类型保留完整读写隔离边界。
+ */
+
+export {
+  ADOC_RAW_CONTENT_TYPE,
+  formatOpaquePlaceholder,
+  getElementAttrs,
+  getElementChildren,
+  isJsonMlElement,
+  normalizeAdocBody,
+  renderAdocMarkdown,
+} from "./normalize.js";
+export {
+  markdownToAdocBlocks,
+  parseMarkdownInlines,
+  type MarkdownToAdocOptions,
+} from "./markdown-to-jsonml.js";
+
+let cachedDefaultUpdateModeRegistry: UpdateModeRegistry | undefined;
+
+function getDefaultAdocUpdateModeRegistry(): UpdateModeRegistry {
+  cachedDefaultUpdateModeRegistry ??= createDefaultUpdateModeRegistry();
+  return cachedDefaultUpdateModeRegistry;
+}
+
+export const adocContentAdapter: ContentAdapter = {
+  id: "adoc",
+  displayName: "文字文档（adoc）",
+  supportedRawContentTypes: [ADOC_RAW_CONTENT_TYPE],
+  supportedUpdateModes: ["append", "replace", "overwrite"],
+  canHandle(rawContentType: string): boolean {
+    return rawContentType === ADOC_RAW_CONTENT_TYPE;
+  },
+  parse(input: AdapterParseInput): NormalizedDocument {
+    return normalizeAdocBody(input.body, {
+      mainPartId: input.mainPartId,
+      rawContentType: input.rawContentType,
+    });
+  },
+  planUpdate(input: AdapterUpdatePlanInput) {
+    const registry = input.modeRegistry ?? getDefaultAdocUpdateModeRegistry();
+    const handler = registry.getOrThrow(input.mode);
+    return handler.plan(input);
+  },
+};

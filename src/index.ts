@@ -1,0 +1,146 @@
+/**
+ * dingtalk-docs-skill（dtdoc）公共模块导出边界，供下游文档读写模块与外部集成复用。
+ */
+
+export {
+  ADOC_RAW_CONTENT_TYPE,
+  adocContentAdapter,
+  formatOpaquePlaceholder,
+  getElementAttrs,
+  getElementChildren,
+  isJsonMlElement,
+  markdownToAdocBlocks,
+  normalizeAdocBody,
+  parseMarkdownInlines,
+  renderAdocMarkdown,
+  type MarkdownToAdocOptions,
+} from "./adapters/adoc/index.js";
+export {
+  ContentAdapterRegistry,
+  createDefaultContentAdapterRegistry,
+} from "./adapters/registry.js";
+export type {
+  AdapterParseInput,
+  AdapterUpdatePlanInput,
+  AlidocsPackage,
+  AlidocsPackagePart,
+  ContentAdapter,
+  JsonMlElement,
+  JsonMlNode,
+  NormalizedBlock,
+  NormalizedDocument,
+  RawDeltaEntry,
+  RenderMarkdownOptions,
+} from "./adapters/types.js";
+export { PlaywrightLoginProvider } from "./auth/playwright-login-provider.js";
+export {
+  buildCookieHeader,
+  deleteWebSession,
+  extractXsrfToken,
+  hasAuthCookie,
+  loadWebSession,
+  parseCookieHeader,
+  registerSessionSecrets,
+  saveWebSession,
+} from "./auth/session-store.js";
+export type {
+  LoginProvider,
+  LoginProviderContext,
+  ResolvedWebSession,
+  SessionCookie,
+  StoredWebSession,
+  WebSessionSource,
+} from "./auth/types.js";
+export {
+  CliError,
+  ERROR_EXIT_CODES,
+  getExitCodeForError,
+  type CliErrorResponse,
+  type CliResponse,
+  type CliSuccessResponse,
+  type ErrorCode,
+  type TransportKind,
+} from "./cli/errors.js";
+export {
+  runCli,
+  type CliDependencies,
+  type CliRunResult,
+  type OutputWriter,
+  type StdinInput,
+} from "./cli/run-cli.js";
+export {
+  DEFAULT_ALIDOCS_BASE_URL,
+  DEFAULT_COLLAB_BASE_URL,
+  DEFAULT_COLLAB_WS_URL,
+  DEFAULT_LOGIN_TIMEOUT_MS,
+  DEFAULT_WS_TIMEOUT_MS,
+  getDefaultConfigDir,
+  resolveRuntimeConfig,
+  type RuntimeConfig,
+} from "./config/runtime.js";
+export {
+  foldDocumentDeltas,
+  type DeltaOperationEnvelope,
+  type DeltaOperationValue,
+  type FoldDeltasInput,
+  type FoldDeltasResult,
+} from "./doc/delta-folder.js";
+export {
+  readDocumentNode,
+  type ReadDocumentNodeOptions,
+  type ReadDocumentNodeResult,
+} from "./doc/http-reader.js";
+export {
+  appendUpdateModeHandler,
+  createDefaultUpdateModeRegistry,
+  overwriteUpdateModeHandler,
+  replaceUpdateModeHandler,
+  UpdateModeRegistry,
+  type AffectedOpaqueBlockSummary,
+  type OverwriteRiskSummary,
+} from "./doc/modes/index.js";
+export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
+export {
+  executeDocumentUpdate,
+  isUpdateMode,
+  toBlockPreview,
+  VALID_UPDATE_MODES,
+  type BlockPreview,
+  type ExecuteDocumentUpdateOptions,
+  type ExecuteDocumentUpdateResult,
+  type UpdateMode,
+  type UpdateModeHandler,
+  type UpdatePlan,
+  type UpdatePlanContext,
+  type UpdateRiskSummary,
+  type UpdateVerificationContext,
+  type UpdateVerificationResult,
+} from "./doc/update-pipeline.js";
+export {
+  extractSensitiveCookieValues,
+  SecretRedactor,
+  type CookieNameValue,
+} from "./security/redaction.js";
+export { isPlainObject } from "./utils/guards.js";
+export {
+  runLiveSmoke,
+  type LiveSmokeOptions,
+  type LiveSmokeReport,
+  type LiveSmokeRunResult,
+  type LiveSmokeStepResult,
+} from "./smoke/live-smoke.js";
+export {
+  CHROME_USER_AGENT,
+  DingTalkHttpClient,
+  type AuthProbeResult,
+  type DingTalkHttpClientOptions,
+  type HttpRequestOptions,
+} from "./transport/http-client.js";
+export {
+  COLLAB_OT_ALG,
+  COLLAB_WS_PATH,
+  submitCollabDelta,
+  type CollabOperationEnvelope,
+  type SubmitCollabDeltaOptions,
+  type SubmitCollabDeltaResult,
+} from "./transport/ws-client.js";
