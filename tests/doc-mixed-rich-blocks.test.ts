@@ -773,3 +773,203 @@ describe("四类富文本混合文档端到端回归验收（简单表格/文本
     expect(readAfter.data.markdown).toBe(refreshedMarkdown);
   });
 });
+
+it("在同一篇混合文档中原子合表、清理空段落、在保留块旁插入并定点删除保留块（#21）", async () => {
+  const server = await harness.startServer();
+  const nodeId = "nodeMixedAtomicCrud001";
+  const simpleTable = [
+    "table", { uuid: "metrics-table", colsWidth: [180] },
+    ["tr", { uuid: "metrics-header" }, buildTextCell("tc-metric", "p-metric", "指标", { bold: true })],
+    ["tr", { uuid: "metrics-data" }, buildTextCell("tc-latency", "p-latency", "延迟")],
+  ];
+  const textDiagram = buildTextDiagramCard("text-diagram", "part-text-diagram");
+  const callout = [
+    "container", {
+      uuid: "callout", subType: "colorBlocks",
+      metadata: { bgcolor: "rgba(255, 173, 51, 0.1)" },
+    },
+    ["p", { uuid: "p-callout" }, "上线前核对清单。"],
+  ];
+  const formula = ["p", { uuid: "formula" }, buildFormulaTag("tag-formula", "part-formula")];
+  const flowchart = buildFlowchartCard("canvas-flowchart", "part-canvas");
+  const whiteboard = ["card", { uuid: "whiteboard", cardType: "whiteboard", title: "发布白板" }];
+  const mindmap = ["card", { uuid: "mindmap", cardType: "mindmap", title: "交付脑图" }];
+  const sourceBlocks = Array.from({ length: 7 }, (_, index) => [
+    "p", { uuid: `source-${index + 1}` }, "dtdoc 源码 https://example.com/dtdoc",
+  ]);
+  const diagramCode = "graph TD\n  Draft --> Review";
+  server.setDocument({
+    nodeId,
+    baseVersion: 20,
+    packageContent: buildAdocPackage([
+      ...sourceBlocks,
+      ["p", { uuid: "blank-1" }],
+      simpleTable, flowchart,
+      ["p", { uuid: "example" }, "过时的示例"],
+      whiteboard,
+      ["p", { uuid: "blank-2" }],
+      textDiagram, callout, mindmap, formula,
+      ["p", { uuid: "blank-3" }],
+    ], {
+      extraParts: {
+        "part-text-diagram": {
+          type: TEXT_DIAGRAM_PLUGIN_TYPE, data: { type: "mermaid", code: diagramCode },
+        },
+        "part-formula": { type: FORMULA_PLUGIN_TYPE, data: { formula: "E=mc^2" } },
+        "part-canvas": {
+          type: FLOWCHART_PLUGIN_TYPE,
+          data: { mxGraphModel: { mxCellMap: { "2": { value: "历史审批流程" } } } },
+        },
+      },
+    }),
+  });
+  const env = createTestEnv(server);
+
+  async function read(withIds = false) {
+    const result = await runCli(
+      ["doc", "read", nodeId, ...(withIds ? ["--with-ids"] : ["--format", "json"])],
+      { env },
+    );
+    expect(result.exitCode, result.stdout).toBe(0);
+    const response = JSON.parse(result.stdout);
+    expect(response).toMatchObject({ ok: true, transport: "http" });
+    return response.data;
+  }
+
+  async function update(mode: string, revision: number, args: string[], exitCode = 0) {
+    const result = await runCli(
+      ["doc", "update", nodeId, "--mode", mode, "--revision", String(revision), ...args],
+      { env },
+    );
+    expect(result.exitCode, result.stdout).toBe(exitCode);
+    return JSON.parse(result.stdout);
+  }
+
+  const initial = await read();
+  expect(initial).toMatchObject({ revision: 20, opaqueBlockCount: 3 });
+  expect(initial.blocks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ blockId: "metrics-table", type: "table", opaque: false }),
+    expect.objectContaining({ blockId: "text-diagram", type: "text_diagram", opaque: false }),
+    expect.objectContaining({ blockId: "callout", type: "callout", opaque: false }),
+    expect.objectContaining({ blockId: "formula", markdown: "$$E=mc^2$$", opaque: false }),
+    expect.objectContaining({
+      blockId: "canvas-flowchart", opaqueSubtype: "flowchart", opaqueSummary: "历史审批流程",
+    }),
+    expect.objectContaining({ blockId: "whiteboard", opaqueSubtype: "whiteboard" }),
+    expect.objectContaining({ blockId: "mindmap", opaqueSubtype: "mindmap" }),
+  ]));
+
+  const sourceTable = "| 源码 | 地址 |\n| --- | --- |\n| dtdoc | https://example.com/dtdoc |";
+  const verification = { readBackTransport: "http" };
+  expect(await update("replace", initial.revision, [
+    "--start-block-id", "source-1", "--end-block-id", "source-7", "--content", sourceTable, "--yes",
+  ])).toMatchObject({
+    transport: "ws",
+    data: {
+      locator: "range", removedBlockCount: 7, addedBlocks: [{ type: "table" }],
+      newRevision: 21, verified: true, verification,
+    },
+  });
+
+  const afterReplace = await read(true);
+  const blankIds = Array.from(
+    String(afterReplace.markdown).matchAll(/<!-- block:([^ ]+) type:paragraph empty:true -->/g),
+    (match) => match[1],
+  );
+  expect(blankIds).toEqual(["blank-1", "blank-2", "blank-3"]);
+
+  expect(await update("delete", afterReplace.revision, [
+    "--block-id", ["example", ...blankIds].join(","), "--yes",
+  ])).toMatchObject({
+    transport: "ws",
+    data: { removedBlockCount: 4, addedBlocks: [], newRevision: 22, verified: true, verification },
+  });
+
+  const expectedSourceTable = expect.objectContaining({ type: "table", markdown: sourceTable });
+  const afterCleanup = await read();
+  expect(afterCleanup.opaqueBlockCount).toBe(3);
+  expect(afterCleanup.blocks).toEqual([
+    expectedSourceTable,
+    ...[simpleTable, flowchart, whiteboard, textDiagram, callout, mindmap, formula]
+      .map((raw) => expect.objectContaining({ raw })),
+  ]);
+  expect((await read(true)).markdown).not.toContain("empty:true");
+
+  const note = "此流程已迁移至发布白板。";
+  expect(await update("insert", afterCleanup.revision, [
+    "--block-id", "canvas-flowchart", "--position", "after", "--content", note, "--yes",
+  ])).toMatchObject({
+    transport: "ws",
+    data: {
+      position: "after", targetBlocks: [{ blockId: "canvas-flowchart" }], removedBlocks: [],
+      riskSummary: { level: "low", affectsOpaqueBlocks: false },
+      newRevision: 23, verified: true, verification,
+    },
+  });
+  const afterInsert = await read();
+  const expectedNote = expect.objectContaining({ type: "paragraph", markdown: note });
+  expect(afterInsert.blocks).toEqual([
+    expectedSourceTable, expect.objectContaining({ raw: simpleTable }),
+    expect.objectContaining({ raw: flowchart }), expectedNote,
+    ...[whiteboard, textDiagram, callout, mindmap, formula]
+      .map((raw) => expect.objectContaining({ raw })),
+  ]);
+
+  const deleteFlowchart = ["--block-id", "canvas-flowchart"];
+  const affectedOpaqueBlocks = [{
+    blockId: "canvas-flowchart", type: "card", subtype: "flowchart", summary: "历史审批流程",
+  }];
+  expect(await update("delete", afterInsert.revision, [...deleteFlowchart, "--dry-run"])).toMatchObject({
+    transport: "http",
+    data: {
+      applied: false, removedBlockCount: 1,
+      riskSummary: { level: "high", affectsOpaqueBlocks: true, affectedOpaqueBlocks },
+    },
+  });
+  expect(await update("delete", afterInsert.revision, [...deleteFlowchart, "--yes"], 4)).toMatchObject({
+    errorCode: "OPAQUE_BLOCK_PROTECTED", details: { affectedOpaqueBlocks },
+  });
+  expect(await update("overwrite", afterInsert.revision, ["--content", "整篇替换", "--yes"], 4)).toMatchObject({
+    errorCode: "UNSUPPORTED_OVERWRITE_RISK",
+    details: {
+      affectedOpaqueBlocks: [
+        ...affectedOpaqueBlocks, { blockId: "whiteboard" }, { blockId: "mindmap" },
+      ],
+    },
+  });
+  expect(server.wsConnections).toHaveLength(3);
+  expect(await read()).toEqual(afterInsert);
+
+  expect(await update("delete", afterInsert.revision, [
+    ...deleteFlowchart, "--force", "--yes",
+  ])).toMatchObject({
+    transport: "ws",
+    data: {
+      removedBlocks: [{ blockId: "canvas-flowchart" }],
+      newRevision: 24, verified: true, verification,
+    },
+  });
+
+  const final = await read();
+  expect(final).toMatchObject({ revision: 24, opaqueBlockCount: 2 });
+  expect(final.blocks).toEqual([
+    expectedSourceTable, expect.objectContaining({ raw: simpleTable }), expectedNote,
+    ...[whiteboard, textDiagram, callout, mindmap, formula]
+      .map((raw) => expect.objectContaining({ raw })),
+  ]);
+  expect((await read(true)).markdown).not.toContain("empty:true");
+
+  expect(server.wsConnections).toHaveLength(4);
+  expect(server.wsConnections.map(({ frames }) => {
+    const inbound = frames.filter(({ direction }) => direction === "inbound");
+    expect(inbound.map(({ frame }) => frame.path)).toEqual(["/create", "/s/delta"]);
+    const payload = inbound[1]!.frame.payload as { operations: string };
+    const operations: Array<{ value: { t: number; p: number[] } }> = JSON.parse(payload.operations);
+    return operations.map(({ value }) => [value.t, value.p]);
+  })).toEqual([
+    [[6, [6]], [6, [5]], [6, [4]], [6, [3]], [6, [2]], [6, [1]], [6, [0]], [1, [0]]],
+    [[6, [11]], [6, [6]], [6, [4]], [6, [1]]],
+    [[1, [3]]],
+    [[6, [2]]],
+  ]);
+});
