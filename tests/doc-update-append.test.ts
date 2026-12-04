@@ -1064,6 +1064,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
     expect(typeof adocContentAdapter.planUpdate).toBe("function");
     expect(adocContentAdapter.supportedUpdateModes).toEqual([
       "append",
+      "insert",
       "replace",
       "overwrite",
     ]);
