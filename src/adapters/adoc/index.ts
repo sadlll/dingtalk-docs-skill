@@ -20,6 +20,13 @@ import {
  */
 
 export {
+  CALLOUT_ALERT_BGCOLORS,
+  CALLOUT_ALERT_TYPES,
+  buildCalloutMetadata,
+  resolveCalloutAlertType,
+  type CalloutAlertType,
+} from "./callout.js";
+export {
   ADOC_RAW_CONTENT_TYPE,
   FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,

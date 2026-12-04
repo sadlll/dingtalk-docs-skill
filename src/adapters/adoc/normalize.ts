@@ -7,6 +7,7 @@ import type {
   NormalizedDocument,
   RenderMarkdownOptions,
 } from "../types.js";
+import { resolveCalloutAlertType } from "./callout.js";
 
 /**
  * 文字文档（adoc / application/x-alidocs-word）JSONML 规范化与 Markdown 渲染核心模块：
@@ -29,6 +30,17 @@ const LIST_BLOCK_TYPES = new Set([
   "bullet_list_item",
   "ordered_list_item",
   "task_list_item",
+]);
+
+const ALLOWED_CALLOUT_CHILD_TYPES = new Set([
+  "paragraph",
+  "heading",
+  "bullet_list_item",
+  "ordered_list_item",
+  "task_list_item",
+  "blockquote",
+  "code",
+  "hr",
 ]);
 
 const KNOWN_SAFE_INLINE_TAGS = new Set(["span", "text", "inlineCode", "a", "br"]);
@@ -855,6 +867,402 @@ function tryNormalizeTextDiagramCard(
   };
 }
 
+interface BlockNormalizeContext {
+  parts?: Record<string, AlidocsPackagePart>;
+  orderedListCounters: Map<string, number>;
+}
+
+function tryNormalizeCalloutContainer(
+  attrs: Record<string, unknown>,
+  children: unknown[],
+  parts: Record<string, AlidocsPackagePart> | undefined,
+):
+  | { opaque: false; type: "callout"; markdown: string; text: string }
+  | { opaque: true; type: "callout"; reason: string }
+  | undefined {
+  if (attrs.subType !== "colorBlocks") {
+    return undefined;
+  }
+
+  if (hasCommentAnchorAttr(attrs)) {
+    return { opaque: true, type: "callout", reason: "callout_comment_anchor" };
+  }
+  if (hasFootnoteRefAttr(attrs)) {
+    return { opaque: true, type: "callout", reason: "callout_footnote_ref" };
+  }
+
+  const childElements: JsonMlElement[] = [];
+  for (const child of children) {
+    if (isJsonMlElement(child)) {
+      childElements.push(child);
+      continue;
+    }
+    if (typeof child === "string" && child.trim().length > 0) {
+      return {
+        opaque: true,
+        type: "callout",
+        reason: "callout_unexpected_child",
+      };
+    }
+  }
+
+  if (childElements.length === 0) {
+    return { opaque: true, type: "callout", reason: "callout_empty" };
+  }
+
+  const childContext: BlockNormalizeContext = {
+    parts,
+    orderedListCounters: new Map<string, number>(),
+  };
+  const innerBlocks: NormalizedBlock[] = [];
+  for (let i = 0; i < childElements.length; i += 1) {
+    const innerBlock = normalizeSingleBlock(childElements[i]!, i, childContext);
+    if (
+      innerBlock.opaque ||
+      !ALLOWED_CALLOUT_CHILD_TYPES.has(innerBlock.type)
+    ) {
+      return {
+        opaque: true,
+        type: "callout",
+        reason: `callout_contains_opaque:${innerBlock.type}`,
+      };
+    }
+    innerBlocks.push(innerBlock);
+  }
+
+  const alertType = resolveCalloutAlertType(attrs);
+  const innerMarkdown = renderAdocMarkdown(innerBlocks);
+  const markdown = `> [!${alertType}]\n${prefixBlockquote(innerMarkdown)}`;
+  const text = innerBlocks
+    .map((block) => block.text)
+    .filter((line) => line.length > 0)
+    .join("\n");
+
+  return {
+    opaque: false,
+    type: "callout",
+    markdown,
+    text,
+  };
+}
+
+function normalizeSingleBlock(
+  child: JsonMlElement,
+  index: number,
+  context: BlockNormalizeContext,
+): NormalizedBlock {
+  const tag = child[0];
+  const attrs = getElementAttrs(child);
+  const children = getElementChildren(child);
+  const rawUuid =
+    typeof attrs.uuid === "string" && attrs.uuid.trim().length > 0
+      ? attrs.uuid.trim()
+      : `block-${index}`;
+
+  const headingMatch = /^h([1-6])$/.exec(tag);
+  if (headingMatch?.[1]) {
+    const opaqueHit = detectOpaqueInElement(child, context.parts);
+    if (opaqueHit) {
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: opaqueHit.type,
+        opaque: true,
+        opaqueReason: opaqueHit.reason,
+        markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
+        text: extractPlainText(children, context.parts),
+        raw: child,
+      };
+    }
+
+    const level = Number(headingMatch[1]);
+    const inlineMd = renderInlines(
+      children,
+      context.parts ? { parts: context.parts } : undefined,
+    );
+    const isQuote = attrs.quote === true || attrs.blockquote === true;
+    const headingMd = `${"#".repeat(level)} ${inlineMd}`;
+    return {
+      index,
+      blockId: rawUuid,
+      uuid: rawUuid,
+      tag,
+      type: "heading",
+      opaque: false,
+      markdown: isQuote ? prefixBlockquote(headingMd) : headingMd,
+      text: extractPlainText(children, context.parts),
+      raw: child,
+    };
+  }
+
+  if (tag === "p") {
+    const opaqueHit = detectOpaqueInElement(child, context.parts);
+    if (opaqueHit) {
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: opaqueHit.type,
+        opaque: true,
+        opaqueReason: opaqueHit.reason,
+        markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
+        text: extractPlainText(children, context.parts),
+        raw: child,
+      };
+    }
+
+    const inlineMd = renderInlines(
+      children,
+      context.parts ? { parts: context.parts } : undefined,
+    );
+    const plainText = extractPlainText(children, context.parts);
+
+    if (isPlainObject(attrs.list)) {
+      const list = attrs.list;
+      const level =
+        typeof list.level === "number" && list.level >= 0
+          ? Math.floor(list.level)
+          : 0;
+      const indent = "  ".repeat(level);
+
+      if (list.isTaskList === true) {
+        const checkbox = list.isChecked === true ? "[x]" : "[ ]";
+        return {
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: "task_list_item",
+          opaque: false,
+          markdown: `${indent}- ${checkbox} ${inlineMd}`,
+          text: plainText,
+          raw: child,
+        };
+      }
+
+      if (list.isOrdered === true) {
+        const listId =
+          typeof list.listId === "string" && list.listId.length > 0
+            ? list.listId
+            : "default";
+        const counterKey = `${listId}:${level}`;
+        let nextNumber: number;
+        if (typeof list.start === "number" && list.start >= 1) {
+          nextNumber = Math.floor(list.start);
+        } else {
+          nextNumber = (context.orderedListCounters.get(counterKey) ?? 0) + 1;
+        }
+        context.orderedListCounters.set(counterKey, nextNumber);
+
+        return {
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: "ordered_list_item",
+          opaque: false,
+          markdown: `${indent}${nextNumber}. ${inlineMd}`,
+          text: plainText,
+          raw: child,
+        };
+      }
+
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "bullet_list_item",
+        opaque: false,
+        markdown: `${indent}- ${inlineMd}`,
+        text: plainText,
+        raw: child,
+      };
+    }
+
+    if (attrs.quote === true || attrs.blockquote === true) {
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "blockquote",
+        opaque: false,
+        markdown: prefixBlockquote(inlineMd),
+        text: plainText,
+        raw: child,
+      };
+    }
+
+    const standaloneFormula = extractStandaloneFormula(children, context.parts);
+    return {
+      index,
+      blockId: rawUuid,
+      uuid: rawUuid,
+      tag,
+      type: "paragraph",
+      opaque: false,
+      markdown:
+        standaloneFormula !== undefined
+          ? formatStandaloneFormula(standaloneFormula)
+          : inlineMd,
+      text: standaloneFormula !== undefined ? standaloneFormula : plainText,
+      raw: child,
+    };
+  }
+
+  if (tag === "code") {
+    if (hasCommentAnchorAttr(attrs)) {
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: "comment",
+        opaque: true,
+        opaqueReason: "comment_anchor",
+        markdown: formatOpaquePlaceholder(rawUuid, "comment"),
+        text:
+          typeof attrs.code === "string"
+            ? attrs.code
+            : extractPlainText(children),
+        raw: child,
+      };
+    }
+    const codeText =
+      typeof attrs.code === "string"
+        ? attrs.code
+        : extractPlainText(children);
+    const syntax = typeof attrs.syntax === "string" ? attrs.syntax.trim() : "";
+    return {
+      index,
+      blockId: rawUuid,
+      uuid: rawUuid,
+      tag,
+      type: "code",
+      opaque: false,
+      markdown: wrapFencedCodeBlock(codeText, syntax),
+      text: codeText,
+      raw: child,
+    };
+  }
+
+  if (tag === "hr") {
+    return {
+      index,
+      blockId: rawUuid,
+      uuid: rawUuid,
+      tag,
+      type: "hr",
+      opaque: false,
+      markdown: "---",
+      text: "",
+      raw: child,
+    };
+  }
+
+  if (tag === "table") {
+    const simpleTable = tryNormalizeSimpleTable(attrs, children, context.parts);
+    if (simpleTable) {
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: simpleTable.type,
+        opaque: false,
+        markdown: simpleTable.markdown,
+        text: simpleTable.text,
+        raw: child,
+      };
+    }
+  }
+
+  if (tag === "card") {
+    const diagramResult = tryNormalizeTextDiagramCard(attrs, context.parts);
+    if (diagramResult) {
+      if (diagramResult.opaque) {
+        return {
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: diagramResult.type,
+          opaque: true,
+          opaqueReason: diagramResult.reason,
+          markdown: formatOpaquePlaceholder(rawUuid, diagramResult.type),
+          text: extractPlainText(children),
+          raw: child,
+        };
+      }
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: diagramResult.type,
+        opaque: false,
+        markdown: diagramResult.markdown,
+        text: diagramResult.text,
+        raw: child,
+      };
+    }
+  }
+
+  if (tag === "container") {
+    const calloutResult = tryNormalizeCalloutContainer(
+      attrs,
+      children,
+      context.parts,
+    );
+    if (calloutResult) {
+      if (calloutResult.opaque) {
+        return {
+          index,
+          blockId: rawUuid,
+          uuid: rawUuid,
+          tag,
+          type: calloutResult.type,
+          opaque: true,
+          opaqueReason: calloutResult.reason,
+          markdown: formatOpaquePlaceholder(rawUuid, calloutResult.type),
+          text: extractPlainText(children),
+          raw: child,
+        };
+      }
+      return {
+        index,
+        blockId: rawUuid,
+        uuid: rawUuid,
+        tag,
+        type: calloutResult.type,
+        opaque: false,
+        markdown: calloutResult.markdown,
+        text: calloutResult.text,
+        raw: child,
+      };
+    }
+  }
+
+  const opaqueClass = resolveOpaqueBlockClassification(tag, attrs);
+  const placeholder = formatOpaquePlaceholder(rawUuid, opaqueClass.type);
+  return {
+    index,
+    blockId: rawUuid,
+    uuid: rawUuid,
+    tag,
+    type: opaqueClass.type,
+    opaque: true,
+    opaqueReason: opaqueClass.reason,
+    markdown: placeholder,
+    text: extractPlainText(children, context.parts),
+    raw: child,
+  };
+}
+
 export function normalizeAdocBody(
   body: JsonMlElement,
   options: NormalizeAdocOptions,
@@ -869,307 +1277,17 @@ export function normalizeAdocBody(
   const rootAttrs = getElementAttrs(body);
   const rawChildren = getElementChildren(body);
   const blocks: NormalizedBlock[] = [];
-  const orderedListCounters = new Map<string, number>();
+  const context: BlockNormalizeContext = {
+    parts: options.parts,
+    orderedListCounters: new Map<string, number>(),
+  };
 
   for (let idx = 0; idx < rawChildren.length; idx += 1) {
     const child = rawChildren[idx];
     if (!isJsonMlElement(child)) {
       continue;
     }
-
-    const tag = child[0];
-    const attrs = getElementAttrs(child);
-    const children = getElementChildren(child);
-    const rawUuid =
-      typeof attrs.uuid === "string" && attrs.uuid.trim().length > 0
-        ? attrs.uuid.trim()
-        : `block-${idx}`;
-    const index = idx;
-
-    const headingMatch = /^h([1-6])$/.exec(tag);
-    if (headingMatch?.[1]) {
-      const opaqueHit = detectOpaqueInElement(child, options.parts);
-      if (opaqueHit) {
-        blocks.push({
-          index,
-          blockId: rawUuid,
-          uuid: rawUuid,
-          tag,
-          type: opaqueHit.type,
-          opaque: true,
-          opaqueReason: opaqueHit.reason,
-          markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
-          text: extractPlainText(children, options.parts),
-          raw: child,
-        });
-        continue;
-      }
-
-      const level = Number(headingMatch[1]);
-      const inlineMd = renderInlines(
-        children,
-        options.parts ? { parts: options.parts } : undefined,
-      );
-      const isQuote = attrs.quote === true || attrs.blockquote === true;
-      const headingMd = `${"#".repeat(level)} ${inlineMd}`;
-      blocks.push({
-        index,
-        blockId: rawUuid,
-        uuid: rawUuid,
-        tag,
-        type: "heading",
-        opaque: false,
-        markdown: isQuote ? prefixBlockquote(headingMd) : headingMd,
-        text: extractPlainText(children, options.parts),
-        raw: child,
-      });
-      continue;
-    }
-
-    if (tag === "p") {
-      const opaqueHit = detectOpaqueInElement(child, options.parts);
-      if (opaqueHit) {
-        blocks.push({
-          index,
-          blockId: rawUuid,
-          uuid: rawUuid,
-          tag,
-          type: opaqueHit.type,
-          opaque: true,
-          opaqueReason: opaqueHit.reason,
-          markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
-          text: extractPlainText(children, options.parts),
-          raw: child,
-        });
-        continue;
-      }
-
-      const inlineMd = renderInlines(
-        children,
-        options.parts ? { parts: options.parts } : undefined,
-      );
-      const plainText = extractPlainText(children, options.parts);
-
-      if (isPlainObject(attrs.list)) {
-        const list = attrs.list;
-        const level =
-          typeof list.level === "number" && list.level >= 0
-            ? Math.floor(list.level)
-            : 0;
-        const indent = "  ".repeat(level);
-
-        if (list.isTaskList === true) {
-          const checkbox = list.isChecked === true ? "[x]" : "[ ]";
-          blocks.push({
-            index,
-            blockId: rawUuid,
-            uuid: rawUuid,
-            tag,
-            type: "task_list_item",
-            opaque: false,
-            markdown: `${indent}- ${checkbox} ${inlineMd}`,
-            text: plainText,
-            raw: child,
-          });
-          continue;
-        }
-
-        if (list.isOrdered === true) {
-          const listId =
-            typeof list.listId === "string" && list.listId.length > 0
-              ? list.listId
-              : "default";
-          const counterKey = `${listId}:${level}`;
-          let nextNumber: number;
-          if (typeof list.start === "number" && list.start >= 1) {
-            nextNumber = Math.floor(list.start);
-          } else {
-            nextNumber = (orderedListCounters.get(counterKey) ?? 0) + 1;
-          }
-          orderedListCounters.set(counterKey, nextNumber);
-
-          blocks.push({
-            index,
-            blockId: rawUuid,
-            uuid: rawUuid,
-            tag,
-            type: "ordered_list_item",
-            opaque: false,
-            markdown: `${indent}${nextNumber}. ${inlineMd}`,
-            text: plainText,
-            raw: child,
-          });
-          continue;
-        }
-
-        blocks.push({
-          index,
-          blockId: rawUuid,
-          uuid: rawUuid,
-          tag,
-          type: "bullet_list_item",
-          opaque: false,
-          markdown: `${indent}- ${inlineMd}`,
-          text: plainText,
-          raw: child,
-        });
-        continue;
-      }
-
-      if (attrs.quote === true || attrs.blockquote === true) {
-        blocks.push({
-          index,
-          blockId: rawUuid,
-          uuid: rawUuid,
-          tag,
-          type: "blockquote",
-          opaque: false,
-          markdown: prefixBlockquote(inlineMd),
-          text: plainText,
-          raw: child,
-        });
-        continue;
-      }
-
-      const standaloneFormula = extractStandaloneFormula(
-        children,
-        options.parts,
-      );
-      blocks.push({
-        index,
-        blockId: rawUuid,
-        uuid: rawUuid,
-        tag,
-        type: "paragraph",
-        opaque: false,
-        markdown:
-          standaloneFormula !== undefined
-            ? formatStandaloneFormula(standaloneFormula)
-            : inlineMd,
-        text: standaloneFormula !== undefined ? standaloneFormula : plainText,
-        raw: child,
-      });
-      continue;
-    }
-
-    if (tag === "code") {
-      if (hasCommentAnchorAttr(attrs)) {
-        blocks.push({
-          index,
-          blockId: rawUuid,
-          uuid: rawUuid,
-          tag,
-          type: "comment",
-          opaque: true,
-          opaqueReason: "comment_anchor",
-          markdown: formatOpaquePlaceholder(rawUuid, "comment"),
-          text:
-            typeof attrs.code === "string"
-              ? attrs.code
-              : extractPlainText(children),
-          raw: child,
-        });
-        continue;
-      }
-      const codeText =
-        typeof attrs.code === "string"
-          ? attrs.code
-          : extractPlainText(children);
-      const syntax = typeof attrs.syntax === "string" ? attrs.syntax.trim() : "";
-      blocks.push({
-        index,
-        blockId: rawUuid,
-        uuid: rawUuid,
-        tag,
-        type: "code",
-        opaque: false,
-        markdown: wrapFencedCodeBlock(codeText, syntax),
-        text: codeText,
-        raw: child,
-      });
-      continue;
-    }
-
-    if (tag === "hr") {
-      blocks.push({
-        index,
-        blockId: rawUuid,
-        uuid: rawUuid,
-        tag,
-        type: "hr",
-        opaque: false,
-        markdown: "---",
-        text: "",
-        raw: child,
-      });
-      continue;
-    }
-
-    if (tag === "table") {
-      const simpleTable = tryNormalizeSimpleTable(attrs, children, options.parts);
-      if (simpleTable) {
-        blocks.push({
-          index,
-          blockId: rawUuid,
-          uuid: rawUuid,
-          tag,
-          type: simpleTable.type,
-          opaque: false,
-          markdown: simpleTable.markdown,
-          text: simpleTable.text,
-          raw: child,
-        });
-        continue;
-      }
-    }
-
-    if (tag === "card") {
-      const diagramResult = tryNormalizeTextDiagramCard(attrs, options.parts);
-      if (diagramResult) {
-        if (diagramResult.opaque) {
-          blocks.push({
-            index,
-            blockId: rawUuid,
-            uuid: rawUuid,
-            tag,
-            type: diagramResult.type,
-            opaque: true,
-            opaqueReason: diagramResult.reason,
-            markdown: formatOpaquePlaceholder(rawUuid, diagramResult.type),
-            text: extractPlainText(children),
-            raw: child,
-          });
-        } else {
-          blocks.push({
-            index,
-            blockId: rawUuid,
-            uuid: rawUuid,
-            tag,
-            type: diagramResult.type,
-            opaque: false,
-            markdown: diagramResult.markdown,
-            text: diagramResult.text,
-            raw: child,
-          });
-        }
-        continue;
-      }
-    }
-
-    const opaqueClass = resolveOpaqueBlockClassification(tag, attrs);
-    const placeholder = formatOpaquePlaceholder(rawUuid, opaqueClass.type);
-    blocks.push({
-      index,
-      blockId: rawUuid,
-      uuid: rawUuid,
-      tag,
-      type: opaqueClass.type,
-      opaque: true,
-      opaqueReason: opaqueClass.reason,
-      markdown: placeholder,
-      text: extractPlainText(children, options.parts),
-      raw: child,
-    });
+    blocks.push(normalizeSingleBlock(child, idx, context));
   }
 
   const opaqueBlockCount = blocks.filter((b) => b.opaque).length;
