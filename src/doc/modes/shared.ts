@@ -172,6 +172,15 @@ export function verifyAddedBlocksInReadBack(
         );
         continue;
       }
+      if (
+        expected.type === "callout" &&
+        actual.markdown !== expected.markdown
+      ) {
+        reasons.push(
+          `${blockLabel} uuid=${expected.blockId} 高亮块内容或语义类型不匹配`,
+        );
+        continue;
+      }
       if (firstIndex === undefined) {
         firstIndex = actual.index;
       }
@@ -207,6 +216,12 @@ export function verifyAddedBlocksInReadBack(
     if (expected.opaque !== undefined && found.opaque !== expected.opaque) {
       reasons.push(
         `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(found.opaque)}）`,
+      );
+      continue;
+    }
+    if (expected.type === "callout" && found.markdown !== expected.markdown) {
+      reasons.push(
+        `${blockLabel} uuid=${expected.blockId} 高亮块内容或语义类型不匹配`,
       );
       continue;
     }
