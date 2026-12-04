@@ -4,6 +4,7 @@
 
 export {
   ADOC_RAW_CONTENT_TYPE,
+  FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
   adocContentAdapter,
   formatOpaquePlaceholder,
@@ -18,6 +19,7 @@ export {
   type MarkdownToAdocOptions,
   type MarkdownToAdocResult,
   type NormalizeAdocOptions,
+  type ParseMarkdownInlinesOptions,
 } from "./adapters/adoc/index.js";
 export {
   ContentAdapterRegistry,

@@ -17,6 +17,7 @@ import type {
 export const ADOC_RAW_CONTENT_TYPE = "application/x-alidocs-word";
 export const TEXT_DIAGRAM_PLUGIN_TYPE =
   "application/x-alidocs-plugin-text-diagram";
+export const FORMULA_PLUGIN_TYPE = "application/x-alidocs-plugin-formula";
 
 export interface NormalizeAdocOptions {
   mainPartId: string;
@@ -62,7 +63,68 @@ function hasFootnoteRefAttr(attrs: Record<string, unknown>): boolean {
   return Array.isArray(attrs.refs) && attrs.refs.length > 0;
 }
 
-function detectOpaqueInElement(element: JsonMlElement): OpaqueDetection | undefined {
+type FormulaTagResolution =
+  | { ok: true; formula: string }
+  | { ok: false; opaque: OpaqueDetection };
+
+function tryResolveFormulaTag(
+  attrs: Record<string, unknown>,
+  parts: Record<string, AlidocsPackagePart> | undefined,
+): FormulaTagResolution | undefined {
+  if (
+    attrs.tagType !== "hetu" ||
+    !isPlainObject(attrs.metadata) ||
+    attrs.metadata.type !== FORMULA_PLUGIN_TYPE
+  ) {
+    return undefined;
+  }
+
+  if (hasCommentAnchorAttr(attrs)) {
+    return {
+      ok: false,
+      opaque: { type: "comment", reason: "comment_anchor" },
+    };
+  }
+  if (hasFootnoteRefAttr(attrs)) {
+    return {
+      ok: false,
+      opaque: { type: "footnote", reason: "footnote_ref" },
+    };
+  }
+
+  const partId =
+    typeof attrs.metadata.id === "string" ? attrs.metadata.id.trim() : "";
+  const part = partId ? parts?.[partId] : undefined;
+  if (
+    part &&
+    typeof part.type === "string" &&
+    part.type.length > 0 &&
+    part.type !== FORMULA_PLUGIN_TYPE
+  ) {
+    return {
+      ok: false,
+      opaque: { type: "formula", reason: "invalid_formula_part" },
+    };
+  }
+
+  const partData = part && isPlainObject(part.data) ? part.data : undefined;
+  const rawFormula =
+    partData && typeof partData.formula === "string" ? partData.formula : "";
+
+  if (rawFormula.trim().length === 0) {
+    return {
+      ok: false,
+      opaque: { type: "formula", reason: "missing_formula_part" },
+    };
+  }
+
+  return { ok: true, formula: rawFormula };
+}
+
+function detectOpaqueInElement(
+  element: JsonMlElement,
+  parts?: Record<string, AlidocsPackagePart>,
+): OpaqueDetection | undefined {
   const attrs = getElementAttrs(element);
   if (hasCommentAnchorAttr(attrs)) {
     return { type: "comment", reason: "comment_anchor" };
@@ -71,10 +133,13 @@ function detectOpaqueInElement(element: JsonMlElement): OpaqueDetection | undefi
     return { type: "footnote", reason: "footnote_ref" };
   }
 
-  return detectOpaqueInChildren(getElementChildren(element));
+  return detectOpaqueInChildren(getElementChildren(element), parts);
 }
 
-function detectOpaqueInChildren(children: unknown[]): OpaqueDetection | undefined {
+function detectOpaqueInChildren(
+  children: unknown[],
+  parts?: Record<string, AlidocsPackagePart>,
+): OpaqueDetection | undefined {
   for (const child of children) {
     if (!isJsonMlElement(child)) {
       continue;
@@ -89,6 +154,20 @@ function detectOpaqueInChildren(children: unknown[]): OpaqueDetection | undefine
       return { type: "mention", reason: "inline_mention" };
     }
     if (tag === "tag") {
+      const formulaResolution = tryResolveFormulaTag(attrs, parts);
+      if (formulaResolution) {
+        if (!formulaResolution.ok) {
+          return formulaResolution.opaque;
+        }
+        const nestedInFormula = detectOpaqueInChildren(
+          getElementChildren(child),
+          parts,
+        );
+        if (nestedInFormula) {
+          return nestedInFormula;
+        }
+        continue;
+      }
       const tagType = typeof attrs.tagType === "string" ? attrs.tagType : "";
       return tagType === "formula"
         ? { type: "formula", reason: "inline_formula" }
@@ -114,7 +193,7 @@ function detectOpaqueInChildren(children: unknown[]): OpaqueDetection | undefine
       return { type: tag, reason: `unsupported_inline_tag:${tag}` };
     }
 
-    const nested = detectOpaqueInChildren(getElementChildren(child));
+    const nested = detectOpaqueInChildren(getElementChildren(child), parts);
     if (nested) {
       return nested;
     }
@@ -163,24 +242,34 @@ export function getElementChildren(element: JsonMlElement): unknown[] {
   return isPlainObject(element[1]) ? element.slice(2) : element.slice(1);
 }
 
-function extractPlainText(children: unknown[]): string {
-  const parts: string[] = [];
+function extractPlainText(
+  children: unknown[],
+  parts?: Record<string, AlidocsPackagePart>,
+): string {
+  const chunks: string[] = [];
   for (const child of children) {
     if (typeof child === "string") {
-      parts.push(child);
+      chunks.push(child);
     } else if (isJsonMlElement(child)) {
       const tag = child[0];
       const attrs = getElementAttrs(child);
       if (tag === "br") {
-        parts.push("\n");
+        chunks.push("\n");
       } else if (tag === "code" && typeof attrs.code === "string") {
-        parts.push(attrs.code);
+        chunks.push(attrs.code);
+      } else if (tag === "tag") {
+        const formulaResolution = tryResolveFormulaTag(attrs, parts);
+        if (formulaResolution?.ok) {
+          chunks.push(formulaResolution.formula);
+        } else {
+          chunks.push(extractPlainText(getElementChildren(child), parts));
+        }
       } else {
-        parts.push(extractPlainText(getElementChildren(child)));
+        chunks.push(extractPlainText(getElementChildren(child), parts));
       }
     }
   }
-  return parts.join("");
+  return chunks.join("");
 }
 
 function wrapInlineCode(codeText: string): string {
@@ -240,12 +329,15 @@ function applyTextMarks(
   return `${leading}${formatted}${trailing}`;
 }
 
-function renderInlines(children: unknown[]): string {
-  const parts: string[] = [];
+function renderInlines(
+  children: unknown[],
+  parts?: Record<string, AlidocsPackagePart>,
+): string {
+  const chunks: string[] = [];
 
   for (const child of children) {
     if (typeof child === "string") {
-      parts.push(child);
+      chunks.push(child);
       continue;
     }
     if (!isJsonMlElement(child)) {
@@ -259,46 +351,111 @@ function renderInlines(children: unknown[]): string {
     if (tag === "span") {
       const dataType = attrs["data-type"];
       if (dataType === "text") {
-        parts.push(renderInlines(subChildren));
+        chunks.push(renderInlines(subChildren, parts));
         continue;
       }
       if (dataType === "leaf") {
-        const text = extractPlainText(subChildren);
-        parts.push(applyTextMarks(text, attrs));
+        const text = extractPlainText(subChildren, parts);
+        chunks.push(applyTextMarks(text, attrs));
         continue;
       }
-      parts.push(renderInlines(subChildren));
+      chunks.push(renderInlines(subChildren, parts));
       continue;
     }
 
     if (tag === "text") {
-      const text = extractPlainText(subChildren);
-      parts.push(applyTextMarks(text, attrs));
+      const text = extractPlainText(subChildren, parts);
+      chunks.push(applyTextMarks(text, attrs));
       continue;
     }
 
     if (tag === "inlineCode") {
-      const codeText = extractPlainText(subChildren);
-      parts.push(wrapInlineCode(codeText));
+      const codeText = extractPlainText(subChildren, parts);
+      chunks.push(wrapInlineCode(codeText));
       continue;
+    }
+
+    if (tag === "tag") {
+      const formulaResolution = tryResolveFormulaTag(attrs, parts);
+      if (formulaResolution?.ok) {
+        chunks.push(`$${formulaResolution.formula.trim()}$`);
+        continue;
+      }
     }
 
     if (tag === "a") {
       const href = typeof attrs.href === "string" ? attrs.href.trim() : "";
-      const label = renderInlines(subChildren) || href;
-      parts.push(href ? `[${label}](${href})` : label);
+      const label = renderInlines(subChildren, parts) || href;
+      chunks.push(href ? `[${label}](${href})` : label);
       continue;
     }
 
     if (tag === "br") {
-      parts.push("\n");
+      chunks.push("\n");
       continue;
     }
 
-    parts.push(extractPlainText(subChildren));
+    chunks.push(extractPlainText(subChildren, parts));
   }
 
-  return parts.join("");
+  return chunks.join("");
+}
+
+function collectStandaloneFormula(
+  children: unknown[],
+  parts: Record<string, AlidocsPackagePart> | undefined,
+  found: string[],
+): boolean {
+  for (const child of children) {
+    if (typeof child === "string") {
+      if (child.trim().length > 0) {
+        return false;
+      }
+      continue;
+    }
+    if (!isJsonMlElement(child)) {
+      continue;
+    }
+    const tag = child[0];
+    const attrs = getElementAttrs(child);
+    const subChildren = getElementChildren(child);
+
+    if (tag === "tag") {
+      const formulaResolution = tryResolveFormulaTag(attrs, parts);
+      if (!formulaResolution?.ok) {
+        return false;
+      }
+      found.push(formulaResolution.formula);
+      if (found.length > 1) {
+        return false;
+      }
+      continue;
+    }
+    if (tag === "span" || tag === "text") {
+      if (!collectStandaloneFormula(subChildren, parts, found)) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function extractStandaloneFormula(
+  children: unknown[],
+  parts: Record<string, AlidocsPackagePart> | undefined,
+): string | undefined {
+  const found: string[] = [];
+  if (!collectStandaloneFormula(children, parts, found) || found.length !== 1) {
+    return undefined;
+  }
+  return found[0];
+}
+
+function formatStandaloneFormula(formula: string): string {
+  const trimmed = formula.trim();
+  return trimmed.includes("\n") ? `$$\n${trimmed}\n$$` : `$$${trimmed}$$`;
 }
 
 function prefixBlockquote(text: string): string {
@@ -437,7 +594,7 @@ export function normalizeAdocBody(
 
     const headingMatch = /^h([1-6])$/.exec(tag);
     if (headingMatch?.[1]) {
-      const opaqueHit = detectOpaqueInElement(child);
+      const opaqueHit = detectOpaqueInElement(child, options.parts);
       if (opaqueHit) {
         blocks.push({
           index,
@@ -448,14 +605,14 @@ export function normalizeAdocBody(
           opaque: true,
           opaqueReason: opaqueHit.reason,
           markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
-          text: extractPlainText(children),
+          text: extractPlainText(children, options.parts),
           raw: child,
         });
         continue;
       }
 
       const level = Number(headingMatch[1]);
-      const inlineMd = renderInlines(children);
+      const inlineMd = renderInlines(children, options.parts);
       const isQuote = attrs.quote === true || attrs.blockquote === true;
       const headingMd = `${"#".repeat(level)} ${inlineMd}`;
       blocks.push({
@@ -466,14 +623,14 @@ export function normalizeAdocBody(
         type: "heading",
         opaque: false,
         markdown: isQuote ? prefixBlockquote(headingMd) : headingMd,
-        text: extractPlainText(children),
+        text: extractPlainText(children, options.parts),
         raw: child,
       });
       continue;
     }
 
     if (tag === "p") {
-      const opaqueHit = detectOpaqueInElement(child);
+      const opaqueHit = detectOpaqueInElement(child, options.parts);
       if (opaqueHit) {
         blocks.push({
           index,
@@ -484,14 +641,14 @@ export function normalizeAdocBody(
           opaque: true,
           opaqueReason: opaqueHit.reason,
           markdown: formatOpaquePlaceholder(rawUuid, opaqueHit.type),
-          text: extractPlainText(children),
+          text: extractPlainText(children, options.parts),
           raw: child,
         });
         continue;
       }
 
-      const inlineMd = renderInlines(children);
-      const plainText = extractPlainText(children);
+      const inlineMd = renderInlines(children, options.parts);
+      const plainText = extractPlainText(children, options.parts);
 
       if (isPlainObject(attrs.list)) {
         const list = attrs.list;
@@ -574,6 +731,10 @@ export function normalizeAdocBody(
         continue;
       }
 
+      const standaloneFormula = extractStandaloneFormula(
+        children,
+        options.parts,
+      );
       blocks.push({
         index,
         blockId: rawUuid,
@@ -581,8 +742,11 @@ export function normalizeAdocBody(
         tag,
         type: "paragraph",
         opaque: false,
-        markdown: inlineMd,
-        text: plainText,
+        markdown:
+          standaloneFormula !== undefined
+            ? formatStandaloneFormula(standaloneFormula)
+            : inlineMd,
+        text: standaloneFormula !== undefined ? standaloneFormula : plainText,
         raw: child,
       });
       continue;
@@ -685,7 +849,7 @@ export function normalizeAdocBody(
       opaque: true,
       opaqueReason: opaqueClass.reason,
       markdown: placeholder,
-      text: extractPlainText(children),
+      text: extractPlainText(children, options.parts),
       raw: child,
     });
   }
