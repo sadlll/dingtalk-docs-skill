@@ -1,6 +1,7 @@
 import { CliError } from "../../cli/errors.js";
 import { isPlainObject } from "../../utils/guards.js";
 import type {
+  AlidocsPackagePart,
   JsonMlElement,
   NormalizedBlock,
   NormalizedDocument,
@@ -9,11 +10,19 @@ import type {
 
 /**
  * 文字文档（adoc / application/x-alidocs-word）JSONML 规范化与 Markdown 渲染核心模块：
- * 将 JSONML body 树规范化为文档块（Block）列表并渲染 Markdown，
+ * 将 JSONML body 树与同文档包插件 parts 规范化为文档块（Block）列表并渲染 Markdown，
  * 同时对无法无损转纯 Markdown 的复杂富文本块标记为保留块（Opaque Block）。
  */
 
 export const ADOC_RAW_CONTENT_TYPE = "application/x-alidocs-word";
+export const TEXT_DIAGRAM_PLUGIN_TYPE =
+  "application/x-alidocs-plugin-text-diagram";
+
+export interface NormalizeAdocOptions {
+  mainPartId: string;
+  rawContentType?: string;
+  parts?: Record<string, AlidocsPackagePart>;
+}
 
 const LIST_BLOCK_TYPES = new Set([
   "bullet_list_item",
@@ -346,9 +355,58 @@ export function renderAdocMarkdown(
   return output;
 }
 
+function tryNormalizeTextDiagramCard(
+  attrs: Record<string, unknown>,
+  parts: Record<string, AlidocsPackagePart> | undefined,
+):
+  | { opaque: false; type: "text_diagram"; markdown: string; text: string }
+  | { opaque: true; type: string; reason: string }
+  | undefined {
+  if (
+    attrs.cardType !== "hetu" ||
+    !isPlainObject(attrs.metadata) ||
+    attrs.metadata.type !== TEXT_DIAGRAM_PLUGIN_TYPE
+  ) {
+    return undefined;
+  }
+
+  if (hasCommentAnchorAttr(attrs)) {
+    return { opaque: true, type: "comment", reason: "comment_anchor" };
+  }
+  if (hasFootnoteRefAttr(attrs)) {
+    return { opaque: true, type: "footnote", reason: "footnote_ref" };
+  }
+
+  const partId =
+    typeof attrs.metadata.id === "string" ? attrs.metadata.id.trim() : "";
+  const part = partId ? parts?.[partId] : undefined;
+  const partData = part && isPlainObject(part.data) ? part.data : undefined;
+  const code =
+    partData && typeof partData.code === "string" ? partData.code : "";
+
+  if (code.trim().length === 0) {
+    return {
+      opaque: true,
+      type: "card",
+      reason: "missing_text_diagram_part",
+    };
+  }
+
+  const rawLang =
+    partData && typeof partData.type === "string" ? partData.type.trim() : "";
+  const lang = rawLang.length > 0 ? rawLang : "mermaid";
+
+  return {
+    opaque: false,
+    type: "text_diagram",
+    markdown: wrapFencedCodeBlock(code, lang),
+    text: code,
+  };
+}
+
 export function normalizeAdocBody(
   body: JsonMlElement,
-  options: { mainPartId: string; rawContentType?: string },
+  options: NormalizeAdocOptions,
 ): NormalizedDocument {
   if (!isJsonMlElement(body) || body[0] !== "root") {
     throw new CliError(
@@ -583,6 +641,39 @@ export function normalizeAdocBody(
       continue;
     }
 
+    if (tag === "card") {
+      const diagramResult = tryNormalizeTextDiagramCard(attrs, options.parts);
+      if (diagramResult) {
+        if (diagramResult.opaque) {
+          blocks.push({
+            index,
+            blockId: rawUuid,
+            uuid: rawUuid,
+            tag,
+            type: diagramResult.type,
+            opaque: true,
+            opaqueReason: diagramResult.reason,
+            markdown: formatOpaquePlaceholder(rawUuid, diagramResult.type),
+            text: extractPlainText(children),
+            raw: child,
+          });
+        } else {
+          blocks.push({
+            index,
+            blockId: rawUuid,
+            uuid: rawUuid,
+            tag,
+            type: diagramResult.type,
+            opaque: false,
+            markdown: diagramResult.markdown,
+            text: diagramResult.text,
+            raw: child,
+          });
+        }
+        continue;
+      }
+    }
+
     const opaqueClass = resolveOpaqueBlockClassification(tag, attrs);
     const placeholder = formatOpaquePlaceholder(rawUuid, opaqueClass.type);
     blocks.push({
@@ -607,6 +698,7 @@ export function normalizeAdocBody(
     mainPartId: options.mainPartId,
     rootAttrs,
     body,
+    ...(options.parts ? { parts: options.parts } : {}),
     blocks,
     opaqueBlockCount,
     hasOpaqueBlocks: opaqueBlockCount > 0,

@@ -8,8 +8,10 @@ import type {
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
 import {
+  combineBodyAndPluginOperations,
   parseNonEmptyAdocMarkdown,
   verifyAddedBlocksInReadBack,
+  verifyPluginPartsInReadBack,
 } from "./shared.js";
 
 /**
@@ -177,7 +179,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
         : resolveTargetByMatch(current.document.blocks, locator.value, nodeId);
 
     const targetIndex = targetBlock.index;
-    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
@@ -215,7 +217,10 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
       version: 1,
     }));
 
-    const operations: CollabOperationEnvelope[] = [deleteOp, ...insertOps];
+    const operations = combineBodyAndPluginOperations(
+      [deleteOp, ...insertOps],
+      pluginParts,
+    );
     const targetPreview = toBlockPreview(targetBlock);
     const nonTargetBlocks = current.document.blocks.filter(
       (blk) => blk.index !== targetIndex,
@@ -257,13 +262,19 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
           reasons.push(`旧目标块 uuid=${targetBlock.blockId} 仍存在于回读文档中`);
         }
 
-        // 2. 校验每个新替换块的 uuid、类型、文本与顺序
+        // 2. 校验每个新替换块的 uuid、类型、文本与顺序，以及伴随插件 part 数据
         const addedCheck = verifyAddedBlocksInReadBack({
           readBackBlocks: readBack.document.blocks,
           addedBlocks,
           blockLabel: "替换后的新块",
         });
         reasons.push(...addedCheck.reasons);
+        reasons.push(
+          ...verifyPluginPartsInReadBack({
+            readBackParts: readBack.document.parts,
+            expectedPluginParts: pluginParts,
+          }),
+        );
         let matchedBlockCount = addedCheck.matchedBlockCount;
         const firstNewIndex = addedCheck.firstIndex;
         const lastNewIndex = addedCheck.lastIndex;

@@ -6,8 +6,10 @@ import type {
   UpdatePlanContext,
 } from "../update-pipeline.js";
 import {
+  combineBodyAndPluginOperations,
   parseNonEmptyAdocMarkdown,
   verifyAddedBlocksInReadBack,
+  verifyPluginPartsInReadBack,
 } from "./shared.js";
 
 /**
@@ -23,7 +25,7 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
 
     // root 子节点数量决定末尾插入的 0-based 起始索引
     const existingChildCount = getElementChildren(current.document.body).length;
-    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
@@ -35,18 +37,25 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
       generateUuid,
     });
 
-    const operations: CollabOperationEnvelope[] = newNodes.map((node, i) => ({
-      targetId: current.document.mainPartId,
-      targetType: current.document.rawContentType,
-      value: {
-        t: 1,
-        p: [existingChildCount + i],
-        n: node,
-        v: 1,
-        rt: "body",
-      },
-      version: 1,
-    }));
+    const bodyOperations: CollabOperationEnvelope[] = newNodes.map(
+      (node, i) => ({
+        targetId: current.document.mainPartId,
+        targetType: current.document.rawContentType,
+        value: {
+          t: 1,
+          p: [existingChildCount + i],
+          n: node,
+          v: 1,
+          rt: "body",
+        },
+        version: 1,
+      }),
+    );
+
+    const operations = combineBodyAndPluginOperations(
+      bodyOperations,
+      pluginParts,
+    );
 
     return {
       mode: "append",
@@ -66,14 +75,19 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
           addedBlocks,
           blockLabel: "新增块",
         });
+        const pluginReasons = verifyPluginPartsInReadBack({
+          readBackParts: readBack.document.parts,
+          expectedPluginParts: pluginParts,
+        });
+        const reasons = [...verified.reasons, ...pluginReasons];
 
         return {
           ok:
-            verified.reasons.length === 0 &&
+            reasons.length === 0 &&
             verified.matchedBlockCount === addedBlocks.length,
           checkedBlockIds,
           matchedBlockCount: verified.matchedBlockCount,
-          reasons: verified.reasons,
+          reasons,
         };
       },
       extraData: {

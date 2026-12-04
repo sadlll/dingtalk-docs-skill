@@ -1,17 +1,25 @@
-import type { JsonMlElement, RawDeltaEntry } from "../adapters/types.js";
+import type {
+  AlidocsPackagePart,
+  JsonMlElement,
+  RawDeltaEntry,
+} from "../adapters/types.js";
 import { CliError } from "../cli/errors.js";
 import { isPlainObject } from "../utils/guards.js";
 
 /**
  * 协同增量（Delta）折叠与权威修订版本（Revision）计算：
  * 支持将 POST /api/document/data 的 deltas.list 与 GET /api/collab/v2/getDeltasWithVersion
- * 的未合并增量按 version 去重并升序折叠到 JSONML body 树上。
+ * 的未合并增量按 version 去重并升序折叠到 JSONML body 树与同文档包插件 parts 映射上。
  *
- * 支持的核心操作码（rt === "body"）：
+ * 支持的核心主文档操作码（rt === "body"）：
  * - t=1: 插入节点（n）或按偏移插入文本（o + txt）
  * - t=6: 删除节点
  * - t=7: 删除文本字符（o + txt）
  * - t=9: 更新/移除节点属性（pr / ppr）
+ *
+ * 支持的同文档包非主插件部件操作（targetId !== mainPartId）：
+ * - init_we_plugin: 初始化插件部件 parts[targetId]
+ * - set_data: 合并更新插件部件 parts[targetId].data
  */
 
 export interface DeltaOperationValue {
@@ -26,23 +34,56 @@ export interface DeltaOperationValue {
   rt?: string;
 }
 
+export interface InitWePluginOperationValue {
+  type: "init_we_plugin";
+  payload: {
+    id: string;
+    type: string;
+    version: number;
+    data: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+}
+
+export interface SetDataPluginOperationValue {
+  type: "set_data";
+  payload: {
+    data: Record<string, unknown>;
+    prevData?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+}
+
+export type PluginDeltaOperationValue =
+  | InitWePluginOperationValue
+  | SetDataPluginOperationValue;
+
+export type AnyDeltaOperationValue =
+  | DeltaOperationValue
+  | PluginDeltaOperationValue;
+
 export interface DeltaOperationEnvelope {
   targetId?: string;
   targetType?: string;
-  value?: DeltaOperationValue;
+  value?: AnyDeltaOperationValue;
   version?: number;
+  groupKey?: string;
 }
 
 export interface FoldDeltasInput {
   body: JsonMlElement;
   baseVersion: number;
   mainPartId: string;
+  /** 文档包 checkpoint 中的完整部件映射（含主文档与已存在的插件 part） */
+  parts?: Record<string, AlidocsPackagePart>;
   inlineDeltas?: readonly RawDeltaEntry[];
   remoteDeltas?: readonly RawDeltaEntry[];
 }
 
 export interface FoldDeltasResult {
   body: JsonMlElement;
+  /** 折叠全部未合并增量（含 init_we_plugin / set_data）后的完整部件映射 */
+  parts: Record<string, AlidocsPackagePart>;
   revision: number;
   appliedDeltaCount: number;
 }
@@ -288,8 +329,62 @@ function parseDeltaOperations(
   );
 }
 
+function isBodyDeltaOperationValue(
+  value: unknown,
+): value is DeltaOperationValue {
+  return isPlainObject(value) && typeof value.t === "number";
+}
+
+function applyPluginOperation(
+  parts: Record<string, AlidocsPackagePart>,
+  targetId: string,
+  targetType: string | undefined,
+  opValue: unknown,
+): void {
+  if (!isPlainObject(opValue) || typeof opValue.type !== "string") {
+    return;
+  }
+
+  if (opValue.type === "init_we_plugin" && isPlainObject(opValue.payload)) {
+    const clonedPayload = deepClone(opValue.payload) as AlidocsPackagePart;
+    if (typeof clonedPayload.id !== "string" || clonedPayload.id.length === 0) {
+      clonedPayload.id = targetId;
+    }
+    if (
+      (typeof clonedPayload.type !== "string" || clonedPayload.type.length === 0) &&
+      targetType
+    ) {
+      clonedPayload.type = targetType;
+    }
+    parts[targetId] = clonedPayload;
+    return;
+  }
+
+  if (
+    opValue.type === "set_data" &&
+    isPlainObject(opValue.payload) &&
+    isPlainObject(opValue.payload.data)
+  ) {
+    const existing = parts[targetId] ?? {
+      id: targetId,
+      ...(targetType ? { type: targetType } : {}),
+      version: 1,
+      data: {},
+    };
+    const prevData = isPlainObject(existing.data) ? existing.data : {};
+    existing.data = {
+      ...prevData,
+      ...deepClone(opValue.payload.data),
+    };
+    parts[targetId] = existing;
+  }
+}
+
 export function foldDocumentDeltas(input: FoldDeltasInput): FoldDeltasResult {
   const clonedBody = deepClone(input.body);
+  const clonedParts: Record<string, AlidocsPackagePart> = input.parts
+    ? deepClone(input.parts)
+    : {};
   const byVersion = new Map<number, RawDeltaEntry>();
 
   for (const delta of input.inlineDeltas ?? []) {
@@ -317,12 +412,23 @@ export function foldDocumentDeltas(input: FoldDeltasInput): FoldDeltasResult {
     const envelopes = parseDeltaOperations(delta.operations, delta.version);
     for (const envelope of envelopes) {
       if (envelope?.targetId && envelope.targetId !== input.mainPartId) {
+        applyPluginOperation(
+          clonedParts,
+          envelope.targetId,
+          envelope.targetType,
+          envelope.value,
+        );
         continue;
       }
-      if (envelope?.value && typeof envelope.value.t === "number") {
+      if (isBodyDeltaOperationValue(envelope?.value)) {
         applySingleOperation(clonedBody, envelope.value);
       }
     }
+  }
+
+  const mainPart = clonedParts[input.mainPartId];
+  if (mainPart && isPlainObject(mainPart.data)) {
+    mainPart.data.body = clonedBody;
   }
 
   const revision = ordered.reduce(
@@ -332,6 +438,7 @@ export function foldDocumentDeltas(input: FoldDeltasInput): FoldDeltasResult {
 
   return {
     body: clonedBody,
+    parts: clonedParts,
     revision,
     appliedDeltaCount: ordered.length,
   };

@@ -1,5 +1,8 @@
 import { WebSocketServer, type WebSocket } from "ws";
-import type { JsonMlElement } from "../../src/adapters/types.js";
+import type {
+  AlidocsPackagePart,
+  JsonMlElement,
+} from "../../src/adapters/types.js";
 import { foldDocumentDeltas } from "../../src/doc/delta-folder.js";
 import { isPlainObject } from "../../src/utils/guards.js";
 import {
@@ -64,6 +67,10 @@ export type FakeWsBehavior =
       ackVersion?: number;
       /** 若为 true，则仅递增 baseVersion 但不写入新增块，用于验证块级内容回读校验 */
       bumpRevisionOnly?: boolean;
+    }
+  | {
+      /** 模拟服务端仅持久化主文档 body 变更并递增版本，但丢弃非主插件 part 的 init_we_plugin/set_data 增量 */
+      kind: "ack_drop_plugin_parts";
     }
   | {
       /** 模拟在客户端读取之后、/s/delta 提交之前，另一协同用户并发提交使版本递增 */
@@ -440,22 +447,34 @@ export async function startFakeAlidocsServer(
           return;
         }
 
-        // 先折叠历史未合并增量，再应用本次 /s/delta 操作，模拟钉钉服务端自动合并 checkpoint
+        let effectiveRawOps: string | unknown[] = rawOps;
+        if (wsBehavior.kind === "ack_drop_plugin_parts") {
+          const parsedOps =
+            typeof rawOps === "string"
+              ? (JSON.parse(rawOps) as Array<{ targetId?: string }>)
+              : (rawOps as Array<{ targetId?: string }>);
+          effectiveRawOps = parsedOps.filter(
+            (op) => !op?.targetId || op.targetId === mainPartId,
+          );
+        }
+
+        // 先折叠历史未合并增量，再应用本次 /s/delta 操作，模拟钉钉服务端自动合并 checkpoint（含多 part 插件增量）
         const folded = foldDocumentDeltas({
           body: rawBody as JsonMlElement,
           baseVersion: doc.baseVersion ?? 1,
           mainPartId,
+          parts: parts as Record<string, AlidocsPackagePart>,
           inlineDeltas: doc.inlineDeltas ?? [],
           remoteDeltas: [
             ...(doc.collabDeltas ?? []),
             {
               version: nextVersion,
-              operations: rawOps,
+              operations: effectiveRawOps,
             },
           ],
         });
 
-        partData!.body = folded.body;
+        pkg.parts = folded.parts;
         doc.packageContent = pkg;
         doc.baseVersion = nextVersion;
         doc.inlineDeltas = [];

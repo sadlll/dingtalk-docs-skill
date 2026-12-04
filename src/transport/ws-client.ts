@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { CliError } from "../cli/errors.js";
 import { DEFAULT_WS_TIMEOUT_MS } from "../config/runtime.js";
-import type { DeltaOperationValue } from "../doc/delta-folder.js";
+import type { AnyDeltaOperationValue } from "../doc/delta-folder.js";
 import type { SecretRedactor } from "../security/redaction.js";
 import { isPlainObject } from "../utils/guards.js";
 
@@ -17,8 +17,9 @@ export const COLLAB_OT_ALG = "aggregation:1.0";
 export interface CollabOperationEnvelope {
   targetId: string;
   targetType: string;
-  value: DeltaOperationValue;
+  value: AnyDeltaOperationValue;
   version: number;
+  groupKey?: string;
 }
 
 export interface SubmitCollabDeltaOptions {

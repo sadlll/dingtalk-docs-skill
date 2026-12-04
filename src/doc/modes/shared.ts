@@ -1,12 +1,19 @@
-import { markdownToAdocBlocks } from "../../adapters/adoc/markdown-to-jsonml.js";
+import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
-import type { JsonMlElement, NormalizedBlock } from "../../adapters/types.js";
+import type {
+  AlidocsPackagePart,
+  JsonMlElement,
+  NormalizedBlock,
+  PluginPartInit,
+} from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
+import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
+import { isPlainObject } from "../../utils/guards.js";
 import { toBlockPreview, type BlockPreview } from "../update-pipeline.js";
 
 /**
  * 更新模式（append / replace / overwrite）共享辅助：
- * 统一非空 Markdown 转换、规范化新增块预览及写后回读块级校验逻辑。
+ * 统一非空 Markdown 转换、同文档包插件 init_we_plugin 组装、规范化新增块预览及写后回读校验逻辑。
  */
 
 export interface ParseAdocMarkdownOptions {
@@ -21,7 +28,60 @@ export interface ParseAdocMarkdownOptions {
 
 export interface ParsedAdocMarkdownResult {
   newNodes: JsonMlElement[];
+  pluginParts: PluginPartInit[];
   addedBlocks: BlockPreview[];
+}
+
+export function buildSyntheticPartsMap(
+  pluginParts: readonly PluginPartInit[],
+): Record<string, AlidocsPackagePart> | undefined {
+  if (pluginParts.length === 0) {
+    return undefined;
+  }
+  const parts: Record<string, AlidocsPackagePart> = {};
+  for (const part of pluginParts) {
+    parts[part.partId] = {
+      id: part.partId,
+      type: part.partType,
+      version: 1,
+      data: structuredClone(part.data),
+    };
+  }
+  return parts;
+}
+
+export function buildPluginInitOperations(
+  pluginParts: readonly PluginPartInit[],
+): CollabOperationEnvelope[] {
+  return pluginParts.map((part) => ({
+    targetId: part.partId,
+    targetType: part.partType,
+    version: 1,
+    value: {
+      type: "init_we_plugin",
+      payload: {
+        id: part.partId,
+        type: part.partType,
+        version: 1,
+        data: structuredClone(part.data),
+      },
+    },
+    groupKey: "host",
+  }));
+}
+
+export function combineBodyAndPluginOperations(
+  bodyOperations: readonly CollabOperationEnvelope[],
+  pluginParts: readonly PluginPartInit[],
+): CollabOperationEnvelope[] {
+  if (pluginParts.length === 0) {
+    return [...bodyOperations];
+  }
+  const groupedBodyOps: CollabOperationEnvelope[] = bodyOperations.map((op) => ({
+    ...op,
+    groupKey: op.groupKey ?? "host",
+  }));
+  return [...groupedBodyOps, ...buildPluginInitOperations(pluginParts)];
 }
 
 export function parseNonEmptyAdocMarkdown(
@@ -31,23 +91,28 @@ export function parseNonEmptyAdocMarkdown(
     throw new CliError("INVALID_ARGUMENT", options.emptyContentMessage);
   }
 
-  const newNodes = markdownToAdocBlocks(options.markdownContent, {
-    generateUuid: options.generateUuid,
-  });
+  const { blocks: newNodes, pluginParts } = markdownToAdoc(
+    options.markdownContent,
+    {
+      generateUuid: options.generateUuid,
+    },
+  );
   if (newNodes.length === 0) {
     throw new CliError("INVALID_ARGUMENT", options.emptyParsedMessage);
   }
 
+  const syntheticParts = buildSyntheticPartsMap(pluginParts);
   const normalizedNew = normalizeAdocBody(["root", { sectPr: {} }, ...newNodes], {
     mainPartId: options.mainPartId,
     rawContentType: options.rawContentType,
+    ...(syntheticParts ? { parts: syntheticParts } : {}),
   });
 
   const addedBlocks = normalizedNew.blocks.map((blk, i) =>
     toBlockPreview(blk, options.startIndex + i),
   );
 
-  return { newNodes, addedBlocks };
+  return { newNodes, pluginParts, addedBlocks };
 }
 
 export interface VerifyAddedBlocksOptions {
@@ -95,6 +160,12 @@ export function verifyAddedBlocksInReadBack(
         );
         continue;
       }
+      if (expected.opaque !== undefined && actual.opaque !== expected.opaque) {
+        reasons.push(
+          `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(actual.opaque)}）`,
+        );
+        continue;
+      }
       if (actual.text !== expected.text) {
         reasons.push(
           `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`,
@@ -133,6 +204,12 @@ export function verifyAddedBlocksInReadBack(
       );
       continue;
     }
+    if (expected.opaque !== undefined && found.opaque !== expected.opaque) {
+      reasons.push(
+        `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(found.opaque)}）`,
+      );
+      continue;
+    }
     if (found.index <= prevIndex) {
       reasons.push(`${blockLabel} uuid=${expected.blockId} 顺序与预期不一致`);
       continue;
@@ -146,4 +223,48 @@ export function verifyAddedBlocksInReadBack(
   }
 
   return { matchedBlockCount, firstIndex, lastIndex, reasons };
+}
+
+export interface VerifyPluginPartsOptions {
+  readBackParts?: Record<string, AlidocsPackagePart>;
+  expectedPluginParts: readonly PluginPartInit[];
+}
+
+export function verifyPluginPartsInReadBack(
+  options: VerifyPluginPartsOptions,
+): string[] {
+  const { readBackParts, expectedPluginParts } = options;
+  if (expectedPluginParts.length === 0) {
+    return [];
+  }
+
+  const reasons: string[] = [];
+  for (const expected of expectedPluginParts) {
+    const actualPart = readBackParts?.[expected.partId];
+    if (!actualPart) {
+      reasons.push(
+        `回读文档缺少插件 part（id=${expected.partId}，type=${expected.partType}）`,
+      );
+      continue;
+    }
+    if (actualPart.type && actualPart.type !== expected.partType) {
+      reasons.push(
+        `回读插件 part（id=${expected.partId}）类型不匹配（预期 ${expected.partType}，实际 ${actualPart.type}）`,
+      );
+      continue;
+    }
+    if (!isPlainObject(actualPart.data)) {
+      reasons.push(`回读插件 part（id=${expected.partId}）缺少 data 字段`);
+      continue;
+    }
+    for (const [key, expectedVal] of Object.entries(expected.data)) {
+      const actualVal = actualPart.data[key];
+      if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
+        reasons.push(
+          `回读插件 part（id=${expected.partId}）字段 ${key} 内容不匹配`,
+        );
+      }
+    }
+  }
+  return reasons;
 }
