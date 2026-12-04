@@ -21,17 +21,21 @@ import {
 
 export {
   ADOC_RAW_CONTENT_TYPE,
+  TEXT_DIAGRAM_PLUGIN_TYPE,
   formatOpaquePlaceholder,
   getElementAttrs,
   getElementChildren,
   isJsonMlElement,
   normalizeAdocBody,
   renderAdocMarkdown,
+  type NormalizeAdocOptions,
 } from "./normalize.js";
 export {
+  markdownToAdoc,
   markdownToAdocBlocks,
   parseMarkdownInlines,
   type MarkdownToAdocOptions,
+  type MarkdownToAdocResult,
 } from "./markdown-to-jsonml.js";
 
 let cachedDefaultUpdateModeRegistry: UpdateModeRegistry | undefined;
@@ -53,6 +57,7 @@ export const adocContentAdapter: ContentAdapter = {
     return normalizeAdocBody(input.body, {
       mainPartId: input.mainPartId,
       rawContentType: input.rawContentType,
+      parts: input.parts,
     });
   },
   planUpdate(input: AdapterUpdatePlanInput) {

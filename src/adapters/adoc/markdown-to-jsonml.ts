@@ -1,16 +1,22 @@
 import crypto from "node:crypto";
-import type { JsonMlElement } from "../types.js";
+import type { JsonMlElement, PluginPartInit } from "../types.js";
+import { TEXT_DIAGRAM_PLUGIN_TYPE } from "./normalize.js";
 
 /**
  * Markdown → 文字文档（adoc）规范 JSONML 文档块转换器：
  * - 为每个顶层文档块生成唯一 uuid（默认 crypto.randomUUID()）
  * - 文本采用钉钉三层规范结构：["span", {"data-type":"text"}, ["span", {"data-type":"leaf", ...marks}, "..."]]
  * - 列表按钉钉扁平 p + attrs.list 规范输出（支持无序/有序/任务列表与缩进层级）
- * - 代码块采用 ["code", { uuid, syntax, code }] 规范，保留原样代码正文
+ * - 围栏代码块支持 ```mermaid 路由为钉钉原生文本绘图卡片 + 插件 part 初始化载荷，普通语言保留 ["code", ...]
  */
 
 export interface MarkdownToAdocOptions {
   generateUuid?: () => string;
+}
+
+export interface MarkdownToAdocResult {
+  blocks: JsonMlElement[];
+  pluginParts: PluginPartInit[];
 }
 
 interface TextMarks {
@@ -418,14 +424,15 @@ function isBlockBoundaryLine(line: string): boolean {
 
 type ListKind = "bullet" | "ordered" | "task";
 
-export function markdownToAdocBlocks(
+export function markdownToAdoc(
   markdown: string,
   options: MarkdownToAdocOptions = {},
-): JsonMlElement[] {
+): MarkdownToAdocResult {
   const generateUuid = options.generateUuid ?? (() => crypto.randomUUID());
   const normalized = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
   const blocks: JsonMlElement[] = [];
+  const pluginParts: PluginPartInit[] = [];
 
   let activeListKind: ListKind | undefined;
   let activeListId: string | undefined;
@@ -465,7 +472,8 @@ export function markdownToAdocBlocks(
       const fenceMarker = fenceOpen[1];
       const fenceChar = fenceMarker[0]!;
       const fenceLen = fenceMarker.length;
-      const syntax = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] || "plaintext";
+      const rawSyntax = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] || "";
+      const syntax = rawSyntax || "plaintext";
       const codeLines: string[] = [];
       i += 1;
 
@@ -480,12 +488,44 @@ export function markdownToAdocBlocks(
         i += 1;
       }
 
+      const code = codeLines.join("\n");
+      if (rawSyntax.toLowerCase() === "mermaid" && code.trim().length > 0) {
+        const blockUuid = generateUuid();
+        const partUuid = generateUuid();
+        blocks.push([
+          "card",
+          {
+            cardType: "hetu",
+            height: 28,
+            metadata: {
+              id: partUuid,
+              type: TEXT_DIAGRAM_PLUGIN_TYPE,
+            },
+            uuid: blockUuid,
+          },
+          [
+            "span",
+            { "data-type": "text" },
+            ["span", { "data-type": "leaf" }, ""],
+          ],
+        ]);
+        pluginParts.push({
+          partId: partUuid,
+          partType: TEXT_DIAGRAM_PLUGIN_TYPE,
+          data: {
+            type: "mermaid",
+            code,
+          },
+        });
+        continue;
+      }
+
       blocks.push([
         "code",
         {
           uuid: generateUuid(),
           syntax,
-          code: codeLines.join("\n"),
+          code,
         },
       ]);
       continue;
@@ -633,5 +673,12 @@ export function markdownToAdocBlocks(
     ]);
   }
 
-  return blocks;
+  return { blocks, pluginParts };
+}
+
+export function markdownToAdocBlocks(
+  markdown: string,
+  options: MarkdownToAdocOptions = {},
+): JsonMlElement[] {
+  return markdownToAdoc(markdown, options).blocks;
 }

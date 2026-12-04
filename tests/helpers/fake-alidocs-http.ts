@@ -90,6 +90,7 @@ export function buildAdocPackage(
     mainPartId?: string;
     partType?: string;
     sectPr?: Record<string, unknown>;
+    extraParts?: Record<string, Record<string, unknown>>;
   } = {},
 ): Record<string, unknown> {
   const mainPartId =
@@ -100,6 +101,7 @@ export function buildAdocPackage(
     type: "application/x-alidocs-package",
     main: mainPartId,
     parts: {
+      ...(options.extraParts ?? {}),
       [mainPartId]: {
         type: partType,
         data: {

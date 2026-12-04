@@ -9,8 +9,10 @@ import type {
 } from "../update-pipeline.js";
 import { toBlockPreview } from "../update-pipeline.js";
 import {
+  combineBodyAndPluginOperations,
   parseNonEmptyAdocMarkdown,
   verifyAddedBlocksInReadBack,
+  verifyPluginPartsInReadBack,
 } from "./shared.js";
 
 export interface AffectedOpaqueBlockSummary {
@@ -40,7 +42,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
   plan(context: UpdatePlanContext): UpdatePlan {
     const { nodeId, current, markdownContent, force, generateUuid } = context;
 
-    const { newNodes, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
@@ -65,11 +67,11 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       }));
     const affectsOpaqueBlocks = affectedOpaqueBlocks.length > 0;
 
-    const operations: CollabOperationEnvelope[] = [];
+    const bodyOperations: CollabOperationEnvelope[] = [];
 
     // 从后向前依次删除既有顶层子节点，避免前序删除导致后续索引漂移
     for (let i = rawChildren.length - 1; i >= 0; i -= 1) {
-      operations.push({
+      bodyOperations.push({
         targetId: current.document.mainPartId,
         targetType: current.document.rawContentType,
         value: {
@@ -85,7 +87,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
 
     // 从索引 0 起依次插入新文档块
     for (let i = 0; i < newNodes.length; i += 1) {
-      operations.push({
+      bodyOperations.push({
         targetId: current.document.mainPartId,
         targetType: current.document.rawContentType,
         value: {
@@ -98,6 +100,11 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
         version: 1,
       });
     }
+
+    const operations = combineBodyAndPluginOperations(
+      bodyOperations,
+      pluginParts,
+    );
 
     const existingPreviews = existingBlocks.map((blk) => toBlockPreview(blk));
 
@@ -177,6 +184,12 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
           exactPosition: true,
         });
         reasons.push(...addedCheck.reasons);
+        reasons.push(
+          ...verifyPluginPartsInReadBack({
+            readBackParts: readBack.document.parts,
+            expectedPluginParts: pluginParts,
+          }),
+        );
 
         return {
           ok:
