@@ -26,9 +26,10 @@ import {
  * 8. 写后自动纯 HTTP 回读校验，确认 revision 递增且写入内容真实落地，否则返回 WRITE_VERIFICATION_FAILED
  */
 
-export const VALID_UPDATE_MODES = ["append", "replace", "overwrite"] as const;
+export const VALID_UPDATE_MODES = ["append", "insert", "replace", "overwrite"] as const;
 
 export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
+export type InsertPosition = "before" | "after";
 
 export function isUpdateMode(value: string): value is UpdateMode {
   return (VALID_UPDATE_MODES as readonly string[]).includes(value);
@@ -86,9 +87,9 @@ export interface UpdatePlanContext {
   markdownContent: string;
   dryRun: boolean;
   force: boolean;
-  /** 供 #5 replace 模式使用的目标定位参数 */
   blockId?: string;
   match?: string;
+  position?: InsertPosition;
   generateUuid?: () => string;
 }
 
@@ -160,6 +161,7 @@ export interface ExecuteDocumentUpdateOptions {
   force: boolean;
   blockId?: string;
   match?: string;
+  position?: InsertPosition;
   httpClient: DingTalkHttpClient;
   adapterRegistry?: ContentAdapterRegistry;
   /** 可选：测试或调用方覆写模式处理器注册表；省略时通过命中的 ContentAdapter.planUpdate 调度 */
@@ -188,6 +190,7 @@ export async function executeDocumentUpdate(
     force,
     blockId,
     match,
+    position,
     httpClient,
     adapterRegistry,
     modeRegistry,
@@ -235,6 +238,7 @@ export async function executeDocumentUpdate(
     force,
     blockId,
     match,
+    position,
     generateUuid,
   };
 

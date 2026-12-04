@@ -28,6 +28,7 @@ metadata:
 | 读取单篇文字文档（`adoc`） | `dtdoc doc read <url\|nodeId> [--format markdown\|json] [--with-ids]` | 写前必加 `--with-ids` 获取 `revision` 与 `blockId`；需完整块元信息用 `--format json` |
 | 局部精准替换单个文档块（首选） | `dtdoc doc update <url\|nodeId> --mode replace (--block-id <id> \| --match <text>) (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes] [--force]` | `--block-id` 与 `--match` 二选一；仅改动目标块，其余文档块与保留块 100% 原样无损 |
 | 末尾追加新内容 | `dtdoc doc update <url\|nodeId> --mode append (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes] [--force]` | 仅在文档末尾新增文档块，不改动既有块与保留块 |
+| 在指定块之前或之后新增内容 | `dtdoc doc update <url\|nodeId> --mode insert (--block-id <id> \| --match <text>) --position <before\|after> (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes]` | `--position` 必填；用 `--block-id` 锚定保留块时无需 `--force` |
 | 整篇覆写文档（高风险，慎用） | `dtdoc doc update <url\|nodeId> --mode overwrite (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes] [--force]` | 仅当用户明确要求全文重写时使用；含保留块时默认拦截，须经确认后传 `--force --yes` |
 
 ## 安全写入流程
@@ -36,7 +37,7 @@ metadata:
 
 1. **会话确认（按需）**：首次操作或刚遇认证异常时执行 `dtdoc auth status`，确认 `ok: true` 且 `data.authenticated: true`。
 2. **先读定锚**：执行 `dtdoc doc read <url|nodeId> --with-ids`，记录 `nodeId`、权威 `data.revision`、目标 `blockId` 及 `data.hasOpaqueBlocks`（保留块以 `<!-- block:<blockId> type:<type> -->` 显式占位）。
-3. **最小变更选路**：单段/单节修改优先 `--mode replace`，新增内容优先 `--mode append`，仅全文重写需求才选 `--mode overwrite`。`--content` 与 `--content-file` 互斥，长文本优先 `--content-file` 或管道 `stdin`。
+3. **最小变更选路**：单段/单节修改优先 `--mode replace`，末尾新增用 `--mode append`，指定块前后新增用 `--mode insert`，仅全文重写需求才选 `--mode overwrite`。`--content` 与 `--content-file` 互斥，长文本优先 `--content-file` 或管道 `stdin`。
 4. **预览与确认门禁**：执行带 `--revision <rev> --dry-run` 的命令，检查 `targetBlocks`、`addedBlocks`、`removedBlocks` 与 `riskSummary`（特别是 `affectsOpaqueBlocks` 与 `affectedOpaqueBlocks`）。向用户展示变更摘要与风险，获得明确确认后再传 `--yes` 提交；禁止跳过确认直接试探写入。
 5. **写后核验**：检查提交返回 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 及 `data.verification.matchedBlockCount`；全部满足才可报告写入完成。
 

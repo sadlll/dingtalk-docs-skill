@@ -1,0 +1,152 @@
+import type { NormalizedBlock } from "../../adapters/types.js";
+import { CliError } from "../../cli/errors.js";
+
+type SingleBlockLocator =
+  | { kind: "blockId"; value: string }
+  | { kind: "match"; value: string };
+
+export function parseSingleBlockLocator(
+  mode: "insert" | "replace",
+  blockId: string | undefined,
+  match: string | undefined,
+): SingleBlockLocator {
+  const hasBlockId = blockId !== undefined;
+  const hasMatch = match !== undefined;
+
+  if (!hasBlockId && !hasMatch) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `${mode} 模式必须指定单个目标块定位方式：请传入 --block-id <id> 或 --match <text>（二选一）。`,
+    );
+  }
+  if (hasBlockId && hasMatch) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      "参数 --block-id 与 --match 不能同时传入，请仅指定其中一种目标块定位方式。",
+    );
+  }
+  if (hasBlockId) {
+    const trimmed = blockId.trim();
+    if (trimmed.length === 0) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "参数 --block-id 不能为空，请提供有效的块标识（uuid）。",
+      );
+    }
+    if (mode === "insert" && trimmed.includes(",")) {
+      throw new CliError("INVALID_ARGUMENT", "insert 模式仅允许指定一个块标识。");
+    }
+    return { kind: "blockId", value: trimmed };
+  }
+
+  const trimmedMatch = (match ?? "").trim();
+  if (trimmedMatch.length === 0) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      "参数 --match 不能为空，请提供非空的纯文本匹配内容。",
+    );
+  }
+  return { kind: "match", value: trimmedMatch };
+}
+
+function resolveTargetByBlockId(
+  blocks: readonly NormalizedBlock[],
+  blockId: string,
+  nodeId: string,
+): NormalizedBlock {
+  const found = blocks.find((blk) => blk.blockId === blockId);
+  if (!found) {
+    throw new CliError(
+      "TARGET_NOT_FOUND",
+      `未找到指定的目标文档块（blockId=${blockId}）。请先执行 dtdoc doc read --with-ids 确认最新块标识。`,
+      {
+        locator: "blockId",
+        blockId,
+        nodeId,
+      },
+    );
+  }
+  return found;
+}
+
+const TEXT_PREVIEW_MAX_LEN = 80;
+
+function buildTextPreview(text: string): string {
+  const normalized = text.replace(/\r?\n+/g, " ").trim();
+  if (normalized.length <= TEXT_PREVIEW_MAX_LEN) {
+    return normalized;
+  }
+  return `${normalized.slice(0, TEXT_PREVIEW_MAX_LEN)}...`;
+}
+
+function resolveTargetByMatch(
+  blocks: readonly NormalizedBlock[],
+  needle: string,
+  nodeId: string,
+): NormalizedBlock {
+  // --match 只检索可编辑文档块。
+  const editableMatches = blocks.filter(
+    (blk) => !blk.opaque && blk.text.includes(needle),
+  );
+
+  if (editableMatches.length === 0) {
+    const opaqueHits = blocks.filter(
+      (blk) => blk.opaque && blk.text.includes(needle),
+    );
+    const hint =
+      opaqueHits.length > 0
+        ? `（检测到 ${opaqueHits.length} 个保留块包含该文本，--match 默认跳过保留块，请使用 --block-id 指定块标识：${opaqueHits.map((b) => b.blockId).join(", ")}）`
+        : "请先执行 dtdoc doc read --with-ids 确认最新文档内容。";
+
+    throw new CliError(
+      "TARGET_NOT_FOUND",
+      `未在可编辑文档块中找到匹配文本 "${needle}" 的目标块。${hint}`,
+      {
+        locator: "match",
+        match: needle,
+        nodeId,
+        ...(opaqueHits.length > 0
+          ? {
+              skippedOpaqueCandidates: opaqueHits.map((blk) => ({
+                index: blk.index,
+                blockId: blk.blockId,
+                type: blk.type,
+              })),
+            }
+          : {}),
+      },
+    );
+  }
+
+  if (editableMatches.length > 1) {
+    const candidates = editableMatches.map((blk) => ({
+      index: blk.index,
+      blockId: blk.blockId,
+      type: blk.type,
+      textPreview: buildTextPreview(blk.text),
+    }));
+    throw new CliError(
+      "AMBIGUOUS_MATCH",
+      `文本 "${needle}" 命中了 ${editableMatches.length} 个文档块，无法唯一定位。请改用更精确的 --match 文本，或使用 --block-id 指定候选块之一：${candidates.map((c) => c.blockId).join(", ")}`,
+      {
+        locator: "match",
+        match: needle,
+        nodeId,
+        matchCount: editableMatches.length,
+        candidates,
+      },
+    );
+  }
+
+  return editableMatches[0]!;
+}
+
+export function resolveSingleBlockTarget(
+  blocks: readonly NormalizedBlock[],
+  locator: SingleBlockLocator,
+  nodeId: string,
+): NormalizedBlock {
+  return locator.kind === "blockId"
+    ? resolveTargetByBlockId(blocks, locator.value, nodeId)
+    : resolveTargetByMatch(blocks, locator.value, nodeId);
+}

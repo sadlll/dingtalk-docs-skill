@@ -16,11 +16,13 @@ import {
 } from "../config/runtime.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
+import { parseSingleBlockLocator } from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
   executeDocumentUpdate,
   isUpdateMode,
   VALID_UPDATE_MODES,
+  type InsertPosition,
   type UpdateMode,
 } from "../doc/update-pipeline.js";
 import { SecretRedactor } from "../security/redaction.js";
@@ -297,6 +299,7 @@ interface ParsedDocUpdateArgs {
   force: boolean;
   blockId?: string;
   match?: string;
+  position?: InsertPosition;
 }
 
 function parseRevisionArg(raw: string | undefined): number {
@@ -345,8 +348,9 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   let dryRun = false;
   let yes = false;
   let force = false;
-  let blockId: string | undefined;
+  const blockIds: string[] = [];
   let match: string | undefined;
+  let position: InsertPosition | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i] ?? "";
@@ -389,13 +393,22 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     }
     if (token === "--block-id" || token.startsWith("--block-id=")) {
       const parsed = readOptionValue(args, i, "--block-id");
-      blockId = parsed.value;
+      blockIds.push(parsed.value);
       i = parsed.nextIndex;
       continue;
     }
     if (token === "--match" || token.startsWith("--match=")) {
       const parsed = readOptionValue(args, i, "--match");
       match = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--position" || token.startsWith("--position=")) {
+      const parsed = readOptionValue(args, i, "--position");
+      if (parsed.value !== "before" && parsed.value !== "after") {
+        throw new CliError("INVALID_ARGUMENT", "参数 --position 必须为 before 或 after。");
+      }
+      position = parsed.value;
       i = parsed.nextIndex;
       continue;
     }
@@ -417,13 +430,13 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   if (!rawNodeRef) {
     throw new CliError(
       "INVALID_NODE_REF",
-      "缺少文档节点引用参数，用法：dtdoc doc update <url|nodeId> --mode <append|replace|overwrite> [--content <text> | --content-file <path>] [--revision <rev>] [--dry-run] [--yes] [--force]",
+      "缺少文档节点引用参数，用法：dtdoc doc update <url|nodeId> --mode <append|insert|replace|overwrite> [--content <text> | --content-file <path>] [--revision <rev>] [--dry-run] [--yes] [--force]",
     );
   }
   if (!mode) {
     throw new CliError(
       "INVALID_ARGUMENT",
-      "缺少必填参数 --mode（支持 append / replace / overwrite）。",
+      "缺少必填参数 --mode（支持 append / insert / replace / overwrite）。",
     );
   }
   if (!isUpdateMode(mode)) {
@@ -435,6 +448,21 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
         supportedModes: [...VALID_UPDATE_MODES],
       },
     );
+  }
+  const blockId = blockIds.at(-1);
+  if (mode === "insert") {
+    if (position === undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "insert 模式必须传入 --position <before|after>。",
+      );
+    }
+    if (blockIds.length > 1) {
+      throw new CliError("INVALID_ARGUMENT", "insert 模式仅允许传入一个 --block-id。");
+    }
+    parseSingleBlockLocator(mode, blockId, match);
+  } else if (position !== undefined) {
+    throw new CliError("INVALID_ARGUMENT", "参数 --position 仅适用于 insert 模式。");
   }
   if (content !== undefined && contentFile !== undefined) {
     throw new CliError(
@@ -454,6 +482,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     force,
     blockId,
     match,
+    position,
   };
 }
 
@@ -587,6 +616,13 @@ async function handleDocCommand(
       deps.stdin,
     );
 
+    if (parsedArgs.mode === "insert" && markdownContent.trim().length === 0) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "insert 模式的插入内容不能为空，请提供非空的 Markdown 内容。",
+      );
+    }
+
     const { httpClient } = createAuthenticatedHttpClient(context);
 
     const result = await executeDocumentUpdate({
@@ -599,6 +635,7 @@ async function handleDocCommand(
       force: parsedArgs.force,
       blockId: parsedArgs.blockId,
       match: parsedArgs.match,
+      position: parsedArgs.position,
       httpClient,
       adapterRegistry: deps.adapterRegistry,
       modeRegistry: deps.updateModeRegistry,
