@@ -109,6 +109,7 @@ export {
 export {
   appendUpdateModeHandler,
   createDefaultUpdateModeRegistry,
+  insertUpdateModeHandler,
   overwriteUpdateModeHandler,
   replaceUpdateModeHandler,
   UpdateModeRegistry,
@@ -124,6 +125,7 @@ export {
   type BlockPreview,
   type ExecuteDocumentUpdateOptions,
   type ExecuteDocumentUpdateResult,
+  type InsertPosition,
   type UpdateMode,
   type UpdateModeHandler,
   type UpdatePlan,
