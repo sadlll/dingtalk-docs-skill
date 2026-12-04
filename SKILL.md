@@ -1,6 +1,6 @@
 ---
 name: dingtalk-docs-skill
-description: 钉钉网页版文字文档（adoc）读写与安全更新：基于本机网页会话（无需企业开放平台授权），通过 dtdoc CLI 读取单篇文档节点、块级局部替换、末尾追加与整篇覆写。不含知识库空间/目录树、权限管理或表格/多维表/脑图/白板。
+description: 钉钉网页版文字文档（adoc）读写与安全更新。通过本机网页会话读取单篇文档，并用 dtdoc 末尾追加、定点插入、单块或区间替换、批量删除、整篇覆写。适用于已知文档节点。
 metadata:
   cli_version: ">=0.1.0"
   requires:
@@ -26,21 +26,23 @@ metadata:
 | 采集或刷新本机网页会话 | `dtdoc auth login [--timeout <ms>]` | 拉起本机 Chrome 扫码登录并落盘为 `0600` 会话文件；仅在需要人机扫码时提示用户执行 |
 | 清除本机网页会话 | `dtdoc auth logout` | 删除本地会话文件；若环境设置了 `DINGTALK_COOKIE`，会报告 `envFallbackActive: true` |
 | 读取单篇文字文档（`adoc`） | `dtdoc doc read <url\|nodeId> [--format markdown\|json] [--with-ids]` | 写前必加 `--with-ids` 获取 `revision` 与 `blockId`；需完整块元信息用 `--format json` |
-| 局部精准替换单个文档块（首选） | `dtdoc doc update <url\|nodeId> --mode replace (--block-id <id> \| --match <text>) (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes] [--force]` | `--block-id` 与 `--match` 二选一；仅改动目标块，其余文档块与保留块 100% 原样无损 |
-| 末尾追加新内容 | `dtdoc doc update <url\|nodeId> --mode append (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes] [--force]` | 仅在文档末尾新增文档块，不改动既有块与保留块 |
-| 在指定块之前或之后新增内容 | `dtdoc doc update <url\|nodeId> --mode insert (--block-id <id> \| --match <text>) --position <before\|after> (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes]` | `--position` 必填；用 `--block-id` 锚定保留块时无需 `--force` |
-| 删除指定文档块或清理空段落 | `dtdoc doc update <url\|nodeId> --mode delete (--block-id <id1,id2,...> \| --start-block-id <start> --end-block-id <end> \| --match <text>) [--revision <rev>] [--dry-run] [--yes] [--force]` | 支持重复传入 `--block-id`；至少保留一个顶层块；删除保留块须经确认后传 `--force --yes` |
-| 整篇覆写文档（高风险，慎用） | `dtdoc doc update <url\|nodeId> --mode overwrite (--content <md> \| --content-file <path> \| stdin) [--revision <rev>] [--dry-run] [--yes] [--force]` | 仅当用户明确要求全文重写时使用；含保留块时默认拦截，须经确认后传 `--force --yes` |
+| 末尾追加新内容 | `dtdoc doc update <url\|nodeId> --mode append <内容>` | 仅在末尾新增块。省略定位参数和 `--position` |
+| 在指定块之前或之后新增内容 | `dtdoc doc update <url\|nodeId> --mode insert (--block-id <id> \| --match <text>) --position <before\|after> <内容>` | `--position` 必填。用 `--block-id` 锚定保留块时无需 `--force` |
+| 替换单块或连续区间 | `dtdoc doc update <url\|nodeId> --mode replace (--block-id <id> \| --match <text> \| --start-block-id <start> --end-block-id <end>) <内容>` | 三种定位方式选一。区间包含两端，起点在终点之前或与终点相同 |
+| 删除指定块或清理空段落 | `dtdoc doc update <url\|nodeId> --mode delete (--block-id <id1,id2,...> \| --start-block-id <start> --end-block-id <end> \| --match <text>)` | 可重复传入 `--block-id`，每个 ID 须非空、不重复且存在。至少保留一个顶层块，省略内容和 `--position` |
+| 整篇覆写文档 | `dtdoc doc update <url\|nodeId> --mode overwrite <内容>` | 仅用于明确的全文重写。省略定位参数和 `--position` |
+
+各模式接受 `--revision <rev>`、`--dry-run`、`--yes` 和 `--force`。表中的 `<内容>` 须为非空 Markdown，通过 `--content <md>`、`--content-file <path>` 或标准输入三选一。只有 `delete` 拒绝内容参数并跳过标准输入。`--match` 仅在可编辑块中做文本子串匹配，须唯一命中。单块 `insert` 和 `replace` 只接受一个非空、不含逗号的 `--block-id`。
 
 ## 安全写入流程
 
-按顺序执行以下 5 步，每步满足完成条件后再进入下一步：
-
 1. **会话确认（按需）**：首次操作或刚遇认证异常时执行 `dtdoc auth status`，确认 `ok: true` 且 `data.authenticated: true`。
-2. **先读定锚**：执行 `dtdoc doc read <url|nodeId> --with-ids`，记录 `nodeId`、权威 `data.revision`、目标 `blockId` 及 `data.hasOpaqueBlocks`（保留块以 `<!-- block:<blockId> type:<type> -->` 显式占位）。
-3. **最小变更选路**：单段/单节修改优先 `--mode replace`，末尾新增用 `--mode append`，指定块前后新增用 `--mode insert`，仅全文重写需求才选 `--mode overwrite`。`--content` 与 `--content-file` 互斥，长文本优先 `--content-file` 或管道 `stdin`。
-4. **预览与确认门禁**：执行带 `--revision <rev> --dry-run` 的命令，检查 `targetBlocks`、`addedBlocks`、`removedBlocks` 与 `riskSummary`（特别是 `affectsOpaqueBlocks` 与 `affectedOpaqueBlocks`）。向用户展示变更摘要与风险，获得明确确认后再传 `--yes` 提交；禁止跳过确认直接试探写入。
-5. **写后核验**：检查提交返回 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 及 `data.verification.matchedBlockCount`；全部满足才可报告写入完成。
+2. **先读定锚**：执行 `dtdoc doc read <url|nodeId> --with-ids`，记录 `nodeId`、`data.revision` 和目标 `blockId`。空段落以 `<!-- block:<id> type:paragraph empty:true -->` 标示。保留块的 `opaqueSubtype`、`opaqueSummary` 可用于辨认卡片内容。
+3. **最小变更选路**：按 Golden Route 选择更新模式。多段合表或重构连续章节时，执行一次带 `--start-block-id <start> --end-block-id <end>` 的区间 `replace`。清理无关块与多余空段落时，用一次 `--mode delete --block-id id1,id2,...`。禁止以空白占位替换或整篇 `overwrite` 清行。
+4. **预览与确认**：先带最新的 `--revision <rev> --dry-run` 执行。预览通过 HTTP 读取，校验修订版本与目标，并显示需要授权移除的保留块。核对 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks`，以及 `riskSummary.affectedOpaqueBlocks`。删除特定保留块时，逐一向用户说明块 ID、子类型与摘要并获确认，再定点执行 `--mode delete --block-id <id> --revision <rev> --force --yes`。其他经确认的提交带 `--yes`，若 `replace` 或 `overwrite` 获准移除保留块则还须带 `--force`。
+5. **写后核验**：检查 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 及 `data.verification.readBackTransport: "http"`。核对回读匹配块数后报告写入完成。下次更新使用最新修订版本。
+
+`--force` 也会跳过写前 `--revision` 比对，WebSocket 提交仍检测并发冲突。获得保留块移除授权后，在使用 `--force` 提交前重新读取并核对目标和修订版本。若文档已变化，则重新预览变更。
 
 ## 富文本块语法与修订规范
 
@@ -53,7 +55,7 @@ metadata:
 | 简单高亮块（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | 支持块内多段落、列表、行内格式与公式，按语义映射底色；普通 `> ...` 保持标准引用；嵌套图片/复杂表格等保留元素时整块降级为保留块 |
 | 数学公式（行内 / 独立段） | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$`（单行或多行） | 自动跳过普通货币与孤立 `$`（如 `$100`、`\$`）；可在段落、简单表格单元格与简单高亮块中使用 |
 
-- **块级修订工作流**：修改已有表格、文本绘图、高亮块或含公式段落时，先执行 `dtdoc doc read <url|nodeId> --with-ids` 获取目标 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update --mode replace --block-id <id> --revision <rev>`（不提供单元格级或图内节点级子命令）。
+- **块级修订工作流**：修改已有表格、文本绘图、高亮块或含公式段落时，先执行 `dtdoc doc read <url|nodeId> --with-ids` 获取目标 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，按安全写入流程确认并提交。
 
 ## 标准错误码最短恢复路径
 
@@ -63,17 +65,17 @@ metadata:
 | `AUTH_EXPIRED` (3) | 网页会话已过期或被重定向至登录页 | 停止写入，引导用户重新执行 `dtdoc auth login`（或刷新 `DINGTALK_COOKIE`）后继续 |
 | `INVALID_NODE_REF` (2) | URL 或 `nodeId` 非法 | 要求用户提供 `https://alidocs.dingtalk.com/i/nodes/<nodeId>` 或合法 `nodeId`（4–128 位），不猜测链接 |
 | `UNSUPPORTED_CONTENT_TYPE` (5) | 目标文档节点不是文字文档（`adoc`） | 立即停止，向用户报告 `details` 中检测到的实际内容类型，说明超出当前支持范围 |
-| `TARGET_NOT_FOUND` (5) | `--block-id` 不存在或 `--match` 未命中可编辑块 | 重新 `dtdoc doc read --with-ids` 核对最新块清单；若 `details.skippedOpaqueCandidates` 有值，说明命中了保留块，需确认是否改用 `--block-id` |
+| `TARGET_NOT_FOUND` (5) | 目标块不存在或 `--match` 未命中可编辑块 | 重新 `dtdoc doc read <url\|nodeId> --with-ids` 核对最新块清单；若 `details.skippedOpaqueCandidates` 有值，说明命中了保留块，需确认是否改用 `--block-id` |
 | `AMBIGUOUS_MATCH` (5) | `--match` 命中多个文档块 | 禁止默认第一项；向用户展示 `details.candidates`（`blockId` 与 `textPreview`），改用更精确的 `--match` 或指定唯一 `--block-id` |
-| `REVISION_CONFLICT` (4) | 修订版本冲突（写前校验或 WS 并发提交冲突） | 重新 `dtdoc doc read --with-ids` 获取最新 `revision` 并比对差异；未经用户确认禁止加 `--force` 强覆盖 |
-| `OPAQUE_BLOCK_PROTECTED` (4) | 局部替换会移除保留块且未传 `--force` | 重新执行 `--dry-run`，向用户展示 `riskSummary.affectedOpaqueBlocks` 中的块标识、类型和摘要，获得明确授权后带 `--force --yes` 提交 |
-| `UNSUPPORTED_OVERWRITE_RISK` (4) | `overwrite` 命中含保留块的文档且未传 `--force` | 展示 `details.affectedOpaqueBlocks`，优先改为 `--mode replace` / `--mode append`；仅在用户明确授权删除保留块后传 `--force --yes` |
-| `CONFIRMATION_REQUIRED` (4) | 实际写入缺少 `--yes` | 先执行 `--dry-run` 向用户展示变更计划，获确认后再带 `--yes` 提交 |
-| `WRITE_VERIFICATION_FAILED` (6) | WS 提交后纯 HTTP 回读校验未通过 | **禁止自动重试写入**（防止重复追加）；立即执行 `dtdoc doc read --with-ids` 核查线上真实状态并向用户报告差异 |
-| `PROTOCOL_ERROR` (6) | 网络异常、WS 超时或协议响应异常 | 发生在读/预览阶段可重试一次；发生在写提交阶段必须先 `dtdoc doc read --with-ids` 确认是否已落地，禁止盲目重发写入 |
+| `REVISION_CONFLICT` (4) | 修订版本冲突（写前校验或 WS 并发提交冲突） | 重新 `dtdoc doc read <url\|nodeId> --with-ids` 获取最新 `revision`，核对目标并重新预览 |
+| `OPAQUE_BLOCK_PROTECTED` (4) | `replace` 或 `delete` 会移除保留块且未传 `--force` | 查看 `details.affectedOpaqueBlocks` 或预览的 `riskSummary.affectedOpaqueBlocks`。按安全写入流程逐一确认受影响的保留块，再带 `--force --yes` 提交 |
+| `UNSUPPORTED_OVERWRITE_RISK` (4) | `overwrite` 命中含保留块的文档且未传 `--force` | 按用户意图选择局部模式。确需整篇覆写时，展示 `details.affectedOpaqueBlocks` 并获得移除授权，再带 `--force --yes` 提交 |
+| `CONFIRMATION_REQUIRED` (4) | 通过写前检查后，实际写入缺少 `--yes` | 先执行 `--dry-run` 向用户展示变更计划，获确认后再带 `--yes` 提交 |
+| `WRITE_VERIFICATION_FAILED` (6) | WS 提交后纯 HTTP 回读校验未通过 | **禁止自动重试写入**（防止重复追加）；立即执行 `dtdoc doc read <url\|nodeId> --with-ids` 核查线上真实状态并向用户报告差异 |
+| `PROTOCOL_ERROR` (6) | 网络异常、WS 超时或协议响应异常 | 发生在读/预览阶段可重试一次；发生在写提交阶段必须先 `dtdoc doc read <url\|nodeId> --with-ids` 确认是否已落地，禁止盲目重发写入 |
 | `INVALID_ARGUMENT` (2) | 命令名或参数组合错误（空内容、互斥参数等） | 对照 Golden Route 修正参数后重试，不盲猜未声明 flag |
 
 ## 产品边界
 
 - **仅支持**：通过已知 URL 或 `nodeId` 操作单篇**已有**文字文档（`adoc`）文档节点（含标准文本块及简单表格、文本绘图、简单高亮块、公式四类无损富文本块；兼容知识库与个人文档空间）。
-- **不支持**：知识库空间枚举、目录树浏览/新建/复制/移动/删除文档节点、协作者权限与分享、评论/图片与附件上传、非 `adoc` 内容类型（电子表格 `axls`、多维表 `able`、脑图 `amind`、白板 `adraw`、演示文稿 `appt`），以及画布型流程图（`/lct`）、复杂合并/着色表格、分栏布局等保留块的写入编辑（读与局部替换时原样无损保留）。遇到越界请求直接说明能力边界并停止。
+- **不支持**：知识库空间枚举、目录树浏览/新建/复制/移动/删除文档节点、协作者权限与分享、评论/图片与附件上传、非 `adoc` 内容类型（电子表格 `axls`、多维表 `able`、脑图 `amind`、白板 `adraw`、演示文稿 `appt`），以及画布型流程图（`/lct`）、复杂合并/着色表格、分栏布局等保留块的写入编辑（可读取摘要并按上述流程定点删除）。遇到越界请求直接说明能力边界并停止。
