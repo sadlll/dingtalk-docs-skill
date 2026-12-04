@@ -16,7 +16,7 @@ import {
 } from "../config/runtime.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
-import { parseBlockRangeLocator, parseSingleBlockLocator } from "../doc/modes/target.js";
+import { parseBlockRangeLocator, parseDeleteLocator, parseSingleBlockLocator } from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
   executeDocumentUpdate,
@@ -298,6 +298,7 @@ interface ParsedDocUpdateArgs {
   yes: boolean;
   force: boolean;
   blockId?: string;
+  blockIds?: readonly string[];
   startBlockId?: string;
   endBlockId?: string;
   match?: string;
@@ -397,6 +398,9 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     }
     if (token === "--block-id" || token.startsWith("--block-id=")) {
       const parsed = readOptionValue(args, i, "--block-id");
+      if (token === "--block-id" && parsed.value.startsWith("--")) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --block-id 缺少取值。");
+      }
       blockIds.push(parsed.value);
       i = parsed.nextIndex;
       continue;
@@ -452,13 +456,13 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   if (!rawNodeRef) {
     throw new CliError(
       "INVALID_NODE_REF",
-      "缺少文档节点引用参数，用法：dtdoc doc update <url|nodeId> --mode <append|insert|replace|overwrite> [--content <text> | --content-file <path>] [--revision <rev>] [--dry-run] [--yes] [--force]",
+      `缺少文档节点引用参数，用法：dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [--content <text> | --content-file <path>] [--revision <rev>] [--dry-run] [--yes] [--force]`,
     );
   }
   if (!mode) {
     throw new CliError(
       "INVALID_ARGUMENT",
-      "缺少必填参数 --mode（支持 append / insert / replace / overwrite）。",
+      `缺少必填参数 --mode（支持 ${VALID_UPDATE_MODES.join(" / ")}）。`,
     );
   }
   if (!isUpdateMode(mode)) {
@@ -471,12 +475,17 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
       },
     );
   }
-  const blockId = blockIds.at(-1);
+  const blockId = blockIds[0];
   const hasRange = startBlockId !== undefined || endBlockId !== undefined;
-  if (hasRange && mode !== "replace") {
-    throw new CliError("INVALID_ARGUMENT", "区间定位参数仅适用于 replace 模式。");
+  if (hasRange && mode !== "replace" && mode !== "delete") {
+    throw new CliError("INVALID_ARGUMENT", "区间定位参数仅适用于 replace 与 delete 模式。");
   }
-  if (mode === "insert" || mode === "replace") {
+  if (mode === "delete") {
+    if (content !== undefined || contentFile !== undefined) {
+      throw new CliError("INVALID_ARGUMENT", "delete 模式不接受 --content 或 --content-file。");
+    }
+    parseDeleteLocator({ blockIds, startBlockId, endBlockId, match });
+  } else if (mode === "insert" || mode === "replace") {
     if (blockIds.length > 1) {
       throw new CliError("INVALID_ARGUMENT", `${mode} 模式仅允许传入一个 --block-id。`);
     }
@@ -512,7 +521,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     dryRun,
     yes,
     force,
-    blockId,
+    ...(mode === "delete" ? { blockIds } : { blockId }),
     startBlockId,
     endBlockId,
     match,
@@ -538,6 +547,9 @@ async function resolveUpdateMarkdownContent(
   parsedArgs: ParsedDocUpdateArgs,
   stdin: StdinInput | undefined,
 ): Promise<string> {
+  if (parsedArgs.mode === "delete") {
+    return "";
+  }
   if (parsedArgs.content !== undefined) {
     return parsedArgs.content;
   }
@@ -668,6 +680,7 @@ async function handleDocCommand(
       yes: parsedArgs.yes,
       force: parsedArgs.force,
       blockId: parsedArgs.blockId,
+      blockIds: parsedArgs.blockIds,
       startBlockId: parsedArgs.startBlockId,
       endBlockId: parsedArgs.endBlockId,
       match: parsedArgs.match,
