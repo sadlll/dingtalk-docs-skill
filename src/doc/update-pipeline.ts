@@ -10,6 +10,7 @@ import {
   readDocumentNode,
   type ReadDocumentNodeResult,
 } from "./http-reader.js";
+import type { AffectedOpaqueBlockSummary } from "./modes/opaque-risk.js";
 
 /**
  * 共享文档安全写入管线：
@@ -47,7 +48,9 @@ export interface BlockPreview {
 export interface UpdateRiskSummary {
   level: "low" | "medium" | "high";
   affectsOpaqueBlocks: boolean;
-  affectedOpaqueBlocks: Array<{ blockId: string; type: string }>;
+  affectedOpaqueBlocks: Array<
+    Pick<AffectedOpaqueBlockSummary, "blockId" | "type"> & Partial<AffectedOpaqueBlockSummary>
+  >;
   summary: string;
 }
 
@@ -88,6 +91,8 @@ export interface UpdatePlanContext {
   dryRun: boolean;
   force: boolean;
   blockId?: string;
+  startBlockId?: string;
+  endBlockId?: string;
   match?: string;
   position?: InsertPosition;
   generateUuid?: () => string;
@@ -160,6 +165,8 @@ export interface ExecuteDocumentUpdateOptions {
   yes: boolean;
   force: boolean;
   blockId?: string;
+  startBlockId?: string;
+  endBlockId?: string;
   match?: string;
   position?: InsertPosition;
   httpClient: DingTalkHttpClient;
@@ -189,6 +196,8 @@ export async function executeDocumentUpdate(
     yes,
     force,
     blockId,
+    startBlockId,
+    endBlockId,
     match,
     position,
     httpClient,
@@ -237,6 +246,8 @@ export async function executeDocumentUpdate(
     dryRun,
     force,
     blockId,
+    startBlockId,
+    endBlockId,
     match,
     position,
     generateUuid,
@@ -264,6 +275,13 @@ export async function executeDocumentUpdate(
     );
   }
 
+  const planBlocks = {
+    targetBlocks: plan.targetBlocks,
+    addedBlocks: plan.addedBlocks,
+    ...(plan.removedBlocks ? { removedBlocks: plan.removedBlocks } : {}),
+    ...(plan.removedBlocks?.length ? { removedBlockCount: plan.removedBlocks.length } : {}),
+  };
+
   // 4. --dry-run 预览：返回完整变更计划，零 WS 建连、零远端变更
   if (dryRun) {
     return {
@@ -277,9 +295,7 @@ export async function executeDocumentUpdate(
         ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         forced: force,
         currentBlockCount: current.document.blocks.length,
-        targetBlocks: plan.targetBlocks,
-        addedBlocks: plan.addedBlocks,
-        ...(plan.removedBlocks ? { removedBlocks: plan.removedBlocks } : {}),
+        ...planBlocks,
         operationCount: plan.operations.length,
         riskSummary: plan.riskSummary,
         ...(plan.extraData ?? {}),
@@ -302,6 +318,7 @@ export async function executeDocumentUpdate(
         nodeId,
         baseRevision: current.revision,
         addedBlockCount: plan.addedBlocks.length,
+        ...planBlocks,
         operationCount: plan.operations.length,
         riskSummary: plan.riskSummary,
       },
@@ -381,9 +398,7 @@ export async function executeDocumentUpdate(
         checkedBlockIds: modeVerification.checkedBlockIds,
         matchedBlockCount: modeVerification.matchedBlockCount,
       },
-      targetBlocks: plan.targetBlocks,
-      addedBlocks: plan.addedBlocks,
-      ...(plan.removedBlocks ? { removedBlocks: plan.removedBlocks } : {}),
+      ...planBlocks,
       operationCount: plan.operations.length,
       riskSummary: plan.riskSummary,
       ...(plan.extraData ?? {}),

@@ -5,6 +5,37 @@ type SingleBlockLocator =
   | { kind: "blockId"; value: string }
   | { kind: "match"; value: string };
 
+export interface BlockRangeLocator {
+  kind: "range";
+  startBlockId: string;
+  endBlockId: string;
+}
+
+export function parseBlockRangeLocator({
+  startBlockId,
+  endBlockId,
+  blockId,
+  match,
+}: {
+  startBlockId?: string;
+  endBlockId?: string;
+  blockId?: string;
+  match?: string;
+}): BlockRangeLocator | undefined {
+  if (startBlockId === undefined && endBlockId === undefined) {
+    return undefined;
+  }
+  const start = startBlockId?.trim();
+  const end = endBlockId?.trim();
+  if (!start || !end) {
+    throw new CliError("INVALID_ARGUMENT", "参数 --start-block-id 与 --end-block-id 必须成对传入，且均不能为空。");
+  }
+  if (blockId !== undefined || match !== undefined) {
+    throw new CliError("INVALID_ARGUMENT", "区间定位参数不能与 --block-id 或 --match 同时传入。");
+  }
+  return { kind: "range", startBlockId: start, endBlockId: end };
+}
+
 export function parseSingleBlockLocator(
   mode: "insert" | "replace",
   blockId: string | undefined,
@@ -33,8 +64,8 @@ export function parseSingleBlockLocator(
         "参数 --block-id 不能为空，请提供有效的块标识（uuid）。",
       );
     }
-    if (mode === "insert" && trimmed.includes(",")) {
-      throw new CliError("INVALID_ARGUMENT", "insert 模式仅允许指定一个块标识。");
+    if (trimmed.includes(",")) {
+      throw new CliError("INVALID_ARGUMENT", `${mode} 模式仅允许指定一个块标识。`);
     }
     return { kind: "blockId", value: trimmed };
   }
@@ -149,4 +180,22 @@ export function resolveSingleBlockTarget(
   return locator.kind === "blockId"
     ? resolveTargetByBlockId(blocks, locator.value, nodeId)
     : resolveTargetByMatch(blocks, locator.value, nodeId);
+}
+
+export function resolveBlockRange(
+  blocks: readonly NormalizedBlock[],
+  locator: BlockRangeLocator,
+  nodeId: string,
+): NormalizedBlock[] {
+  const { startBlockId, endBlockId } = locator;
+  const start = resolveTargetByBlockId(blocks, startBlockId, nodeId);
+  const end = resolveTargetByBlockId(blocks, endBlockId, nodeId);
+  if (start.index > end.index) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      "目标区间的起点块位于终点块之后，请按文档顺序指定起止块。",
+      { locator: "range", startBlockId, endBlockId, startIndex: start.index, endIndex: end.index },
+    );
+  }
+  return blocks.filter((block) => block.index >= start.index && block.index <= end.index);
 }

@@ -65,6 +65,7 @@ metadata:
 | `TARGET_NOT_FOUND` (5) | `--block-id` 不存在或 `--match` 未命中可编辑块 | 重新 `dtdoc doc read --with-ids` 核对最新块清单；若 `details.skippedOpaqueCandidates` 有值，说明命中了保留块，需确认是否改用 `--block-id` |
 | `AMBIGUOUS_MATCH` (5) | `--match` 命中多个文档块 | 禁止默认第一项；向用户展示 `details.candidates`（`blockId` 与 `textPreview`），改用更精确的 `--match` 或指定唯一 `--block-id` |
 | `REVISION_CONFLICT` (4) | 修订版本冲突（写前校验或 WS 并发提交冲突） | 重新 `dtdoc doc read --with-ids` 获取最新 `revision` 并比对差异；未经用户确认禁止加 `--force` 强覆盖 |
+| `OPAQUE_BLOCK_PROTECTED` (4) | 局部替换会移除保留块且未传 `--force` | 重新执行 `--dry-run`，向用户展示 `riskSummary.affectedOpaqueBlocks` 中的块标识、类型和摘要，获得明确授权后带 `--force --yes` 提交 |
 | `UNSUPPORTED_OVERWRITE_RISK` (4) | `overwrite` 命中含保留块的文档且未传 `--force` | 展示 `details.affectedOpaqueBlocks`，优先改为 `--mode replace` / `--mode append`；仅在用户明确授权删除保留块后传 `--force --yes` |
 | `CONFIRMATION_REQUIRED` (4) | 实际写入缺少 `--yes` | 先执行 `--dry-run` 向用户展示变更计划，获确认后再带 `--yes` 提交 |
 | `WRITE_VERIFICATION_FAILED` (6) | WS 提交后纯 HTTP 回读校验未通过 | **禁止自动重试写入**（防止重复追加）；立即执行 `dtdoc doc read --with-ids` 核查线上真实状态并向用户报告差异 |
