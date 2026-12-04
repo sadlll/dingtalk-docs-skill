@@ -1018,4 +1018,138 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
       errorCode: "WRITE_VERIFICATION_FAILED",
     });
   });
+
+  it("组合读写：简单表格单元格与简单高亮块内的行内/独立公式双向无损往返，且缺失公式 part 时整块安全降级为保留块", async () => {
+    const server = await startFakeAlidocsServer();
+    activeServers.push(server);
+
+    const nodeId = "nodeFormulaComposeTableCallout001";
+    server.setDocument({
+      nodeId,
+      title: "表格与高亮块内公式组合测试",
+      baseVersion: 2,
+      packageContent: buildAdocPackage([
+        [
+          "h1",
+          { uuid: "blk-h1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "综合验证"]],
+        ],
+      ]),
+    });
+
+    const env = createTestEnv(server);
+    const composedMarkdown = [
+      "| 物理量 | 表达式 |",
+      "| --- | --- |",
+      "| 质能方程 | $E = mc^2$ |",
+      "| 欧拉恒等式 | $e^{i\\pi} + 1 = 0$ |",
+      "",
+      "> [!NOTE]",
+      "> 关键结论：勾股定理 $a^2 + b^2 = c^2$",
+      ">",
+      "> $$\\int_0^1 x \\, dx = \\frac{1}{2}$$",
+    ].join("\n");
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        composedMarkdown,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    expect(writeParsed).toMatchObject({
+      ok: true,
+      command: "doc.update",
+      nodeId,
+      data: {
+        mode: "append",
+        applied: true,
+        verified: true,
+        operationCount: 6, // 2 body blocks (table + callout) + 4 formula init_we_plugin
+      },
+    });
+
+    const readRes = await runCli(["doc", "read", nodeId, "--format", "markdown"], {
+      env,
+    });
+    expect(readRes.exitCode).toBe(0);
+    const readParsed = JSON.parse(readRes.stdout);
+    expect(readParsed.data.opaqueBlockCount).toBe(0);
+    expect(readParsed.data.markdown).toBe(
+      [
+        "# 综合验证",
+        "| 物理量 | 表达式 |\n| --- | --- |\n| 质能方程 | $E = mc^2$ |\n| 欧拉恒等式 | $e^{i\\pi} + 1 = 0$ |",
+        "> [!NOTE]\n> 关键结论：勾股定理 $a^2 + b^2 = c^2$\n>\n> $$\\int_0^1 x \\, dx = \\frac{1}{2}$$",
+      ].join("\n\n"),
+    );
+
+    // 验证表格或高亮块内含缺失 part 的公式标签时，安全降级为保留块
+    const brokenNodeId = "nodeFormulaComposeBroken002";
+    server.setDocument({
+      nodeId: brokenNodeId,
+      title: "损坏公式降级测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "table",
+          { uuid: "blk-broken-table", colsWidth: [180, 240] },
+          [
+            "tr",
+            { uuid: "tr-1" },
+            [
+              "tc",
+              { uuid: "tc-1" },
+              [
+                "p",
+                { uuid: "p-1" },
+                ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "列1"]],
+              ],
+            ],
+            [
+              "tc",
+              { uuid: "tc-2" },
+              [
+                "p",
+                { uuid: "p-2" },
+                buildFormulaTag("tag-missing-in-table", "part-missing-table"),
+              ],
+            ],
+          ],
+        ],
+        [
+          "container",
+          {
+            uuid: "blk-broken-callout",
+            subType: "colorBlocks",
+            metadata: { bgcolor: "rgba(22, 119, 255, 0.08)" },
+          },
+          [
+            "p",
+            { uuid: "p-callout" },
+            buildFormulaTag("tag-missing-in-callout", "part-missing-callout"),
+          ],
+        ],
+      ]),
+    });
+
+    const brokenReadRes = await runCli(
+      ["doc", "read", brokenNodeId, "--format", "markdown", "--with-ids"],
+      { env },
+    );
+    expect(brokenReadRes.exitCode).toBe(0);
+    const brokenParsed = JSON.parse(brokenReadRes.stdout);
+    expect(brokenParsed.data.opaqueBlockCount).toBe(2);
+    expect(brokenParsed.data.blocks).toMatchObject([
+      { blockId: "blk-broken-table", type: "table", opaque: true },
+      { blockId: "blk-broken-callout", type: "callout", opaque: true },
+    ]);
+  });
 });
