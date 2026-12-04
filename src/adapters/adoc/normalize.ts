@@ -25,6 +25,7 @@ import {
   wrapFencedCodeBlock,
   type OpaqueDetection,
 } from "./jsonml.js";
+import { describeOpaqueBlock } from "./opaque-summary.js";
 import {
   FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
@@ -339,11 +340,19 @@ export function renderAdocMarkdown(
 
   if (withIds) {
     return blocks
-      .map((block) =>
-        block.opaque
-          ? formatOpaquePlaceholder(block.blockId, block.type)
-          : `${formatOpaquePlaceholder(block.blockId, block.type)}\n${block.markdown}`,
-      )
+      .map((block) => {
+        if (block.opaque) {
+          return formatOpaquePlaceholder(block.blockId, block.type, block);
+        }
+        if (
+          block.type === "paragraph" &&
+          block.text === "" &&
+          block.markdown === ""
+        ) {
+          return `<!-- block:${block.blockId} type:paragraph empty:true -->`;
+        }
+        return `${formatOpaquePlaceholder(block.blockId, block.type)}\n${block.markdown}`;
+      })
       .join("\n\n");
   }
 
@@ -351,7 +360,7 @@ export function renderAdocMarkdown(
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i]!;
     const rendered = block.opaque
-      ? formatOpaquePlaceholder(block.blockId, block.type)
+      ? formatOpaquePlaceholder(block.blockId, block.type, block)
       : block.markdown;
 
     if (i === 0) {
@@ -379,21 +388,27 @@ interface BlockNormalizeContext {
 function buildOpaqueBlock(
   index: number,
   blockId: string,
-  tag: string,
-  type: string,
-  reason: string,
+  detection: OpaqueDetection,
   text: string,
   raw: JsonMlElement,
+  parts: BlockNormalizeContext["parts"],
 ): NormalizedBlock {
+  const { type, reason } = detection;
+  const metadata = describeOpaqueBlock(
+    { raw, type, text, opaqueReason: reason },
+    parts,
+    (children) => extractPlainText(children, parts),
+  );
   return {
     index,
     blockId,
     uuid: blockId,
-    tag,
+    tag: raw[0],
     type,
     opaque: true,
     opaqueReason: reason,
-    markdown: formatOpaquePlaceholder(blockId, type),
+    ...metadata,
+    markdown: formatOpaquePlaceholder(blockId, type, metadata),
     text,
     raw,
   };
@@ -419,11 +434,10 @@ function normalizeSingleBlock(
       return buildOpaqueBlock(
         index,
         rawUuid,
-        tag,
-        opaqueHit.type,
-        opaqueHit.reason,
+        opaqueHit,
         extractPlainText(children, context.parts),
         child,
+        context.parts,
       );
     }
 
@@ -453,11 +467,10 @@ function normalizeSingleBlock(
       return buildOpaqueBlock(
         index,
         rawUuid,
-        tag,
-        opaqueHit.type,
-        opaqueHit.reason,
+        opaqueHit,
         extractPlainText(children, context.parts),
         child,
+        context.parts,
       );
     }
 
@@ -570,11 +583,10 @@ function normalizeSingleBlock(
       return buildOpaqueBlock(
         index,
         rawUuid,
-        tag,
-        "comment",
-        "comment_anchor",
+        { type: "comment", reason: "comment_anchor" },
         codeText,
         child,
+        context.parts,
       );
     }
     const syntax = typeof attrs.syntax === "string" ? attrs.syntax.trim() : "";
@@ -634,11 +646,10 @@ function normalizeSingleBlock(
         return buildOpaqueBlock(
           index,
           rawUuid,
-          tag,
-          diagramResult.type,
-          diagramResult.reason,
+          diagramResult,
           extractPlainText(children),
           child,
+          context.parts,
         );
       }
       return {
@@ -669,11 +680,10 @@ function normalizeSingleBlock(
         return buildOpaqueBlock(
           index,
           rawUuid,
-          tag,
-          calloutResult.type,
-          calloutResult.reason,
+          calloutResult,
           extractPlainText(children),
           child,
+          context.parts,
         );
       }
       return {
@@ -694,11 +704,10 @@ function normalizeSingleBlock(
   return buildOpaqueBlock(
     index,
     rawUuid,
-    tag,
-    opaqueClass.type,
-    opaqueClass.reason,
+    opaqueClass,
     extractPlainText(children, context.parts),
     child,
+    context.parts,
   );
 }
 

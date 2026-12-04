@@ -586,6 +586,8 @@ async function handleDocCommand(
           type: block.type,
           opaque: block.opaque,
           ...(block.opaqueReason ? { opaqueReason: block.opaqueReason } : {}),
+          ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
+          ...(block.opaqueSummary ? { opaqueSummary: block.opaqueSummary } : {}),
           text: block.text,
           markdown: block.markdown,
         }));

@@ -734,25 +734,23 @@ describe("dtdoc doc read 纯 HTTP 文字文档读取", () => {
     expect(mdData.blockCount).toBe(15);
     expect(mdData.opaqueBlockCount).toBe(14);
     expect(mdData.hasOpaqueBlocks).toBe(true);
-    expect(mdData.markdown).toBe(
-      [
-        "普通开头段落",
-        "<!-- block:b-table type:table -->",
-        "<!-- block:b-cols type:columns -->",
-        "<!-- block:b-callout type:callout -->",
-        "<!-- block:b-card type:card -->",
-        "<!-- block:b-embed type:embed -->",
-        "<!-- block:b-video type:onlineVideo -->",
-        "<!-- block:b-toc type:toc -->",
-        "<!-- block:b-ref type:refblock -->",
-        "<!-- block:b-cj type:cangjie-voidblock -->",
-        "<!-- block:b-img-p type:img -->",
-        "<!-- block:b-mention-p type:mention -->",
-        "<!-- block:b-formula-p type:formula -->",
-        "<!-- block:b-comment-p type:comment -->",
-        "<!-- block:b-unknown type:futureWidget -->",
-      ].join("\n\n"),
-    );
+    const opaquePlaceholders = [
+      '<!-- block:b-table type:table subtype:complex_table summary:"1行×1列，含复杂样式、结构或内容 · 首行：单元格" -->',
+      '<!-- block:b-cols type:columns subtype:columns summary:"分栏布局" -->',
+      "<!-- block:b-callout type:callout -->",
+      '<!-- block:b-card type:card subtype:whiteboard -->',
+      '<!-- block:b-embed type:embed subtype:attachment summary:"spec.pdf" -->',
+      '<!-- block:b-video type:onlineVideo subtype:video summary:"example.com/demo.mp4" -->',
+      "<!-- block:b-toc type:toc -->",
+      "<!-- block:b-ref type:refblock -->",
+      "<!-- block:b-cj type:cangjie-voidblock -->",
+      '<!-- block:b-img-p type:img subtype:image summary:"example.com/a.png" -->',
+      "<!-- block:b-mention-p type:mention -->",
+      "<!-- block:b-formula-p type:formula -->",
+      '<!-- block:b-comment-p type:comment subtype:comment_anchored summary:"含评论锚点 · 挂载了评论的段落" -->',
+      "<!-- block:b-unknown type:futureWidget -->",
+    ];
+    expect(mdData.markdown).toBe(["普通开头段落", ...opaquePlaceholders].join("\n\n"));
 
     // 2. JSON 输出：每个保留块均显式标记 opaque: true 与 opaqueReason，且保留完整 raw JSONML
     const jsonRes = await runCli(["doc", "read", nodeId, "--format", "json"], {
@@ -767,10 +765,10 @@ describe("dtdoc doc read 纯 HTTP 文字文档读取", () => {
     });
     const opaqueBlocks = jsonData.blocks.slice(1);
     expect(opaqueBlocks).toHaveLength(14);
-    for (const blk of opaqueBlocks) {
+    for (const [index, blk] of opaqueBlocks.entries()) {
       expect(blk.opaque).toBe(true);
       expect(typeof blk.opaqueReason).toBe("string");
-      expect(blk.markdown).toBe(`<!-- block:${blk.blockId} type:${blk.type} -->`);
+      expect(blk.markdown).toBe(opaquePlaceholders[index]);
       expect(Array.isArray(blk.raw)).toBe(true);
     }
   });
@@ -1094,7 +1092,7 @@ describe("dtdoc doc read 纯 HTTP 文字文档读取", () => {
       type: "footnote",
       opaque: true,
       opaqueReason: "footnote_ref",
-      markdown: "<!-- block:b-inline-ref-p type:footnote -->",
+      markdown: '<!-- block:b-inline-ref-p type:footnote subtype:footnote_anchored summary:"含脚注引用 · 正文带脚注[1]" -->',
     });
   });
 });
