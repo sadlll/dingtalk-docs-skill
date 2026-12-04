@@ -19,16 +19,20 @@ export interface MarkdownToAdocResult {
   pluginParts: PluginPartInit[];
 }
 
-interface TextMarks {
+export interface TextMarks {
   bold?: true;
   italic?: true;
   strike?: true;
 }
 
+export interface ParseMarkdownInlinesOptions {
+  defaultMarks?: TextMarks;
+}
+
 type InlineToken =
   | { kind: "leaf"; text: string; marks: TextMarks }
   | { kind: "inlineCode"; code: string }
-  | { kind: "link"; href: string; label: string }
+  | { kind: "link"; href: string; label: string; marks: TextMarks }
   | { kind: "br" };
 
 function hasAnyMark(marks: TextMarks): boolean {
@@ -101,7 +105,7 @@ function tokensToJsonMlInlines(tokens: InlineToken[]): JsonMlElement[] {
     }
 
     if (token.kind === "link") {
-      const labelTokens = tokenizeInline(token.label, {});
+      const labelTokens = tokenizeInline(token.label, token.marks);
       const isPlainLabel =
         labelTokens.length === 1 &&
         labelTokens[0]?.kind === "leaf" &&
@@ -281,6 +285,7 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
           kind: "link",
           href: parsedLink.href,
           label: parsedLink.label,
+          marks: { ...activeMarks },
         });
         i = parsedLink.end;
         continue;
@@ -378,14 +383,18 @@ function tokenizeInline(input: string, activeMarks: TextMarks): InlineToken[] {
   return tokens;
 }
 
-export function parseMarkdownInlines(text: string): JsonMlElement[] {
+export function parseMarkdownInlines(
+  text: string,
+  options: ParseMarkdownInlinesOptions = {},
+): JsonMlElement[] {
+  const defaultMarks = options.defaultMarks ?? {};
   const lines = text.split("\n");
   const allTokens: InlineToken[] = [];
   for (let idx = 0; idx < lines.length; idx += 1) {
     if (idx > 0) {
       allTokens.push({ kind: "br" });
     }
-    allTokens.push(...tokenizeInline(lines[idx] ?? "", {}));
+    allTokens.push(...tokenizeInline(lines[idx] ?? "", defaultMarks));
   }
   return tokensToJsonMlInlines(allTokens);
 }
@@ -405,6 +414,220 @@ const BLOCKQUOTE_RE = /^>\s?(.*)$/;
 const TASK_LIST_RE = /^([ \t]*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
 const BULLET_LIST_RE = /^([ \t]*)[-*+]\s+(.*)$/;
 const ORDERED_LIST_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
+const GFM_TABLE_SEP_CELL_RE = /^:?-{1,}:?$/;
+const CELL_BR_RE = /^<br\s*\/?>/i;
+
+function isEscapedAt(text: string, index: number): boolean {
+  let backslashes = 0;
+  let k = index - 1;
+  while (k >= 0 && text[k] === "\\") {
+    backslashes += 1;
+    k -= 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function hasUnescapedPipe(line: string): boolean {
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === "|" && !isEscapedAt(line, i)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function splitTableRowCells(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) {
+    trimmed = trimmed.slice(1);
+  }
+  if (
+    trimmed.length > 0 &&
+    trimmed.endsWith("|") &&
+    !isEscapedAt(trimmed, trimmed.length - 1)
+  ) {
+    trimmed = trimmed.slice(0, -1);
+  }
+
+  const cells: string[] = [];
+  let current = "";
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] === "|" && !isEscapedAt(trimmed, i)) {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += trimmed[i]!;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseGfmTableSeparatorRow(line: string): number | undefined {
+  if (!hasUnescapedPipe(line)) {
+    return undefined;
+  }
+  const cells = splitTableRowCells(line);
+  if (cells.length === 0) {
+    return undefined;
+  }
+  for (const cell of cells) {
+    if (!GFM_TABLE_SEP_CELL_RE.test(cell)) {
+      return undefined;
+    }
+  }
+  return cells.length;
+}
+
+function isTableStartAt(lines: readonly string[], index: number): boolean {
+  if (index + 1 >= lines.length) {
+    return false;
+  }
+  const headerLine = lines[index] ?? "";
+  const separatorLine = lines[index + 1] ?? "";
+  if (!hasUnescapedPipe(headerLine)) {
+    return false;
+  }
+  const sepCols = parseGfmTableSeparatorRow(separatorLine);
+  if (sepCols === undefined) {
+    return false;
+  }
+  const headerCells = splitTableRowCells(headerLine);
+  return headerCells.length === sepCols;
+}
+
+function preprocessTableCellMarkdown(rawCell: string): string {
+  let out = "";
+  let i = 0;
+
+  while (i < rawCell.length) {
+    const ch = rawCell[i]!;
+
+    // 保留行内代码内的字面 <br>，按 GFM 4.10 将代码内的 \| 还原为 |
+    if (ch === "`") {
+      let tickCount = 1;
+      while (rawCell[i + tickCount] === "`") {
+        tickCount += 1;
+      }
+      const fence = "`".repeat(tickCount);
+      const closeIdx = rawCell.indexOf(fence, i + tickCount);
+      if (closeIdx !== -1) {
+        const inner = rawCell
+          .slice(i + tickCount, closeIdx)
+          .replace(/\\\|/g, "|");
+        out += `${fence}${inner}${fence}`;
+        i = closeIdx + tickCount;
+        continue;
+      }
+      out += fence;
+      i += tickCount;
+      continue;
+    }
+
+    // 保留反斜杠转义交由共享行内解析器处理（如 \|、\*、\\）
+    if (ch === "\\" && i + 1 < rawCell.length) {
+      out += rawCell.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+
+    if (ch === "<") {
+      const brMatch = CELL_BR_RE.exec(rawCell.slice(i));
+      if (brMatch?.[0]) {
+        out += "\n";
+        i += brMatch[0].length;
+        continue;
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+function measureVisibleDisplayUnits(preprocessedCell: string): number {
+  const simplified = preprocessedCell
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")
+    .replace(/(\*\*\*|\*\*|__|~~|`)/g, "");
+
+  let maxUnits = 0;
+  for (const line of simplified.split("\n")) {
+    let units = 0;
+    for (const ch of line) {
+      const code = ch.codePointAt(0) ?? 0;
+      units += code > 0xff ? 2 : 1;
+    }
+    if (units > maxUnits) {
+      maxUnits = units;
+    }
+  }
+  return maxUnits;
+}
+
+function estimateTableColsWidth(rows: readonly (readonly string[])[]): number[] {
+  const colCount = rows[0]?.length ?? 0;
+  if (colCount === 0) {
+    return [];
+  }
+
+  const rawWidths: number[] = [];
+  for (let col = 0; col < colCount; col += 1) {
+    let maxUnits = 6;
+    for (const row of rows) {
+      const cell = row[col] ?? "";
+      const units = measureVisibleDisplayUnits(cell);
+      if (units > maxUnits) {
+        maxUnits = units;
+      }
+    }
+    rawWidths.push(Math.max(100, Math.min(480, Math.round(maxUnits * 10 + 48))));
+  }
+
+  if (colCount === 1) {
+    return [Math.max(180, Math.min(660, rawWidths[0]!))];
+  }
+
+  const maxTotalWidth = 720;
+  const totalRaw = rawWidths.reduce((sum, w) => sum + w, 0);
+  if (totalRaw <= maxTotalWidth) {
+    return rawWidths;
+  }
+
+  const minColWidth = 80;
+  return rawWidths.map((w) =>
+    Math.max(minColWidth, Math.round((w / totalRaw) * maxTotalWidth)),
+  );
+}
+
+function buildSimpleTableBlock(
+  rawRows: readonly (readonly string[])[],
+  generateUuid: () => string,
+): JsonMlElement {
+  const preprocessedRows = rawRows.map((row) =>
+    row.map((cell) => preprocessTableCellMarkdown(cell)),
+  );
+  const colsWidth = estimateTableColsWidth(preprocessedRows);
+
+  const trNodes: JsonMlElement[] = preprocessedRows.map((row, rowIdx) => {
+    const tcNodes: JsonMlElement[] = row.map((cellText) => {
+      const inlines = parseMarkdownInlines(
+        cellText,
+        rowIdx === 0 ? { defaultMarks: { bold: true } } : undefined,
+      );
+      return [
+        "tc",
+        { uuid: generateUuid() },
+        ["p", { uuid: generateUuid() }, ...inlines],
+      ];
+    });
+    return ["tr", { uuid: generateUuid() }, ...tcNodes];
+  });
+
+  return ["table", { uuid: generateUuid(), colsWidth }, ...trNodes];
+}
 
 function isBlockBoundaryLine(line: string): boolean {
   const trimmed = line.trim();
@@ -653,13 +876,43 @@ export function markdownToAdoc(
       continue;
     }
 
-    // 8. 普通段落（合并连续非边界行）
+    // 8. GFM 简单表格（表头行 + 分隔行 + 数据行）
+    if (isTableStartAt(lines, i)) {
+      resetListContext();
+      const headerCells = splitTableRowCells(line);
+      const colCount = headerCells.length;
+      const tableRows: string[][] = [headerCells];
+      i += 2;
+
+      while (i < lines.length) {
+        const nextLine = lines[i] ?? "";
+        if (
+          nextLine.trim().length === 0 ||
+          isBlockBoundaryLine(nextLine) ||
+          !hasUnescapedPipe(nextLine)
+        ) {
+          break;
+        }
+        const rawCells = splitTableRowCells(nextLine);
+        const normalizedRow = Array.from(
+          { length: colCount },
+          (_, colIdx) => rawCells[colIdx] ?? "",
+        );
+        tableRows.push(normalizedRow);
+        i += 1;
+      }
+
+      blocks.push(buildSimpleTableBlock(tableRows, generateUuid));
+      continue;
+    }
+
+    // 9. 普通段落（合并连续非边界行）
     resetListContext();
     const paraLines: string[] = [line];
     i += 1;
     while (i < lines.length) {
       const nextLine = lines[i] ?? "";
-      if (isBlockBoundaryLine(nextLine)) {
+      if (isBlockBoundaryLine(nextLine) || isTableStartAt(lines, i)) {
         break;
       }
       paraLines.push(nextLine);
