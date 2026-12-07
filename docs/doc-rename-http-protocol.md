@@ -1,66 +1,86 @@
-# 钉钉文字文档（`adoc`）纯 HTTP 文档重命名协议参考
+# 钉钉文字文档（`adoc`）纯 HTTP 重命名协议实测与脱敏契约
 
-本文档记录 `dtdoc doc rename`（Spec `#31` / Spike `#32`）经真实钉钉服务端在**知识库**与**个人文档空间**两类沙盒 `adoc` 节点上完成 **100% 纯 HTTP 写入、纯 HTTP 回读核验与网页端硬刷新同步展示**验证后的权威脱敏协议契约，作为生产实现与本地仿真服务端（`FakeAlidocsServer`）的 Go 准入基准。
+本文档沉淀自 **Ticket #32** 在真实钉钉服务端（**知识库**与**个人文档空间**双空间沙盒 `adoc` 节点）上的 100% 纯 HTTP 协议探针实测结果，作为后续 `dtdoc doc rename` 实现（[ADR-0006](./adr/0006-document-node-rename-command-and-metadata-boundary.md)）与本地仿真服务端的权威协议基准。
 
-> **Go/No-Go 结论：GO**  
-> 两类空间共用同一套 100% 纯 HTTP 接口，写后通过纯 HTTP 读取链路回读 `fileMetaInfo.name` 立即生效，网页端硬刷新后页面标题、顶部标题输入框与左侧目录树均同步更新，且零依赖 Playwright、零 WebSocket 建连。
-
----
-
-## 1. 端点与双空间兼容性总览
-
-- **HTTP 方法与端点**：`PUT https://alidocs.dingtalk.com/core/api/document/rename`
-- **双空间一致性**：**知识库**与**个人文档空间**在端点路径、HTTP 方法、请求头、请求体结构与成功响应结构上**完全一致**，无需按空间类型分支路由。
-
-### 1.1 请求头要求（实测结论）
-
-浏览器真实重命名请求与生产推荐请求头组合：
-
-| 请求头 | 是否必填 | 取值来源 / 说明 |
-|---|---|---|
-| `cookie` | 与 `a-token` 二选一（生产必传） | 本机网页会话 `Cookie`（含 `doc_atoken`） |
-| `x-xsrf-token` | 浏览器默认携带（推荐必传） | 来自会话 Cookie `XSRF-TOKEN`；虽然实测该端点在携带有效 `cookie` 时暂未强制校验 `x-xsrf-token`，仍应通过 `DingTalkHttpClient` 统一注入以对齐浏览器行为与同域接口约定 |
-| `a-dentry-key` | 节点标识（与 `a-doc-key` 至少其一有效，推荐必传） | 节点 `fileMetaInfo.fileKey`（或节点 HTML `dentryKey`）；**不可传入 URL `nodeId`（`dentryUuid`）**，否则返回 `400 P_ParamsError` |
-| `a-doc-key` | 节点标识（推荐必传） | 节点 `fileMetaInfo.docKey`（注意：节点 HTML 正则首匹配可能命中 `ancestorList` 父节点 `docKey`，须以 `POST /api/document/data` 返回的 `fileMetaInfo.docKey` 为准） |
-| `a-token` | 与 `cookie` 二选一（推荐必传） | `POST /api/document/data` 返回的 `data.accessToken`（需立即注册至全局 `SecretRedactor` 脱敏） |
-| `content-type` | 必填 | `application/json` |
-| `accept` | 推荐 | `application/json, text/plain, */*` |
-| `source_doc_app` | 浏览器默认携带（推荐） | `doc` |
-| `origin` / `referer` | 浏览器默认携带（推荐） | `https://alidocs.dingtalk.com` / `https://alidocs.dingtalk.com/i/nodes/<nodeId>` |
-
-> **鉴权与参数实测矩阵**：
-> - `cookie` 与 `a-token` 均缺失或无效时：返回 HTTP `401`（`errorCode: "307"`, `errorMsg: "P_TOKEN_invalidToken"`）。
-> - `a-token`、`a-doc-key`、`a-dentry-key` 全缺失（即使携带有效 `cookie`）或传入非法/伪造 key（如将 `<nodeId>` 当作 `a-dentry-key`）：返回 HTTP `400`（`errorCode: "300"`, `errorMsg: "P_ParamsError"`）。
-> - 任一有效 `cookie + a-dentry-key`、`cookie + a-doc-key` 或 `a-token + a-doc-key + a-dentry-key` 均可完成重命名；生产实现统一携带完整浏览器请求头集合以保证最高兼容性。
+> **Go / No-Go 结论：GO**
+>
+> 知识库与个人文档空间两类空间的文字文档（`adoc`）均使用**完全一致的纯 HTTP 接口**完成文档标题修改；写后通过现有 `POST /api/document/data` 纯 HTTP 链路即可立即回读新标题，网页端硬刷新后页面标签标题、编辑器顶部标题栏与左侧目录树同步更新，**无需引入 Playwright 浏览器自动化**。
 
 ---
 
-## 2. 脱敏请求与响应样本
+## 1. 核心纯 HTTP 接口规范
 
-### 2.1 成功重命名（双空间通用）
+### 1.1 请求端点与方法
 
-**请求**：
+- **HTTP Method**：`PUT`
+- **URL Path**：`/core/api/document/rename`（完整地址：`https://alidocs.dingtalk.com/core/api/document/rename`）
+- **前置标识获取**（直接复用既有纯 HTTP 读取链路）：
+  1. `GET /i/nodes/<nodeId>`：提取 `dentryKey`（及可选 `docKey`）。
+  2. `POST /api/document/data`：获取 `data.fileMetaInfo.fileKey`（即权威 `dentryKey`）、`data.fileMetaInfo.docKey`、`data.fileMetaInfo.name`（当前 **文档标题**）与 `abilities`。
+
+> 注：钉钉门户目录树右键改名另存在 `POST /box/api/v2/dentry/rename`，而编辑器标题区调用 `PUT /core/api/document/rename`。后者仅依赖 `a-dentry-key`（无需额外拉取 `spaceId` / `dentryId`），与既有 `readDocumentNode` 链路天然无缝衔接。
+
+### 1.2 请求头规范
+
+| 请求头 | 实测必需性 | 值 / 来源说明 | 缺失或无效时的服务端实测表现 |
+|---|---|---|---|
+| `cookie` | **服务端强校验** | 包含有效 `doc_atoken` 的网页会话 Cookie | HTTP `401` + `errorCode: "307"` (`P_TOKEN_invalidToken`) |
+| `a-dentry-key` | **服务端强校验** | 目标节点 `dentryKey`（`fileMetaInfo.fileKey`） | HTTP `400` + `errorCode: "300"` (`P_ParamsError`) |
+| `content-type` | **必需** | `application/json` | 非 JSON 请求体无法解析 |
+| `x-xsrf-token` | 建议携带（浏览器对等） | 会话 `XSRF-TOKEN` Cookie 值 | 实测省略或错值时服务端当前仍返回 `200`，建议随 `DingTalkHttpClient` 统一注入 |
+| `origin` | 建议携带（浏览器对等） | `https://alidocs.dingtalk.com` | 实测省略时服务端当前仍返回 `200` |
+| `referer` | 建议携带（浏览器对等） | `https://alidocs.dingtalk.com/i/nodes/<nodeId>` | 实测省略时服务端当前仍返回 `200` |
+| `accept` | 建议携带 | `application/json, text/plain, */*` | — |
+| `a-doc-key` | 可选（浏览器附带） | `fileMetaInfo.docKey` | 实测不携带亦可正常改名 |
+| `source_doc_app` | 可选（浏览器附带） | `"doc"` | 实测不携带亦可正常改名 |
+
+> 实测确认：**无需携带协同短期令牌 `a-token`（`accessToken`）**，仅凭网页会话 Cookie + `a-dentry-key` 即可完成改名。
+
+### 1.3 请求体与脱敏请求示例
+
+请求体 JSON 仅包含单字段 `name`：
 
 ```http
 PUT /core/api/document/rename HTTP/1.1
 Host: alidocs.dingtalk.com
+Cookie: <REDACTED>
+X-Xsrf-Token: <REDACTED>
+A-Dentry-Key: dentry_example
+A-Doc-Key: doc_example
 Content-Type: application/json
 Accept: application/json, text/plain, */*
-Cookie: <cookieHeader>
-X-Xsrf-Token: <xsrfToken>
-A-Dentry-Key: <dentryKey>
-A-Doc-Key: <docKey>
-A-Token: <accessToken>
-Source_doc_app: doc
 Origin: https://alidocs.dingtalk.com
-Referer: https://alidocs.dingtalk.com/i/nodes/<nodeId>
+Referer: https://alidocs.dingtalk.com/i/nodes/node_kb_example
+Source_doc_app: doc
 
-{
-  "name": "<newTitle>"
-}
+{"name":"新文档标题（示例）"}
 ```
 
-**响应（HTTP `200`）**：
+---
+
+## 2. 双空间实测对比（知识库 vs 个人文档空间）
+
+在真实网页会话下，对知识库节点（`node_kb_example`）与个人文档空间节点（`node_personal_example`）分别执行纯 HTTP 读取、改名、写后回读及 Playwright 只读硬刷新核验，对比如下：
+
+| 对比维度 | 知识库（`team_space`） | 个人文档空间（`person_space`） |
+|---|---|---|
+| `fileMetaInfo.spaceType` | `"orgBizMeta"` | `"orgBizMeta"` |
+| `fileMetaInfo.belongPersonalOrg` | `false` | `false` |
+| `fileMetaInfo.extMeta.docMeta.bizType` | `"PORTAL"` | `"PORTAL"` |
+| `portalNodeInfo.workSpaceType` | `1`（团队知识库） | `0`（个人文档空间） |
+| `portalNodeInfo.documentUrl` 场景参数 | `?utm_scene=team_space` | `?utm_scene=person_space` |
+| 核心标识符 | `fileKey` (`dentryKey`)、`docKey`、`dentryUuid` (`nodeId`)、`dentryId`、`spaceId`、`parentKey` | 同左（结构完全一致） |
+| 重命名接口路径与方法 | `PUT /core/api/document/rename` | `PUT /core/api/document/rename` |
+| 请求头与请求体 Schema | `a-dentry-key` + `{"name": "..."}` | 完全一致，无字段差异 |
+| 写后 `POST /api/document/data` 回读 | `fileMetaInfo.name` 立即匹配新标题 | `fileMetaInfo.name` 立即匹配新标题 |
+| 网页端硬刷新（`page.reload`）同步 | 页面标签、编辑器标题框、目录树均同步更新 | 页面标签、编辑器标题框、目录树均同步更新 |
+| 长度与空串业务错误码 | 空串报 `003`；255 通过、256 报 `1311` | 完全一致（空串报 `003`；255 通过、256 报 `1311`） |
+
+---
+
+## 3. 响应 Schema 与错误码映射
+
+### 3.1 成功响应（HTTP `200`）
 
 ```json
 {
@@ -69,64 +89,106 @@ Referer: https://alidocs.dingtalk.com/i/nodes/<nodeId>
 }
 ```
 
-### 2.2 实测业务与协议错误响应结构
+### 3.2 HTTP 认证与参数错误
 
-| 触发场景 | HTTP 状态码 | 实测响应 JSON（脱敏） | 建议 CLI 错误码映射 |
-|---|---|---|---|
-| `cookie` 与 `a-token` 均失效/缺失 | `401` | `{"isSuccess":false,"status":401,"errorCode":"307","errorMsg":"P_TOKEN_invalidToken"}` | `AUTH_EXPIRED` |
-| 重定向至登录页 / HTTP `401` / `403` | `3xx` / `401` / `403` | `assertAuthenticatedResponse` 统一拦截 | `AUTH_EXPIRED` |
-| 标题超过 255 字符（如 256 字符） | `200` | `{"isSuccess":false,"status":200,"errorCode":"1311","errorMsg":"B_DOC_NAME_outOfSizeLimit"}` | `INVALID_ARGUMENT`（且本地 255 字符上限 Fail-Fast） |
-| 空串 `""` 或纯空白 `"   "` | `200` | `{"isSuccess":false,"status":200,"errorCode":"003","errorMsg":"S_ONEPARTY_RemoteServiceError"}` | `INVALID_ARGUMENT`（本地 trim 后判空 Fail-Fast） |
-| `a-dentry-key` 错传为 `<nodeId>` / 非法 key / 缺失定位头 | `400` | `{"isSuccess":false,"status":400,"errorCode":"300","errorMsg":"P_ParamsError"}` | `PROTOCOL_ERROR` |
-| 请求体缺少 `name` 或 `name: null` | `500` | `{"isSuccess":false,"status":500,"errorCode":"000","errorMsg":"S_SYSTEM_Error"}` | `PROTOCOL_ERROR` |
+1. **会话缺失或 `doc_atoken` 失效（HTTP `401`）**：
+
+```json
+{
+  "isSuccess": false,
+  "status": 401,
+  "errorCode": "307",
+  "errorMsg": "P_TOKEN_invalidToken"
+}
+```
+
+> 若网关层返回 HTTP `302` 重定向至登录页或 HTTP `403`，同样由 `DingTalkHttpClient.assertAuthenticatedResponse()` 统一映射为 `AUTH_EXPIRED`。
+
+2. **缺少或无效 `a-dentry-key`（HTTP `400`）**：
+
+```json
+{
+  "isSuccess": false,
+  "status": 400,
+  "errorCode": "300",
+  "errorMsg": "P_ParamsError"
+}
+```
+
+### 3.3 HTTP `200` 业务校验失败响应（`isSuccess: false`）
+
+1. **空标题或纯空白标题（`""` / `"   "`）**：
+
+```json
+{
+  "isSuccess": false,
+  "status": 200,
+  "errorCode": "003",
+  "errorMsg": "S_ONEPARTY_RemoteServiceError"
+}
+```
+
+2. **标题长度超出上限（`>= 256`）**：
+
+```json
+{
+  "isSuccess": false,
+  "status": 200,
+  "errorCode": "1311",
+  "errorMsg": "B_DOC_NAME_outOfSizeLimit"
+}
+```
+
+### 3.4 权限模型与只读状态指示
+
+本次沙盒仅提供可编辑权限文档，未直接对只读节点发写请求；结合 `POST /api/document/data` 返回结构与官方编辑器前端权限模块实测源码，节点可编辑性由以下元数据指示：
+
+- `fileMetaInfo.abilities`（如可编辑文档为 `{"file": 3, "share": 0, "manage": 3}`）：
+  - `abilities.file` 枚举：`0` = `none`、`1` = `viewable`、`2` = `viewableAndDownloadable`、`3` = `editable`、`4` = `manageable`。
+  - 前端编辑能力判定要求 `abilities.file >= 3`。
+- `fileMetaInfo.actionControls`：逐项给出 `{ key, allow, hidden, disable }` 动作开关。
+- `/box/api/v1/page/init/node` 返回的 `visitorRelatedInfo.dentryActions`：可编辑/管理角色包含 `"EDIT"` 与 `"RENAME_DENTRY"`。
 
 ---
 
-## 3. 读取元数据与 `adoc` 识别边界（`fetchBody: false` vs `true`）
+## 4. 服务端实测标题规则与副作用
 
-重命名前后均需获取节点元信息与写后回读，实测对比 `POST /api/document/data` 两种载荷如下：
+### 4.1 长度上限（255 字符）
 
-1. **`GET /i/nodes/<nodeId>`（SSR HTML）**：
-   - 响应 HTML `<script id="ssr_frontend_data">` 中的 `dentryInfo.data` 包含：`dentryKey`、`docKey`、`contentType`（`adoc` 文档为 `"alidoc"`）、`extension`（`"adoc"`）、`name`（`"<title>.adoc"`）、`visitorRelatedInfo.dentryActions`（含 `"RENAME_DENTRY"`）以及 `spaceProfile.type`。
-   - **解析陷阱**：HTML 文本中 `ancestorList` 先于目标节点出现，若用全页正则提取 `"docKey"` 可能命中祖先节点 `docKey`；目标节点自身精确的 `fileKey`（`dentryKey`）与 `docKey` 应以 `POST /api/document/data` 的 `data.fileMetaInfo` 为准。
-2. **`POST /api/document/data`（`{ "fetchBody": false }`）**：
-   - **完整返回**：`data.accessToken`、`data.userInfo.accessToken` 与完整 `data.fileMetaInfo`（含 `name`、`fileKey`、`docKey`、`dentryUuid`、`type`、`gmtModified`、`gmtCreate`、`abilities`、`actionControls`、`extMeta`、`spaceType`、`belongPersonalOrg`）。
-   - **不返回**：`data.documentContent` 为空对象 `{}`（无 `checkpoint` 与 `deltas`）。
-   - **类型识别注意**：`fileMetaInfo` 本身**不包含** `contentType` 或 `extension` 字段（仅有数字 `type: 0` 与 `extMeta.adocFilePreviewEnabled`）。因此若采用 `fetchBody: false` 轻量读取：
-     - 可先由 `GET /i/nodes/<nodeId>` HTML 提取的 `contentType` / `extension`（或精确解析 `ssr_frontend_data`）执行 `ContentAdapterRegistry` 门禁检查；
-     - 或保留 `fetchBody: true`（跳过 `GET /api/collab/v2/getDeltasWithVersion` 增量分页拉取）以拿到 `checkpoint.content` 做 `parts[main].type === "application/x-alidocs-word"` 严格校验。
-3. **`POST /api/document/data`（`{ "fetchBody": true }`）**：
-   - 返回完整 `fileMetaInfo` 与 `documentContent.checkpoint` / `deltas`，与现有 `readDocumentNode` 链路一致。
+- **实测精确上限**：**`255` 个 UTF-16 码元（JS `string.length`）**。
+- **实测证据**：
+  - 纯 ASCII 字符串：长度 `255` 返回 `isSuccess: true`；长度 `256` 立即被拒绝，返回 HTTP `200` + `errorCode: "1311"`（`B_DOC_NAME_outOfSizeLimit`）。
+  - 纯中文字符串：长度 `255` 返回 `isSuccess: true`；长度 `256` 同样被拒绝并返回 `1311`。
+  - 结论：服务端按字符数 / UTF-16 长度校验，而非 UTF-8 字节数。
 
-### 3.1 `fileMetaInfo.abilities` / `actionControls` 与权限字段参考
+### 4.2 首尾空白行为
 
-在可编辑/可管理的沙盒 `adoc` 节点上，`fileMetaInfo` 返回如下权限字段（脱敏记录供后续参考）：
+- **服务端不自动裁剪首尾空白**：实测发送 `"  示例标题  "`（或单侧前导/尾随空格）时服务端返回 `isSuccess: true`，回读 `fileMetaInfo.name` 原样保留首尾空格；仅当全串均为空白（如 `"   "`）时服务端拒绝并返回 `003`。
+- **CLI 规范化要求**：遵循 [ADR-0006](./adr/0006-document-node-rename-command-and-metadata-boundary.md)，CLI 在发网前先执行 `trim()`，若为空则 Fail-Fast 报 `INVALID_ARGUMENT`。
 
-- `fileMetaInfo.abilities`：`{ "file": 3, "share": 0, "manage": 3 }`
-- `fileMetaInfo.actionControls`：动作权限数组（包含 `HISTORY`、`MOVE_DENTRY_TO`、`RECYCLE_DENTRY`、`PERMISSION_MANAGE` 等），**注意该数组中不含显式 `RENAME` 键**；显式重命名权限标识 `"RENAME_DENTRY"` 位于节点 HTML `ssr_frontend_data.dentryInfo.data.visitorRelatedInfo.dentryActions` 数组中。
+### 4.3 换行、控制字符与特殊标点
 
----
+- **服务端实测行为**：`PUT /core/api/document/rename` 接口自身对 `\n`、`\r`、`\t`、`\u0000`、`\u0007` 以及常见路径/系统特殊字符（`/`、`\`、`:`、`*`、`?`、`"`、`<`、`>`、`|`）**均未拦截**，直接返回 `isSuccess: true` 并原样落盘（尽管门户目录树重命名弹窗的前端 i18n 提示语声明禁止 `\ / ? : * " > < |`）。
+- **CLI 防护要求**：为防止控制字符破坏目录树渲染、终端输出与 JSON/Markdown 上下文，CLI 须在本地 Fail-Fast 拒绝换行符（`\r`、`\n`）及 ASCII 控制字符（`0x00–0x1F`、`0x7F`）。
 
-## 4. 边界条件、校验规则与修订版本影响（实测）
+### 4.4 同名改写与同目录重名
 
-| 探针项 | 实测服务端行为 | CLI 契约（ADR-0006）对齐结论 |
-|---|---|---|
-| **最大长度上限** | 二分实测确认后端上限为 **255 字符**（ASCII 与中文汉字均为 255）；256 字符时返回 HTTP `200`、`errorCode: "1311"`、`errorMsg: "B_DOC_NAME_outOfSizeLimit"`（注：网页端目录树快改前端 UI 另有 50 字符软提示，但后端 API 硬上限为 255） | 本地 Fail-Fast 上限按 **255** 字符校验（超出报 `INVALID_ARGUMENT`）；服务端返回 `1311` 亦映射为 `INVALID_ARGUMENT` |
-| **首尾空白处理** | 服务端**不会自动 `trim()`**，会原样保存首尾空格（如 `"  <title>  "` 回读仍带首尾空格） | CLI 对 `--title` 执行 `trim()` 后再预览、发网与回读校验，完全消除空格差异 |
-| **空串与纯空白** | `""` 与 `"   "` 均被服务端拒绝（HTTP `200`，`errorCode: "003"`，`errorMsg: "S_ONEPARTY_RemoteServiceError"`） | 本地 `trim()` 后为空串即 Fail-Fast 报 `INVALID_ARGUMENT`（零网络请求） |
-| **控制字符与特殊符号** | 后端 `/core/api/document/rename` 接受 `\n`、`\r`、`\t`、`\u0000` 以及 `/`、`\`、`:`、`*`、`?`、`"`、`<`、`>`、`|`、`-`（首字符或中间均原样落盘；仅网页端前端 UI 会拦截首字符为 `\/?:*"<>|`） | 遵循 ADR-0006，CLI 本地 Fail-Fast 拦截 `\r`、`\n`、`\t` 及所有 ASCII 控制字符（`0x00–0x1f`、`0x7f`）；支持 `--title=-foo` 等以 `-` 开头的普通符号标题 |
-| **同名改名** | 目标标题与当前标题完全相同时，服务端返回 HTTP `200` `{"isSuccess":true,"status":200}`（幂等成功） | CLI 层在 `oldTitle === newTitle` 时走本地零写入幂等 No-op（`applied: false`, `unchanged: true`，且不触发 `CONFIRMATION_REQUIRED`） |
-| **同目录重名** | 将文档改为同目录下已有兄弟节点标题时，服务端返回 HTTP `200` `{"isSuccess":true,"status":200}`，回读即为该同名标题，**既不拒绝也不静默追加序号** | 与回读精确比对（`readBackTitle === newTitle`）天然兼容 |
-| **正文 `baseVersion` / `revision` / `gmtModified`** | 双空间改名前后对比均**保持完全不变**（知识库 `0 -> 0`，个人空间 `90 -> 90`，`fileMetaInfo.gmtModified` 亦未递增） | 证实改名完全不修改正文协同修订版本，必须使用 `--expected-title` 做标题级乐观锁，不可复用 `--revision`（与 ADR-0006 完全一致） |
+- **同名改写（No-op）**：对文档传入当前已有标题时，服务端返回 `{"isSuccess":true,"status":200}`，不报错。CLI 层应在预读比对一致时直接零写请求幂等返回（`applied: false`、`unchanged: true`）。
+- **同目录重名**：实测将知识库文档重命名为与同父目录下既有兄弟文档完全相同的标题，服务端返回 `{"isSuccess":true,"status":200}`，回读 `fileMetaInfo.name` 与兄弟文档标题完全一致——**允许同目录重名，不会报错拒绝，也不会静默追加 `(1)` 序号**（钉钉节点通过 `dentryUuid` / `dentryKey` 唯一标识）。
+
+### 4.5 对正文修订版本（`Revision`）与 `gmtModified` 的影响
+
+- **对 `baseVersion` / `revision` 无影响**：实测重命名后立即及延迟 2 秒通过 `POST /api/document/data` 与 `getDeltasWithVersion` 回读，`baseVersion` 保持不变，也不会生成新的协同增量（`deltas` 为空，`revision` 不递增）。
+- **对 `fileMetaInfo.gmtModified` 无影响**：实测重命名前后 `fileMetaInfo.gmtModified` 保持原内容修改时间戳不变（仅目录节点元数据接口 `/box/api/v1/page/init/node` 的 `dentryInfo.updatedTime` 会刷新）。
+- **架构验证结论**：该实测结果直接验证了 [ADR-0006](./adr/0006-document-node-rename-command-and-metadata-boundary.md) 中“重命名不复用正文 `--revision`，而采用 `--expected-title` 标题级 CAS 乐观锁”的设计必要性。
 
 ---
 
-## 5. 对后续实现（`#33` / `#34`）的约束
+## 5. 下游实现与仿真服务端准入清单
 
-1. **生产写入实现（`#33`）**：
-   - 使用 `DingTalkHttpClient` 发起 `PUT <alidocsBaseUrl>/core/api/document/rename`，携带 `{ name: newTitle }` 与第 1.1 节完整请求头。
-   - 本地 Fail-Fast 最大长度阈值定为 `255` 字符（与服务端 `1311 B_DOC_NAME_outOfSizeLimit` 对齐）。
-   - 错误映射：`401`/`403`/`3xx` 及 `errorCode: "307"` 映射为 `AUTH_EXPIRED`；`errorCode: "1311"`（超长）及命名业务校验拒绝映射为 `INVALID_ARGUMENT`；`300 P_ParamsError` / `000 S_SYSTEM_Error` 等映射为 `PROTOCOL_ERROR`。
-   - 写后通过纯 HTTP 回读确认 `fileMetaInfo.name === newTitle` 后返回 `verified: true`。
-2. **本地仿真服务端（`FakeAlidocsServer`）**：
-   - 挂载 `PUT /core/api/document/rename` 路由，校验会话 Cookie / `a-token` / `a-dentry-key` / `a-doc-key`、255 字符上限（超限返回 `200` + `errorCode: "1311"`）与空串拒绝，且更新节点标题时不改动正文 `baseVersion`、`revision` 与 `gmtModified`。
+1. **CLI 纯 HTTP 写接口**：复用 `DingTalkHttpClient` 发起 `PUT /core/api/document/rename`（携带 `a-dentry-key`、`x-xsrf-token`、`origin`、`referer`、`content-type: application/json`，可选携带 `a-doc-key` 与 `source_doc_app: "doc"`）。
+2. **错误映射**：
+   - HTTP `302` / `401` / `403`（含 `errorCode: "307"`）→ `AUTH_EXPIRED`；
+   - HTTP `400` / 业务失败 `isSuccess: false`（含 `errorCode: "003"`、`"1311"`）→ 命名校验错误映射为 `INVALID_ARGUMENT`，参数或协议异常映射为 `PROTOCOL_ERROR`。
+3. **写后核验**：直接复读 `POST /api/document/data` 校验 `fileMetaInfo.name === normalizedTitle`（不涉及正文快照压缩延迟，无需等待 `appliedDeltaCount === 0`）。
+4. **本地 `FakeAlidocsServer` 仿真**：实现 `PUT /core/api/document/rename`，校验会话 Cookie（缺失返回 `401 / 307`）与 `a-dentry-key`（缺失或不存在返回 `400 / 300`），校验空串/纯空白（`200 / isSuccess:false / 003`）与长度 `> 255`（`200 / isSuccess:false / 1311`），更新标题但不递增正文 `baseVersion` 或追加 `deltas`。
