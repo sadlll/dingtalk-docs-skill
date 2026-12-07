@@ -4,6 +4,7 @@ import {
 } from "../adapters/registry.js";
 import type {
   AlidocsPackage,
+  AlidocsPackagePart,
   ContentAdapter,
   JsonMlElement,
   NormalizedDocument,
@@ -28,6 +29,23 @@ export interface ReadDocumentNodeOptions {
   nodeId: string;
   httpClient: DingTalkHttpClient;
   registry?: ContentAdapterRegistry;
+}
+
+export type DocumentAbilities = Record<string, unknown>;
+
+export interface ReadDocumentNodeMetaResult {
+  nodeId: string;
+  dentryKey: string;
+  docKey: string;
+  title: string;
+  baseVersion: number;
+  gmtModified?: number;
+  abilities?: DocumentAbilities;
+  rawContentType: string;
+  /** 仅用于同进程下游协同链路，已注册至 SecretRedactor，绝不序列化至 CLI stdout */
+  accessToken: string;
+  /** 本次解析命中的内容适配器，绝不序列化至 CLI stdout */
+  adapter: ContentAdapter;
 }
 
 export interface ReadDocumentNodeResult {
@@ -153,6 +171,7 @@ interface DocumentDataPayload {
       gmtModified?: number;
       contentType?: string;
       extension?: string;
+      abilities?: DocumentAbilities;
     };
     userInfo?: {
       accessToken?: string;
@@ -419,9 +438,18 @@ function detectRawContentType(
   return { rawContentType: "unknown" };
 }
 
-export async function readDocumentNode(
+interface ValidatedDocumentPackage {
+  meta: ReadDocumentNodeMetaResult;
+  mainPartId: string;
+  mainPart: AlidocsPackagePart;
+  rawBody: JsonMlElement;
+  parts: Record<string, AlidocsPackagePart>;
+  inlineDeltas: RawDeltaEntry[];
+}
+
+async function readValidatedDocumentPackage(
   options: ReadDocumentNodeOptions,
-): Promise<ReadDocumentNodeResult> {
+): Promise<ValidatedDocumentPackage> {
   const { nodeId, httpClient } = options;
   const registry = options.registry ?? createDefaultContentAdapterRegistry();
 
@@ -538,27 +566,71 @@ export async function readDocumentNode(
     );
   }
 
-  // Step 3: GET /api/collab/v2/getDeltasWithVersion
   const inlineDeltas = Array.isArray(data.documentContent?.deltas?.list)
     ? data.documentContent.deltas.list
     : [];
+
+  return {
+    meta: {
+      nodeId,
+      dentryKey: resolvedDentryKey,
+      docKey: resolvedDocKey,
+      title,
+      baseVersion,
+      ...(typeof fileMeta?.gmtModified === "number"
+        ? { gmtModified: fileMeta.gmtModified }
+        : {}),
+      ...(isPlainObject(fileMeta?.abilities)
+        ? { abilities: fileMeta.abilities }
+        : {}),
+      rawContentType: detected.rawContentType,
+      accessToken,
+      adapter,
+    },
+    mainPartId,
+    mainPart,
+    rawBody: rawBody as JsonMlElement,
+    parts: pkg.parts ?? {},
+    inlineDeltas,
+  };
+}
+
+/**
+ * 仅通过纯 HTTP（GET /i/nodes/<nodeId> + POST /api/document/data）读取节点元信息与 adoc 类型校验，
+ * 不拉取协同增量也不折叠正文（供 doc rename 等元数据操作复用）。
+ */
+export async function readDocumentNodeMeta(
+  options: ReadDocumentNodeOptions,
+): Promise<ReadDocumentNodeMetaResult> {
+  const { meta } = await readValidatedDocumentPackage(options);
+  return meta;
+}
+
+export async function readDocumentNode(
+  options: ReadDocumentNodeOptions,
+): Promise<ReadDocumentNodeResult> {
+  const { httpClient } = options;
+  const { meta, mainPartId, mainPart, rawBody, parts, inlineDeltas } =
+    await readValidatedDocumentPackage(options);
+
+  // Step 3: GET /api/collab/v2/getDeltasWithVersion
   const remoteDeltas = await fetchCollabDeltas(httpClient, {
-    baseVersion,
-    accessToken,
-    docKey: resolvedDocKey,
+    baseVersion: meta.baseVersion,
+    accessToken: meta.accessToken,
+    docKey: meta.docKey,
   });
 
   const folded = foldDocumentDeltas({
-    body: rawBody as JsonMlElement,
-    baseVersion,
+    body: rawBody,
+    baseVersion: meta.baseVersion,
     mainPartId,
-    parts: pkg.parts,
+    parts,
     inlineDeltas,
     remoteDeltas,
   });
 
-  const normalized = adapter.parse({
-    rawContentType: detected.rawContentType,
+  const normalized = meta.adapter.parse({
+    rawContentType: meta.rawContentType,
     mainPartId,
     part: folded.parts[mainPartId] ?? mainPart,
     body: folded.body,
@@ -567,18 +639,18 @@ export async function readDocumentNode(
   });
 
   return {
-    nodeId,
-    dentryKey: resolvedDentryKey,
-    docKey: resolvedDocKey,
-    title,
+    nodeId: meta.nodeId,
+    dentryKey: meta.dentryKey,
+    docKey: meta.docKey,
+    title: meta.title,
     revision: folded.revision,
-    baseVersion,
+    baseVersion: meta.baseVersion,
     appliedDeltaCount: folded.appliedDeltaCount,
-    ...(typeof fileMeta?.gmtModified === "number"
-      ? { gmtModified: fileMeta.gmtModified }
+    ...(meta.gmtModified !== undefined
+      ? { gmtModified: meta.gmtModified }
       : {}),
-    accessToken,
-    adapter,
+    accessToken: meta.accessToken,
+    adapter: meta.adapter,
     document: normalized,
   };
 }

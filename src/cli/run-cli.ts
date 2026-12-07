@@ -26,6 +26,10 @@ import {
 } from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
+  executeDocumentRename,
+  normalizeAndValidateDocumentTitle,
+} from "../doc/rename-pipeline.js";
+import {
   executeDocumentUpdate,
   isUpdateMode,
   VALID_UPDATE_MODES,
@@ -538,6 +542,89 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   };
 }
 
+interface ParsedDocRenameArgs {
+  rawNodeRef: string;
+  rawTitle: string;
+  expectedTitle?: string;
+  dryRun: boolean;
+  yes: boolean;
+}
+
+function parseDocRenameArgs(args: string[]): ParsedDocRenameArgs {
+  let rawNodeRef: string | undefined;
+  let rawTitle: string | undefined;
+  let expectedTitle: string | undefined;
+  let dryRun = false;
+  let yes = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i] ?? "";
+
+    if (token === "--dry-run") {
+      dryRun = true;
+      continue;
+    }
+    if (token === "--yes") {
+      yes = true;
+      continue;
+    }
+    if (token === "--title" || token.startsWith("--title=")) {
+      if (rawTitle !== undefined) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --title 不能重复传入。");
+      }
+      const parsed = readOptionValue(args, i, "--title");
+      rawTitle = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--expected-title" || token.startsWith("--expected-title=")) {
+      if (expectedTitle !== undefined) {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          "参数 --expected-title 不能重复传入。",
+        );
+      }
+      const parsed = readOptionValue(args, i, "--expected-title");
+      expectedTitle = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token.startsWith("-")) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `doc rename 不支持的参数：${token}`,
+      );
+    }
+    if (rawNodeRef !== undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `doc rename 仅接受单个文档节点引用参数，多余参数：${token}`,
+      );
+    }
+    rawNodeRef = token;
+  }
+
+  if (!rawNodeRef) {
+    throw new CliError(
+      "INVALID_NODE_REF",
+      "缺少文档节点引用参数，用法：dtdoc doc rename <url|nodeId> --title <newTitle> [--expected-title <oldTitle>] [--dry-run] [--yes]",
+    );
+  }
+  if (rawTitle === undefined) {
+    throw new CliError("INVALID_ARGUMENT", "缺少必填参数 --title <newTitle>。", {
+      flag: "--title",
+    });
+  }
+
+  return {
+    rawNodeRef,
+    rawTitle,
+    expectedTitle,
+    dryRun,
+    yes,
+  };
+}
+
 async function readStdinText(stdin: StdinInput | undefined): Promise<string | undefined> {
   if (stdin === undefined) {
     return undefined;
@@ -711,6 +798,33 @@ async function handleDocCommand(
     return {
       ok: true,
       command: "doc.update",
+      nodeId: result.nodeId,
+      transport: result.transport,
+      data: result.data,
+    };
+  }
+
+  if (action === "rename") {
+    const parsedArgs = parseDocRenameArgs(argv.slice(2));
+    const nodeRef = parseNodeRef(parsedArgs.rawNodeRef);
+    const normalizedTitle = normalizeAndValidateDocumentTitle(
+      parsedArgs.rawTitle,
+    );
+    const { httpClient } = createAuthenticatedHttpClient(context);
+
+    const result = await executeDocumentRename({
+      nodeId: nodeRef.nodeId,
+      newTitle: normalizedTitle,
+      expectedTitle: parsedArgs.expectedTitle,
+      dryRun: parsedArgs.dryRun,
+      yes: parsedArgs.yes,
+      httpClient,
+      adapterRegistry: deps.adapterRegistry,
+    });
+
+    return {
+      ok: true,
+      command: "doc.rename",
       nodeId: result.nodeId,
       transport: result.transport,
       data: result.data,
