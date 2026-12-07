@@ -21,8 +21,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check": "npm run typecheck && npm test && npm run build",
     "presmoke:live": "npm run build --silent",
-    "smoke:live": "node scripts/live-smoke.mjs"
+    "smoke:live": "node scripts/live-smoke.mjs",
+    "presmoke:live:write": "npm run build --silent",
+    "smoke:live:write": "node scripts/live-smoke-write.mjs"
   },
   "dependencies": {
     "playwright-core": "^1.52.0"

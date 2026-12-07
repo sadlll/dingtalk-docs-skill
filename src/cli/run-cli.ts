@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ContentAdapterRegistry } from "../adapters/registry.js";
 import { PlaywrightLoginProvider } from "../auth/playwright-login-provider.js";
 import {
@@ -236,17 +238,23 @@ interface ParsedDocReadArgs {
   rawNodeRef: string;
   format: DocReadFormat;
   withIds: boolean;
+  omitRaw: boolean;
 }
 
 function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
   let rawNodeRef: string | undefined;
   let format: DocReadFormat = "markdown";
   let withIds = false;
+  let omitRaw = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i] ?? "";
     if (token === "--with-ids") {
       withIds = true;
+      continue;
+    }
+    if (token === "--omit-raw") {
+      omitRaw = true;
       continue;
     }
     if (token === "--format" || token.startsWith("--format=")) {
@@ -279,11 +287,11 @@ function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
   if (!rawNodeRef) {
     throw new CliError(
       "INVALID_NODE_REF",
-      "缺少文档节点引用参数，用法：dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids]",
+      "缺少文档节点引用参数，用法：dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw]",
     );
   }
 
-  return { rawNodeRef, format, withIds };
+  return { rawNodeRef, format, withIds, omitRaw };
 }
 
 interface ParsedDocUpdateArgs {
@@ -546,8 +554,13 @@ async function handleDocCommand(
     };
 
     if (parsedArgs.format === "json") {
-      baseData.blocks = result.document.blocks;
+      baseData.blocks = parsedArgs.omitRaw
+        ? result.document.blocks.map(({ raw: _raw, ...rest }) => rest)
+        : result.document.blocks;
       baseData.markdown = markdown;
+      if (parsedArgs.omitRaw) {
+        baseData.omitRaw = true;
+      }
     } else {
       baseData.markdown = markdown;
       if (parsedArgs.withIds) {
@@ -619,6 +632,23 @@ async function handleDocCommand(
   );
 }
 
+function readPackageMeta(): { name: string; version: string } {
+  try {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const pkgPath = path.resolve(currentDir, "..", "..", "package.json");
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+      name?: unknown;
+      version?: unknown;
+    };
+    return {
+      name: typeof parsed.name === "string" ? parsed.name : "dingtalk-docs-skill",
+      version: typeof parsed.version === "string" ? parsed.version : "0.0.0",
+    };
+  } catch {
+    return { name: "dingtalk-docs-skill", version: "0.0.0" };
+  }
+}
+
 export async function runCli(
   argv: string[],
   deps: CliDependencies = {},
@@ -659,9 +689,35 @@ export async function runCli(
 
   const [group, action] = argv;
   const commandName =
-    group && action ? `${group}.${action}` : group || "dtdoc";
+    group === "--version" || group === "-V" || group === "version"
+      ? "version"
+      : group && action
+        ? `${group}.${action}`
+        : group || "dtdoc";
 
   try {
+    if (group === "--version" || group === "-V" || group === "version") {
+      if (argv.length > 1) {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          `version 不支持额外参数：${argv[1]}`,
+        );
+      }
+      const meta = readPackageMeta();
+      return emitResponse(
+        {
+          ok: true,
+          command: "version",
+          data: {
+            name: meta.name,
+            version: meta.version,
+            nodeVersion: process.version,
+          },
+        },
+        0,
+      );
+    }
+
     if (group === "auth") {
       const response = await handleAuthCommand(action, argv, {
         config,

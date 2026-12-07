@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { markdownToAdoc } from "../src/adapters/adoc/markdown-to-jsonml.js";
 import type { JsonMlElement } from "../src/adapters/types.js";
 import { CliError } from "../src/cli/errors.js";
+import { runCli } from "../src/cli/run-cli.js";
 import { resolveRuntimeConfig } from "../src/config/runtime.js";
 import { readDocumentNode } from "../src/doc/http-reader.js";
 import { executeDocumentUpdate } from "../src/doc/update-pipeline.js";
 import { SecretRedactor } from "../src/security/redaction.js";
 import { DingTalkHttpClient } from "../src/transport/http-client.js";
+import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
 import {
   startFakeAlidocsServer,
   type FakeAlidocsServer,
@@ -95,7 +97,7 @@ describe("DingTalk inlineCode / link / br JSONML schema & compaction verificatio
   it("serializes inlineCode, link (a), and br using DingTalk canonical nested span[data-type=text] > span[data-type=leaf] schema", () => {
     let seq = 0;
     const { blocks } = markdownToAdoc(
-      "前缀 `0x32` 与 [设计文档](https://example.com/spec)\n换行后 `CPAP`",
+      "前缀 `0x32` 与 [设计文档](https://example.com/spec)\n换行后 `ModeA`",
       { generateUuid: () => `uuid-${++seq}` },
     );
     expect(blocks).toHaveLength(1);
@@ -136,6 +138,41 @@ describe("DingTalk inlineCode / link / br JSONML schema & compaction verificatio
       { type: "textWrapping" },
       ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
     ]);
+    expect(validateAdocBlocksSchema(blocks)).toEqual([]);
+  });
+
+  it("satisfies deterministic DingTalk adoc JSONML invariants across all supported block and inline syntaxes", () => {
+    const corpus = [
+      "# 主标题 `v2.0` [文档](https://example.com/doc)",
+      "",
+      "`leadingCode` 中间 **粗体** *斜体* ~~删除~~ `midCode`[相邻链接](https://example.com/a)$E=mc^2$`trailingCode`",
+      "",
+      "$$",
+      "a^2 + b^2 = c^2",
+      "$$",
+      "",
+      "> [!WARNING]",
+      "> 第一段含 `inlineCode` 与 [说明](https://example.com/warn)",
+      ">",
+      "> - 列表项 `item_1`",
+      "",
+      "| 列一 | 列二 | 列三 |",
+      "| --- | --- | --- |",
+      "| `a`<br>`b` | [链接一](https://example.com/1) | **加粗** $x+y$ |",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "    A --> B",
+      "```",
+      "",
+      "```ts",
+      "export const ok = true;",
+      "```",
+    ].join("\n");
+
+    const { blocks } = markdownToAdoc(corpus);
+    expect(blocks.length).toBeGreaterThanOrEqual(7);
+    expect(validateAdocBlocksSchema(blocks)).toEqual([]);
   });
 
   it("persists tables, callouts, paragraphs with inlineCode and Markdown links through DingTalk server compaction without data loss", async () => {
@@ -144,20 +181,20 @@ describe("DingTalk inlineCode / link / br JSONML schema & compaction verificatio
     const nodeId = "nodeRichInlineSchema01";
     server.setDocument({
       nodeId,
-      title: "影响面盘点",
+      title: "富文本内联压缩测试",
       baseVersion: 12,
       packageContent: createSeedPackage(),
     });
 
     const markdown = [
-      "# EA6 / ES6 评估",
+      "# 协议兼容性评估",
       "",
       "> [!IMPORTANT]",
-      "> 需重点处理 `0x32` 导入缺口与 **HI / CHI** 差异。",
+      "> 需重点处理 `v2.1` 解析缺口与 **指标 A / 指标 B** 口径差异。",
       "",
-      "| 机型 | 协议 | 代码位置 |",
+      "| 模块 | 版本 | 代码位置 |",
       "| --- | --- | --- |",
-      "| **EA6** | `0x32`<br>`CPAP` | [ParseDataService.cs#L54](http://10.34.2.13/repo/ParseDataService.cs#L54) |",
+      "| **核心解析器** | `v2.1`<br>`ModeA` | [parser.ts#L54](https://example.com/repo/src/parser.ts#L54) |",
       "",
       "```mermaid",
       "flowchart LR",
@@ -192,9 +229,9 @@ describe("DingTalk inlineCode / link / br JSONML schema & compaction verificatio
     const fullMarkdown = readBack.document.blocks
       .map((b) => b.markdown)
       .join("\n\n");
-    expect(fullMarkdown).toContain("`0x32`");
+    expect(fullMarkdown).toContain("`v2.1`");
     expect(fullMarkdown).toContain(
-      "[ParseDataService.cs#L54](http://10.34.2.13/repo/ParseDataService.cs#L54)",
+      "[parser.ts#L54](https://example.com/repo/src/parser.ts#L54)",
     );
   });
 
@@ -262,5 +299,45 @@ describe("DingTalk inlineCode / link / br JSONML schema & compaction verificatio
 
     expect(caught).toBeInstanceOf(CliError);
     expect((caught as CliError).errorCode).toBe("PROTOCOL_ERROR");
+  });
+
+  it("supports doc read --format json --omit-raw to drop verbose raw JSONML payloads while preserving block metadata", async () => {
+    const server = await startFakeAlidocsServer();
+    servers.push(server);
+    const nodeId = "nodeOmitRaw01";
+    server.setDocument({
+      nodeId,
+      title: "精简 JSON 输出测试",
+      packageContent: createSeedPackage(),
+    });
+
+    const env = {
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+      DINGTALK_COOKIE: "doc_atoken=fake_token_abc; XSRF-TOKEN=fake_xsrf_123",
+    };
+
+    const compactRes = await runCli(
+      ["doc", "read", nodeId, "--format", "json", "--omit-raw"],
+      { env },
+    );
+    expect(compactRes.exitCode).toBe(0);
+    const compactPayload = JSON.parse(compactRes.stdout);
+    expect(compactPayload.data.omitRaw).toBe(true);
+    expect(compactPayload.data.blocks).toHaveLength(1);
+    expect(compactPayload.data.blocks[0]).toMatchObject({
+      blockId: "seed-p-1",
+      type: "paragraph",
+      text: "初始段落",
+    });
+    expect(compactPayload.data.blocks[0]).not.toHaveProperty("raw");
+
+    const fullRes = await runCli(["doc", "read", nodeId, "--format", "json"], {
+      env,
+    });
+    expect(fullRes.exitCode).toBe(0);
+    const fullPayload = JSON.parse(fullRes.stdout);
+    expect(fullPayload.data.blocks[0]).toHaveProperty("raw");
   });
 });

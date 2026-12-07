@@ -1,0 +1,168 @@
+import type { JsonMlElement } from "../../src/adapters/types.js";
+import { isPlainObject } from "../../src/utils/guards.js";
+
+/**
+ * 确定性钉钉文字文档（adoc）JSONML 写侧 schema 校验器：
+ * 编码已通过真实钉钉服务端快照压缩实测验证的结构不变式，防止回归引入服务端静默丢块。
+ */
+
+const TEXT_CONTAINER_BLOCK_TAGS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+]);
+
+const NON_TEXT_INLINE_TAGS = new Set(["inlineCode", "a", "br", "tag"]);
+
+function isElement(node: unknown): node is JsonMlElement {
+  return Array.isArray(node) && typeof node[0] === "string";
+}
+
+function getAttrs(el: JsonMlElement): Record<string, unknown> {
+  return isPlainObject(el[1]) ? el[1] : {};
+}
+
+function getChildren(el: JsonMlElement): unknown[] {
+  return isPlainObject(el[1]) ? el.slice(2) : el.slice(1);
+}
+
+function isTextSpan(node: unknown): boolean {
+  if (!isElement(node) || node[0] !== "span") {
+    return false;
+  }
+  const attrs = getAttrs(node);
+  return attrs["data-type"] === "text";
+}
+
+function hasValidTextLeafChild(el: JsonMlElement): boolean {
+  const children = getChildren(el);
+  if (children.length === 0) {
+    return false;
+  }
+  return children.every((child) => {
+    if (typeof child === "string") {
+      return false;
+    }
+    if (!isElement(child)) {
+      return false;
+    }
+    if (isTextSpan(child)) {
+      const leaves = getChildren(child);
+      return (
+        leaves.length > 0 &&
+        leaves.every(
+          (leaf) =>
+            isElement(leaf) &&
+            leaf[0] === "span" &&
+            getAttrs(leaf)["data-type"] === "leaf" &&
+            typeof getChildren(leaf)[0] === "string",
+        )
+      );
+    }
+    // 链接内允许嵌套规范 inlineCode / tag
+    return child[0] === "inlineCode" || child[0] === "tag";
+  });
+}
+
+function validateNode(node: unknown, pathLabel: string, violations: string[]): void {
+  if (!isElement(node)) {
+    return;
+  }
+
+  const tag = node[0];
+  const attrs = getAttrs(node);
+  const children = getChildren(node);
+
+  if (tag === "inlineCode") {
+    if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {
+      violations.push(`${pathLabel}.inlineCode: missing uuid`);
+    }
+    if (!hasValidTextLeafChild(node)) {
+      violations.push(
+        `${pathLabel}.inlineCode: children must be wrapped in span[data-type="text"] > span[data-type="leaf"] (no raw string children)`,
+      );
+    }
+  }
+
+  if (tag === "a") {
+    if (typeof attrs.href !== "string" || attrs.href.trim().length === 0) {
+      violations.push(`${pathLabel}.a: missing href`);
+    }
+    if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {
+      violations.push(`${pathLabel}.a: missing uuid`);
+    }
+    if (!hasValidTextLeafChild(node)) {
+      violations.push(
+        `${pathLabel}.a: children must be wrapped in span[data-type="text"] > span[data-type="leaf"] (no raw string children)`,
+      );
+    }
+  }
+
+  if (tag === "br") {
+    if (attrs.type !== "textWrapping") {
+      violations.push(`${pathLabel}.br: expected attrs.type="textWrapping"`);
+    }
+    if (!hasValidTextLeafChild(node)) {
+      violations.push(
+        `${pathLabel}.br: expected empty span[data-type="text"] > span[data-type="leaf"] child`,
+      );
+    }
+  }
+
+  // Slate 内联边界不变式：文本容器内的非文本内联元素前后必须有 span[data-type="text"] 节点包裹，且不可直接相邻
+  if (TEXT_CONTAINER_BLOCK_TAGS.has(tag)) {
+    const hasNonTextInline = children.some(
+      (child) => isElement(child) && NON_TEXT_INLINE_TAGS.has(child[0]),
+    );
+    if (hasNonTextInline) {
+      if (!isTextSpan(children[0])) {
+        violations.push(
+          `${pathLabel}.${tag}: first child must be span[data-type="text"] when block contains inline elements`,
+        );
+      }
+      if (!isTextSpan(children[children.length - 1])) {
+        violations.push(
+          `${pathLabel}.${tag}: last child must be span[data-type="text"] when block contains inline elements`,
+        );
+      }
+      for (let i = 0; i < children.length - 1; i += 1) {
+        const curr = children[i];
+        const next = children[i + 1];
+        if (
+          isElement(curr) &&
+          NON_TEXT_INLINE_TAGS.has(curr[0]) &&
+          isElement(next) &&
+          NON_TEXT_INLINE_TAGS.has(next[0])
+        ) {
+          violations.push(
+            `${pathLabel}.${tag}[${i}..${i + 1}]: adjacent inline elements (${curr[0]}, ${next[0]}) must be separated by span[data-type="text"]`,
+          );
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < children.length; i += 1) {
+    validateNode(children[i], `${pathLabel}.${tag}[${i}]`, violations);
+  }
+}
+
+export function validateAdocBlocksSchema(
+  blocks: readonly JsonMlElement[],
+): string[] {
+  const violations: string[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
+    const attrs = getAttrs(block);
+    if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {
+      violations.push(`blocks[${i}] (${block[0]}): missing top-level uuid`);
+    }
+    validateNode(block, `blocks[${i}]`, violations);
+  }
+  return violations;
+}

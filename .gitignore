@@ -10,6 +10,7 @@ coverage/
 *.har
 .env
 .env.*
+!.env.example
 
 # OS
 .DS_Store
