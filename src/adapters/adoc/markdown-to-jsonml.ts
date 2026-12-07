@@ -682,7 +682,9 @@ function convertMarkdownBlocks(
       blocks.push([
         "p",
         { uuid: buildContext.generateUuid() },
+        createEmptyTextSpan(),
         createFormulaTagNode(blockFormula.formula, buildContext),
+        createEmptyTextSpan(),
       ]);
       i = blockFormula.nextIndex;
       continue;

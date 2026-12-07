@@ -251,9 +251,7 @@ dtdoc doc update "<nodeId>" \
 默认测试套件全部针对本地内存级 `FakeAlidocsServer`（HTTP + WebSocket）与临时目录会话文件运行，**不会触发任何真实钉钉网络请求**：
 
 ```bash
-npm run typecheck
-npm run build
-npm test
+npm run check   # 等价于 npm run typecheck && npm test && npm run build
 ```
 
 ### 手工线上冒烟校验（Live Smoke）
@@ -272,6 +270,10 @@ DTDOC_SMOKE_DOC="https://alidocs.dingtalk.com/i/nodes/<你的测试文档nodeId>
 
 # 可选：跳过 overwrite --dry-run 探测
 npm run smoke:live -- "<nodeId>" --skip-overwrite-dry-run
+
+# 沙盒写入与服务端快照压缩回归（显式 opt-in，需 --allow-write；默认自动读取本地 gitignored .env.local 中的 DTDOC_SMOKE_DOC，并在测后恢复原文档）
+cp .env.example .env.local   # 在 .env.local 填入个人沙盒文档链接（绝不提交到 Git）
+npm run smoke:live:write -- --allow-write
 ```
 
 ---

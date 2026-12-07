@@ -499,7 +499,12 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
     // 检查独立公式段（第 2 个 body op）的 tag 结构与对应 init_we_plugin 载荷
     const standalonePara = bodyOps[1]!.value.n as [string, Record<string, unknown>, ...unknown[]];
     expect(standalonePara[0]).toBe("p");
-    const standaloneTag = standalonePara[2] as [
+    expect(standalonePara[2]).toEqual([
+      "span",
+      { "data-type": "text" },
+      ["span", { "data-type": "leaf" }, ""],
+    ]);
+    const standaloneTag = standalonePara[3] as [
       string,
       {
         tagType: string;
@@ -511,6 +516,11 @@ describe("数学公式（$...$ / $$...$$ ↔ 原生公式插件）双向读写�
       unknown,
     ];
     expect(standaloneTag[0]).toBe("tag");
+    expect(standalonePara[4]).toEqual([
+      "span",
+      { "data-type": "text" },
+      ["span", { "data-type": "leaf" }, ""],
+    ]);
     expect(standaloneTag[1]).toMatchObject({
       tagType: "hetu",
       height: 28,

@@ -146,7 +146,26 @@ describe("dtdoc 编译后 CLI 可执行入口（dist/bin/dtdoc.js）", () => {
       },
     });
 
-    // 4. 非法命令返回 INVALID_ARGUMENT 且退出码为 2
+    // 4. --version / -V 输出结构化版本信息且退出码为 0
+    for (const flag of ["--version", "-V"]) {
+      const verProc = await runBin([flag], {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        DTDOC_SESSION_PATH: sessionPath,
+      });
+      expect(verProc.status).toBe(0);
+      expect(JSON.parse(verProc.stdout)).toMatchObject({
+        ok: true,
+        command: "version",
+        data: {
+          name: "dingtalk-docs-skill",
+          version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+          nodeVersion: process.version,
+        },
+      });
+    }
+
+    // 5. 非法命令返回 INVALID_ARGUMENT 且退出码为 2
     const badProc = await runBin(["unknown"], {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
