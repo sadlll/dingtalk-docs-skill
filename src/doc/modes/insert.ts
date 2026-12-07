@@ -13,7 +13,7 @@ export const insertUpdateModeHandler: UpdateModeHandler = {
   mode: "insert",
 
   plan(context) {
-    const { nodeId, current, markdownContent, position, generateUuid } = context;
+    const { nodeId, current, markdownContent, contentBaseDir, position, generateUuid } = context;
     if (position !== "before" && position !== "after") {
       throw new CliError("INVALID_ARGUMENT", "insert 模式必须指定 --position <before|after>。");
     }
@@ -22,8 +22,9 @@ export const insertUpdateModeHandler: UpdateModeHandler = {
     const locator = parseSingleBlockLocator("insert", context);
     const anchor = resolveSingleBlockTarget(blocks, locator, nodeId);
     const insertIndex = position === "before" ? anchor.index : anchor.index + 1;
-    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
+      contentBaseDir,
       mainPartId,
       rawContentType,
       startIndex: insertIndex,
@@ -41,6 +42,7 @@ export const insertUpdateModeHandler: UpdateModeHandler = {
       mode: "insert",
       bodyOperations,
       pluginParts,
+      pendingImages,
       targetBlocks: [toBlockPreview(anchor)],
       removedBlocks: [],
       addedBlocks,

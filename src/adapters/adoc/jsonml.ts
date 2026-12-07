@@ -1,5 +1,6 @@
 import { isPlainObject } from "../../utils/guards.js";
 import type { JsonMlElement, PluginPartInit } from "../types.js";
+import type { PendingLocalImage } from "./local-image.js";
 
 /**
  * 文字文档（adoc）JSONML 基础工具、保留锚点检测与 Markdown → adoc 构建上下文：
@@ -19,6 +20,8 @@ export interface OpaqueDetection {
 export interface AdocBuildContext {
   generateUuid: () => string;
   pluginParts: PluginPartInit[];
+  contentBaseDir?: string;
+  pendingImages?: PendingLocalImage[];
 }
 
 export function isJsonMlElement(value: unknown): value is JsonMlElement {

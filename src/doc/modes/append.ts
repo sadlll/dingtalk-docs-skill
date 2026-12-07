@@ -19,12 +19,13 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
   mode: "append",
 
   plan(context: UpdatePlanContext): UpdatePlan {
-    const { current, markdownContent, generateUuid } = context;
+    const { current, markdownContent, contentBaseDir, generateUuid } = context;
 
     // root 子节点数量决定末尾插入的 0-based 起始索引
     const existingChildCount = getElementChildren(current.document.body).length;
-    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
+      contentBaseDir,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
       startIndex: existingChildCount,
@@ -41,6 +42,7 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
       mode: "append",
       bodyOperations,
       pluginParts,
+      pendingImages,
       targetBlocks: [],
       addedBlocks,
       riskSummary: {

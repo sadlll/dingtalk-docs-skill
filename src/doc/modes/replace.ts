@@ -17,7 +17,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
   mode: "replace",
 
   plan(context) {
-    const { nodeId, current, markdownContent, force, generateUuid } = context;
+    const { nodeId, current, markdownContent, contentBaseDir, force, generateUuid } = context;
     const { document } = current;
     const { blocks, mainPartId, rawContentType } = document;
     const locator = parseBlockRangeLocator(context) ?? parseSingleBlockLocator("replace", context);
@@ -25,8 +25,9 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
       ? resolveBlockRange(blocks, locator, nodeId)
       : [resolveSingleBlockTarget(blocks, locator, nodeId)];
     const targetIndex = targets[0]!.index;
-    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
+      contentBaseDir,
       mainPartId,
       rawContentType,
       startIndex: targetIndex,
@@ -50,6 +51,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
       mode: "replace",
       bodyOperations: [...deleteOps, ...insertOps],
       pluginParts,
+      pendingImages,
       targetBlocks,
       removedBlocks: targetBlocks,
       addedBlocks,

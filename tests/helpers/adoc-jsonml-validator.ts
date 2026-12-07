@@ -17,7 +17,7 @@ const TEXT_CONTAINER_BLOCK_TAGS = new Set([
   "blockquote",
 ]);
 
-const NON_TEXT_INLINE_TAGS = new Set(["inlineCode", "a", "br", "tag"]);
+const NON_TEXT_INLINE_TAGS = new Set(["inlineCode", "a", "br", "tag", "img"]);
 
 function isElement(node: unknown): node is JsonMlElement {
   return Array.isArray(node) && typeof node[0] === "string";
@@ -110,6 +110,47 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
     if (!hasValidTextLeafChild(node)) {
       violations.push(
         `${pathLabel}.br: expected empty span[data-type="text"] > span[data-type="leaf"] child`,
+      );
+    }
+  }
+
+  if (tag === "img") {
+    if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {
+      violations.push(`${pathLabel}.img: missing uuid`);
+    }
+    if (typeof attrs.name !== "string" || attrs.name.trim().length === 0) {
+      violations.push(`${pathLabel}.img: missing name`);
+    }
+    if (typeof attrs.size !== "number" || !Number.isFinite(attrs.size) || attrs.size <= 0) {
+      violations.push(`${pathLabel}.img: invalid size`);
+    }
+    if (typeof attrs.width !== "number" || !Number.isFinite(attrs.width) || attrs.width <= 0) {
+      violations.push(`${pathLabel}.img: invalid width`);
+    }
+    if (typeof attrs.height !== "number" || !Number.isFinite(attrs.height) || attrs.height <= 0) {
+      violations.push(`${pathLabel}.img: invalid height`);
+    }
+    if (typeof attrs.src !== "string" || attrs.src.trim().length === 0) {
+      violations.push(`${pathLabel}.img: missing src`);
+    }
+    const extraData = isPlainObject(attrs.extraData) ? attrs.extraData : undefined;
+    if (!extraData || typeof extraData.resourceId !== "string" || extraData.resourceId.trim().length === 0) {
+      violations.push(`${pathLabel}.img: missing extraData.resourceId`);
+    }
+    const metaData = extraData && isPlainObject(extraData.metaData) ? extraData.metaData : undefined;
+    if (
+      !metaData ||
+      typeof metaData.size !== "number" ||
+      typeof metaData.originWidth !== "number" ||
+      typeof metaData.originHeight !== "number" ||
+      metaData.format !== "png" ||
+      typeof metaData.ratio !== "number"
+    ) {
+      violations.push(`${pathLabel}.img: invalid extraData.metaData`);
+    }
+    if (!hasValidTextLeafChild(node)) {
+      violations.push(
+        `${pathLabel}.img: expected empty span[data-type="text"] > span[data-type="leaf"] child`,
       );
     }
   }
