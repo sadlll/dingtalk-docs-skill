@@ -712,6 +712,22 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
         }),
       },
       {
+        name: "flow 布局下节点悬空 laneId（未声明 lanes）",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "动作", laneId: "ghost_lane" }],
+        }),
+        expectedField: "nodes[0].laneId",
+      },
+      {
+        name: "flow 布局下节点悬空 stageId（未声明 stages）",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "动作", stageId: "ghost_stage" }],
+        }),
+        expectedField: "nodes[0].stageId",
+      },
+      {
         name: "edges 悬空引用",
         raw: JSON.stringify({
           layout: "flow",
@@ -1191,6 +1207,82 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     expect(nativeBlock.opaqueSummary).toContain("订单履约链路");
     expect(nativeBlock.opaqueSummary).toContain("<REDACTED>");
     expect(nativeBlock.opaqueSummary.length).toBeLessThanOrEqual(100);
+
+    // 7. 仅包含默认占位文案（"双击输入文本"）的白板不得把占位文案泄露到 opaqueSummary
+    const placeholderOnlyNodeId = "nodePlaceholderOnlyWhiteboard07";
+    server.setDocument({
+      nodeId: placeholderOnlyNodeId,
+      title: "纯占位白板测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage(
+        [
+          [
+            "card",
+            {
+              uuid: "blk-placeholder-wb",
+              cardType: "hetu",
+              height: 600,
+              metadata: { id: "part-placeholder-wb", type: WHITEBOARD_PLUGIN_TYPE },
+            },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+        {
+          extraParts: {
+            "part-placeholder-wb": {
+              id: "part-placeholder-wb",
+              type: WHITEBOARD_PLUGIN_TYPE,
+              version: 1,
+              data: {
+                data: {
+                  version: 1,
+                  type: "application/x-alidocs-package",
+                  main: "stage",
+                  parts: {
+                    stage: {
+                      id: "stage",
+                      type: "application/x-alidocs-draw",
+                      version: "2.0.0",
+                      data: {
+                        pages: [
+                          {
+                            id: "page",
+                            type: "page",
+                            shapes: [
+                              {
+                                id: "s_placeholder_1",
+                                type: "DMLPreset",
+                                text: {
+                                  default: {
+                                    type: "rich-text",
+                                    children: [{ type: "paragraph", children: [{ text: "双击输入文本" }] }],
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ),
+    });
+
+    const placeholderRead = await runCli(["doc", "read", placeholderOnlyNodeId, "--with-ids"], { env });
+    expect(placeholderRead.exitCode, placeholderRead.stdout).toBe(0);
+    const placeholderBlock = JSON.parse(placeholderRead.stdout).data.blocks[0];
+    expect(placeholderBlock).toMatchObject({
+      blockId: "blk-placeholder-wb",
+      opaque: true,
+      opaqueSubtype: "whiteboard",
+    });
+    expect(placeholderBlock.opaqueSummary).toBeUndefined();
+    expect(placeholderRead.stdout).not.toContain("双击输入文本");
   });
 
   it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {

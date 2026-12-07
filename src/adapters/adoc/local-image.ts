@@ -4,12 +4,18 @@ import { CliError } from "../../cli/errors.js";
 import type { UploadedPngMediaResult } from "../../transport/oss-image-uploader.js";
 import { isPlainObject } from "../../utils/guards.js";
 import type { JsonMlElement, NormalizedBlock } from "../types.js";
+import { tryFindInlineFormulaEnd, tryParseBlockFormula } from "./formula.js";
 import {
   getElementAttrs,
   getElementChildren,
   isJsonMlElement,
   type AdocBuildContext,
 } from "./jsonml.js";
+import {
+  isBlockBoundaryLine,
+  tryConsumeFencedCodeBlock,
+} from "./markdown-blocks.js";
+import { hasUnescapedPipe, isTableStartAt } from "./table.js";
 
 /**
  * 本地 PNG 内联图片（/tp）Markdown 解析、同步 Fail-Fast 预检、
@@ -20,14 +26,6 @@ export const DEFAULT_MAX_LOCAL_PNG_BYTES = 20 * 1024 * 1024; // 20 MiB
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const REMOTE_URL_SCHEME_RE = /^(?:https?:|data:|ftp:|blob:|file:)/i;
-const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/;
-const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-const HR_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
-const BLOCKQUOTE_RE = /^[ \t]*>[ \t]?(.*)$/;
-const TASK_LIST_RE = /^([ \t]*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
-const BULLET_LIST_RE = /^([ \t]*)[-*+]\s+(.*)$/;
-const ORDERED_LIST_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
-const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 export interface ParsedMarkdownImage {
   alt: string;
@@ -204,6 +202,13 @@ export function containsInlineMarkdownImage(input: string): boolean {
       }
       i += ticks;
       continue;
+    }
+    if (ch === "$") {
+      const closeIdx = tryFindInlineFormulaEnd(input, i);
+      if (closeIdx > i + 1) {
+        i = closeIdx + 1;
+        continue;
+      }
     }
     if (ch === "!" && input[i + 1] === "[") {
       if (parseMarkdownImageAt(input, i)) {
@@ -488,37 +493,17 @@ function isNextLineBlockBoundary(lines: readonly string[], index: number): boole
     return true;
   }
   const line = lines[index] ?? "";
-  const trimmed = line.trim();
-  if (trimmed.length === 0) {
-    return true;
-  }
-  if (
-    HEADING_RE.test(trimmed) ||
-    FENCE_OPEN_RE.test(trimmed) ||
-    HR_RE.test(line) ||
-    BLOCKQUOTE_RE.test(line) ||
-    TASK_LIST_RE.test(line) ||
-    BULLET_LIST_RE.test(line) ||
-    ORDERED_LIST_RE.test(line) ||
-    trimmed.startsWith("$$") ||
+  return (
+    isBlockBoundaryLine(line) ||
+    isTableStartAt(lines, index) ||
+    tryParseBlockFormula(lines, index) !== undefined ||
     tryParseStandaloneMarkdownImage(line) !== undefined
-  ) {
-    return true;
-  }
-  // 表格起始检查（当前行含 | 且下一行为分隔行）
-  if (
-    line.includes("|") &&
-    index + 1 < lines.length &&
-    TABLE_SEP_RE.test(lines[index + 1] ?? "")
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 /**
  * 写前同步 Fail-Fast 预检（在发起任何远端 HTTP/WS 请求之前执行）：
- * 扫描 Markdown 中的所有非围栏代码块图片引用，拒绝远程 URL、图文混排、非法路径与非 PNG 文件。
+ * 扫描 Markdown 中的所有非围栏代码块与非公式块图片引用，拒绝远程 URL、图文混排、非法路径与非 PNG 文件。
  */
 export function preflightLocalImagesInMarkdown(
   markdown: string,
@@ -531,7 +516,6 @@ export function preflightLocalImagesInMarkdown(
   const lines = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   let i = 0;
   let prevWasPlainParagraphLine = false;
-  let inTable = false;
 
   while (i < lines.length) {
     const line = lines[i] ?? "";
@@ -539,27 +523,23 @@ export function preflightLocalImagesInMarkdown(
 
     if (trimmed.length === 0) {
       prevWasPlainParagraphLine = false;
-      inTable = false;
       i += 1;
       continue;
     }
 
-    // 跳过围栏代码块
-    const fenceOpen = FENCE_OPEN_RE.exec(trimmed);
-    if (fenceOpen?.[1]) {
+    // 跳过围栏代码块（与主解析器规则保持一致）
+    const fenced = tryConsumeFencedCodeBlock(lines, i);
+    if (fenced) {
       prevWasPlainParagraphLine = false;
-      inTable = false;
-      const fenceChar = fenceOpen[1][0]!;
-      const fenceLen = fenceOpen[1].length;
-      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
-      i += 1;
-      while (i < lines.length) {
-        if (closeRe.test((lines[i] ?? "").trim())) {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = fenced.nextIndex;
+      continue;
+    }
+
+    // 跳过独立数学公式块 $$...$$（单行与多行，与主解析器规则保持一致）
+    const blockFormula = tryParseBlockFormula(lines, i);
+    if (blockFormula) {
+      prevWasPlainParagraphLine = false;
+      i = blockFormula.nextIndex;
       continue;
     }
 
@@ -575,7 +555,6 @@ export function preflightLocalImagesInMarkdown(
         options.maxBytes,
       );
       prevWasPlainParagraphLine = false;
-      inTable = false;
       i += 1;
       continue;
     }
@@ -585,27 +564,28 @@ export function preflightLocalImagesInMarkdown(
       throw createInlineImageRejectedError();
     }
 
-    if (
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      TABLE_SEP_RE.test(lines[i + 1] ?? "")
-    ) {
-      inTable = true;
+    // GFM 表格块（扫描每一行拒绝表格内图片，并在表格结束后允许紧跟独立图片）
+    if (isTableStartAt(lines, i)) {
       prevWasPlainParagraphLine = false;
       i += 2;
+      while (i < lines.length) {
+        const nextLine = lines[i] ?? "";
+        if (
+          nextLine.trim().length === 0 ||
+          isBlockBoundaryLine(nextLine) ||
+          !hasUnescapedPipe(nextLine)
+        ) {
+          break;
+        }
+        if (containsInlineMarkdownImage(nextLine)) {
+          throw createInlineImageRejectedError();
+        }
+        i += 1;
+      }
       continue;
     }
 
-    if (inTable) {
-      if (line.includes("|") && !isNextLineBlockBoundary(lines, i)) {
-        prevWasPlainParagraphLine = false;
-        i += 1;
-        continue;
-      }
-      inTable = false;
-    }
-
-    prevWasPlainParagraphLine = !isNextLineBlockBoundary(lines, i);
+    prevWasPlainParagraphLine = !isBlockBoundaryLine(line);
     i += 1;
   }
 }

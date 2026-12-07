@@ -110,14 +110,22 @@ export interface FakeDocumentConfig {
     | { kind: "error"; status: number; body: string };
 }
 
+export type FakeStsBehaviorResolver =
+  | FakeStsBehavior
+  | ((callIndex: number) => FakeStsBehavior);
+
+export type FakeOssUploadBehaviorResolver =
+  | FakeOssUploadBehavior
+  | ((callIndex: number) => FakeOssUploadBehavior);
+
 export interface FakeAlidocsHttpServer {
   baseUrl: string;
   server: http.Server;
   requests: CapturedRequest[];
   ossUploads: CapturedOssUpload[];
   setLoginStatusBehavior(behavior: LoginStatusBehavior): void;
-  setStsBehavior(behavior: FakeStsBehavior): void;
-  setOssUploadBehavior(behavior: FakeOssUploadBehavior): void;
+  setStsBehavior(behavior: FakeStsBehaviorResolver): void;
+  setOssUploadBehavior(behavior: FakeOssUploadBehaviorResolver): void;
   setDocument(doc: FakeDocumentConfig): void;
   getDocument(nodeId: string): FakeDocumentConfig | undefined;
   clearRequests(): void;
@@ -183,7 +191,7 @@ function computeExpectedOssV1Signature(
       key.toLowerCase(),
       Array.isArray(value) ? value.join(",") : String(value ?? "").trim(),
     ] as const)
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, value]) => `${key}:${value}\n`)
     .join("");
   const stringToSign = [
@@ -203,8 +211,10 @@ export async function startFakeAlidocsHttpServer(
   initialBehavior: LoginStatusBehavior = { kind: "valid" },
 ): Promise<FakeAlidocsHttpServer> {
   let behavior = initialBehavior;
-  let stsBehavior: FakeStsBehavior = { kind: "ok" };
-  let ossUploadBehavior: FakeOssUploadBehavior = { kind: "ok" };
+  let stsBehavior: FakeStsBehaviorResolver = { kind: "ok" };
+  let stsCallCount = 0;
+  let ossUploadBehavior: FakeOssUploadBehaviorResolver = { kind: "ok" };
+  let ossUploadCallCount = 0;
   let uploadSeq = 0;
   let serverBaseUrl = "";
   const requests: CapturedRequest[] = [];
@@ -564,8 +574,11 @@ export async function startFakeAlidocsHttpServer(
       method === "GET" &&
       parsedUrl.pathname === "/core/api/resources/1/sts_access_info"
     ) {
-      if (stsBehavior.kind === "unauthorized") {
-        const status = stsBehavior.status ?? 401;
+      const currentStsBehavior =
+        typeof stsBehavior === "function" ? stsBehavior(stsCallCount) : stsBehavior;
+      stsCallCount += 1;
+      if (currentStsBehavior.kind === "unauthorized") {
+        const status = currentStsBehavior.status ?? 401;
         res.writeHead(status, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
@@ -576,9 +589,9 @@ export async function startFakeAlidocsHttpServer(
         );
         return;
       }
-      if (stsBehavior.kind === "error") {
-        res.writeHead(stsBehavior.status, { "content-type": "text/plain" });
-        res.end(stsBehavior.body);
+      if (currentStsBehavior.kind === "error") {
+        res.writeHead(currentStsBehavior.status, { "content-type": "text/plain" });
+        res.end(currentStsBehavior.body);
         return;
       }
 
@@ -595,13 +608,13 @@ export async function startFakeAlidocsHttpServer(
         return;
       }
 
-      const accessKeyId = stsBehavior.accessKeyId ?? "STS.FAKE_ACCESS_KEY_ID_27";
-      const accessKeySecret = stsBehavior.accessKeySecret ?? "FAKE_STS_SECRET_KEY_27_ABCDEF";
-      const securityToken = stsBehavior.securityToken ?? "FAKE_STS_SECURITY_TOKEN_27_XYZ";
-      const bucketName = stsBehavior.bucketName ?? "fake-alidocs-bucket";
-      const uploadPathPrefix = stsBehavior.uploadPathPrefix ?? "res/img/";
+      const accessKeyId = currentStsBehavior.accessKeyId ?? "STS.FAKE_ACCESS_KEY_ID_27";
+      const accessKeySecret = currentStsBehavior.accessKeySecret ?? "FAKE_STS_SECRET_KEY_27_ABCDEF";
+      const securityToken = currentStsBehavior.securityToken ?? "FAKE_STS_SECURITY_TOKEN_27_XYZ";
+      const bucketName = currentStsBehavior.bucketName ?? "fake-alidocs-bucket";
+      const uploadPathPrefix = currentStsBehavior.uploadPathPrefix ?? "res/img/";
       const callback =
-        stsBehavior.callback ?? {
+        currentStsBehavior.callback ?? {
           callbackUrl: "https://alidocs.example.invalid/core/api/resources/oss/callback",
           callbackBody: "resource_type=${x:resource_type}&res_name=${x:res_name}",
         };
@@ -639,13 +652,18 @@ export async function startFakeAlidocsHttpServer(
 
     // 6. 本地 OSS V1 签名直传与钉钉回调仿真：PUT /oss-upload/<bucketName>/<objectKey>
     if (method === "PUT" && parsedUrl.pathname.startsWith("/oss-upload/")) {
-      if (ossUploadBehavior.kind === "error") {
-        res.writeHead(ossUploadBehavior.status, { "content-type": "text/plain" });
-        res.end(ossUploadBehavior.body);
+      const currentOssBehavior =
+        typeof ossUploadBehavior === "function"
+          ? ossUploadBehavior(ossUploadCallCount)
+          : ossUploadBehavior;
+      ossUploadCallCount += 1;
+      if (currentOssBehavior.kind === "error") {
+        res.writeHead(currentOssBehavior.status, { "content-type": "text/plain" });
+        res.end(currentOssBehavior.body);
         return;
       }
-      if (ossUploadBehavior.kind === "echo_error") {
-        const status = ossUploadBehavior.status ?? 500;
+      if (currentOssBehavior.kind === "echo_error") {
+        const status = currentOssBehavior.status ?? 500;
         const actualUploadUrl = `${serverBaseUrl}${rawUrl}`;
         res.writeHead(status, { "content-type": "text/plain" });
         res.end(
@@ -815,9 +833,11 @@ export async function startFakeAlidocsHttpServer(
     },
     setStsBehavior(next) {
       stsBehavior = next;
+      stsCallCount = 0;
     },
     setOssUploadBehavior(next) {
       ossUploadBehavior = next;
+      ossUploadCallCount = 0;
     },
     setDocument(doc) {
       registerDocument(doc);

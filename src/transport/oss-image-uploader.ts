@@ -51,6 +51,7 @@ function parseStsAccessInfo(
   payload: unknown,
   httpStatus: number,
   rawSnippet: string,
+  fileName: string,
 ): ParsedStsAccessInfo {
   const root = isPlainObject(payload) ? payload : undefined;
   const data = root && isPlainObject(root.data) ? root.data : undefined;
@@ -58,7 +59,7 @@ function parseStsAccessInfo(
     throw new CliError(
       "PROTOCOL_ERROR",
       "获取图片上传 STS 凭据响应缺少 data 字段。",
-      { httpStatus, bodySnippet: rawSnippet },
+      { httpStatus, fileName, bodySnippet: rawSnippet },
     );
   }
 
@@ -96,7 +97,7 @@ function parseStsAccessInfo(
     throw new CliError(
       "PROTOCOL_ERROR",
       "获取图片上传 STS 凭据响应缺少必要字段（accessKeyId/accessKeySecret/securityToken/callback/resTypeToOssInfoMap[\"0\"]）。",
-      { httpStatus },
+      { httpStatus, fileName },
     );
   }
 
@@ -144,7 +145,7 @@ export function signOssV1Request(options: {
   const canonicalOssHeaders = Object.entries(options.ossHeaders)
     .map(([key, value]) => [key.toLowerCase(), value.trim()] as const)
     .filter(([key]) => key.startsWith("x-oss-"))
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, value]) => `${key}:${value}\n`)
     .join("");
 
@@ -180,7 +181,7 @@ export async function uploadLocalPngToDingTalk(
     throw new CliError(
       "AUTH_EXPIRED",
       "当前网页会话缺少 doc_atoken 凭据，无法上传本地 PNG 图片，请执行 dtdoc auth login 重新登录。",
-      { source: httpClient.session.source },
+      { source: httpClient.session.source, fileName },
     );
   }
   httpClient.redactor.registerSecret(docAtoken);
@@ -208,7 +209,17 @@ export async function uploadLocalPngToDingTalk(
     },
     includeXsrf: true,
   });
-  httpClient.assertAuthenticatedResponse(stsResponse);
+  try {
+    httpClient.assertAuthenticatedResponse(stsResponse);
+  } catch (err) {
+    if (err instanceof CliError) {
+      throw new CliError(err.errorCode, err.message, {
+        ...(err.details ?? {}),
+        fileName,
+      });
+    }
+    throw err;
+  }
 
   const stsRawText = await stsResponse.text();
   if (stsResponse.status !== 200) {
@@ -217,6 +228,7 @@ export async function uploadLocalPngToDingTalk(
       `获取图片上传 STS 凭据失败（HTTP ${stsResponse.status}）。`,
       {
         httpStatus: stsResponse.status,
+        fileName,
         bodySnippet: httpClient.redactor.redactSnippet(stsRawText, 200),
       },
     );
@@ -231,6 +243,7 @@ export async function uploadLocalPngToDingTalk(
       "获取图片上传 STS 凭据返回非 JSON 响应。",
       {
         httpStatus: stsResponse.status,
+        fileName,
         bodySnippet: httpClient.redactor.redactSnippet(stsRawText, 200),
       },
     );
@@ -240,6 +253,7 @@ export async function uploadLocalPngToDingTalk(
     stsParsedJson,
     stsResponse.status,
     httpClient.redactor.redactSnippet(stsRawText, 200),
+    fileName,
   );
 
   // 立即将全部 STS 临时凭据纳入全局脱敏器

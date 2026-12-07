@@ -18,6 +18,17 @@ import {
   type PendingLocalImage,
 } from "./local-image.js";
 import {
+  ALERT_HEADER_RE,
+  BLOCKQUOTE_RE,
+  BULLET_LIST_RE,
+  HEADING_RE,
+  HR_RE,
+  ORDERED_LIST_RE,
+  TASK_LIST_RE,
+  isBlockBoundaryLine,
+  tryConsumeFencedCodeBlock,
+} from "./markdown-blocks.js";
+import {
   buildSimpleTableBlock,
   hasUnescapedPipe,
   isTableStartAt,
@@ -585,31 +596,6 @@ function computeIndentLevel(rawIndent: string): number {
   return Math.floor(spaces / 2);
 }
 
-const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/;
-const HR_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
-const BLOCKQUOTE_RE = /^[ \t]*>[ \t]?(.*)$/;
-const ALERT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i;
-const TASK_LIST_RE = /^([ \t]*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
-const BULLET_LIST_RE = /^([ \t]*)[-*+]\s+(.*)$/;
-const ORDERED_LIST_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
-
-function isBlockBoundaryLine(line: string, inCallout = false): boolean {
-  const trimmed = line.trim();
-  if (trimmed.length === 0) {
-    return true;
-  }
-  return (
-    HEADING_RE.test(trimmed) ||
-    FENCE_OPEN_RE.test(trimmed) ||
-    (!inCallout && HR_RE.test(line)) ||
-    BLOCKQUOTE_RE.test(line) ||
-    TASK_LIST_RE.test(line) ||
-    BULLET_LIST_RE.test(line) ||
-    ORDERED_LIST_RE.test(line)
-  );
-}
-
 type ListKind = "bullet" | "ordered" | "task";
 
 function convertMarkdownBlocks(
@@ -654,27 +640,12 @@ function convertMarkdownBlocks(
     }
 
     // 1. 围栏代码块 ```lang ... ``` 或 ~~~lang ... ~~~
-    const fenceOpen = FENCE_OPEN_RE.exec(trimmed);
-    if (fenceOpen?.[1]) {
+    const fenced = tryConsumeFencedCodeBlock(lines, i);
+    if (fenced) {
       resetListContext();
-      const fenceMarker = fenceOpen[1];
-      const fenceChar = fenceMarker[0]!;
-      const fenceLen = fenceMarker.length;
-      const rawSyntax = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] || "";
+      const { rawSyntax, codeLines, nextIndex } = fenced;
       const syntax = rawSyntax || "plaintext";
-      const codeLines: string[] = [];
-      i += 1;
-
-      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
-      while (i < lines.length) {
-        const candidate = lines[i] ?? "";
-        if (closeRe.test(candidate.trim())) {
-          i += 1;
-          break;
-        }
-        codeLines.push(candidate);
-        i += 1;
-      }
+      i = nextIndex;
 
       const code = codeLines.join("\n");
       if (!inCallout && isWhiteboardFenceLanguage(rawSyntax)) {

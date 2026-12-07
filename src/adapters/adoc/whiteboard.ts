@@ -1,6 +1,11 @@
 import { CliError } from "../../cli/errors.js";
 import { isPlainObject } from "../../utils/guards.js";
-import type { AlidocsPackagePart, JsonMlElement, PluginPartInit } from "../types.js";
+import type {
+  AlidocsPackagePart,
+  JsonMlElement,
+  PluginPartInit,
+  WhiteboardPreviewSummary,
+} from "../types.js";
 import type { AdocBuildContext } from "./jsonml.js";
 import { WHITEBOARD_PLUGIN_TYPE } from "./plugin-parts.js";
 
@@ -66,17 +71,7 @@ export interface NormalizedWhiteboardSpec {
   edges: WhiteboardEdgeSpec[];
 }
 
-export interface WhiteboardPreviewSummary {
-  layout: WhiteboardLayout;
-  title?: string;
-  height: number;
-  laneCount: number;
-  stageCount: number;
-  nodeCount: number;
-  edgeCount: number;
-  lanes?: string[];
-  stages?: string[];
-}
+export type { WhiteboardPreviewSummary };
 
 const DEFAULT_CARD_HEIGHT = 600;
 const MIN_CARD_HEIGHT = 300;
@@ -340,7 +335,7 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
     let laneId: string | undefined;
     if (item.laneId !== undefined) {
       laneId = requireNonEmptyString(item.laneId, `${path}.laneId`);
-      if (laneIds.size > 0 && !laneIds.has(laneId)) {
+      if (!laneIds.has(laneId)) {
         invalidSpec(`"${path}.laneId" 引用了不存在的泳道 id "${laneId}"。`, `${path}.laneId`);
       }
     } else if (layout === "swimlane") {
@@ -350,7 +345,7 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
     let stageId: string | undefined;
     if (item.stageId !== undefined) {
       stageId = requireNonEmptyString(item.stageId, `${path}.stageId`);
-      if (stageIds.size > 0 && !stageIds.has(stageId)) {
+      if (!stageIds.has(stageId)) {
         invalidSpec(`"${path}.stageId" 引用了不存在的阶段 id "${stageId}"。`, `${path}.stageId`);
       }
     } else if (layout === "swimlane") {
@@ -478,6 +473,74 @@ function createDmlPresetShape(params: {
     stroke,
     text: createShapeRichText(text, { fontSize, bold, color: textColor }),
   };
+}
+
+function createBoardTitleShape(
+  title: string,
+  box: LayoutBox,
+): Record<string, unknown> {
+  return createDmlPresetShape({
+    id: "board_title",
+    geom: "rect",
+    box,
+    fill: "#F2F3F5",
+    stroke: "#C9CDD4",
+    text: title,
+    fontSize: 18,
+    bold: true,
+    textColor: "#1F2329",
+  });
+}
+
+function createNodeShape(params: {
+  node: NormalizedWhiteboardSpec["nodes"][number];
+  index: number;
+  columnX: number;
+  columnWidth: number;
+  y: number;
+}): { shapeId: string; box: LayoutBox; shape: Record<string, unknown> } {
+  const { node, index, columnX, columnWidth, y } = params;
+  const style = NODE_STYLE_BY_KIND[node.kind];
+  const shapeId = `node_${index}`;
+  const box: LayoutBox = {
+    x: Math.round(columnX + (columnWidth - style.width) / 2),
+    y,
+    width: style.width,
+    height: style.height,
+  };
+  return {
+    shapeId,
+    box,
+    shape: createDmlPresetShape({
+      id: shapeId,
+      geom: style.geom,
+      box,
+      fill: style.fill,
+      stroke: style.stroke,
+      text: node.label,
+      fontSize: 13,
+      textColor: style.textColor,
+    }),
+  };
+}
+
+function placeVerticalNodeStack(params: {
+  items: ReadonlyArray<{ node: NormalizedWhiteboardSpec["nodes"][number]; index: number }>;
+  columnX: number;
+  columnWidth: number;
+  startY: number;
+  gapY: number;
+  shapes: Array<Record<string, unknown>>;
+  nodePlacement: Map<string, { shapeId: string; box: LayoutBox }>;
+}): void {
+  const { items, columnX, columnWidth, gapY, shapes, nodePlacement } = params;
+  let cursorY = params.startY;
+  for (const { node, index } of items) {
+    const placed = createNodeShape({ node, index, columnX, columnWidth, y: cursorY });
+    nodePlacement.set(node.id, { shapeId: placed.shapeId, box: placed.box });
+    shapes.push(placed.shape);
+    cursorY += placed.box.height + gapY;
+  }
 }
 
 type AnchorSideIndex = 0 | 1 | 2 | 3;
@@ -661,16 +724,11 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
   // 2. 可选顶置标题条
   if (spec.title) {
     shapes.push(
-      createDmlPresetShape({
-        id: "board_title",
-        geom: "rect",
-        box: { x: ORIGIN_X, y: ORIGIN_Y, width: totalWidth, height: TITLE_HEIGHT },
-        fill: "#F2F3F5",
-        stroke: "#C9CDD4",
-        text: spec.title,
-        fontSize: 18,
-        bold: true,
-        textColor: "#1F2329",
+      createBoardTitleShape(spec.title, {
+        x: ORIGIN_X,
+        y: ORIGIN_Y,
+        width: totalWidth,
+        height: TITLE_HEIGHT,
       }),
     );
   }
@@ -748,34 +806,18 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
       const totalStackHeight =
         items.reduce((sum, item) => sum + NODE_STYLE_BY_KIND[item.node.kind].height, 0) +
         (items.length - 1) * NODE_GAP_Y;
-      let cursorY = Math.round(
+      const startY = Math.round(
         rowYs[rowIdx]! + (rowHeights[rowIdx]! - totalStackHeight) / 2,
       );
-
-      for (const { node, index } of items) {
-        const style = NODE_STYLE_BY_KIND[node.kind];
-        const shapeId = `node_${index}`;
-        const box: LayoutBox = {
-          x: Math.round(laneXs[colIdx]! + (LANE_COL_WIDTH - style.width) / 2),
-          y: cursorY,
-          width: style.width,
-          height: style.height,
-        };
-        nodePlacement.set(node.id, { shapeId, box });
-        shapes.push(
-          createDmlPresetShape({
-            id: shapeId,
-            geom: style.geom,
-            box,
-            fill: style.fill,
-            stroke: style.stroke,
-            text: node.label,
-            fontSize: 13,
-            textColor: style.textColor,
-          }),
-        );
-        cursorY += style.height + NODE_GAP_Y;
-      }
+      placeVerticalNodeStack({
+        items,
+        columnX: laneXs[colIdx]!,
+        columnWidth: LANE_COL_WIDTH,
+        startY,
+        gapY: NODE_GAP_Y,
+        shapes,
+        nodePlacement,
+      });
     });
   });
 
@@ -912,16 +954,11 @@ function layoutFlowShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, 
   const shapes: Array<Record<string, unknown>> = [];
   if (spec.title) {
     shapes.push(
-      createDmlPresetShape({
-        id: "board_title",
-        geom: "rect",
-        box: { x: ORIGIN_X, y: ORIGIN_Y, width: totalWidth, height: TITLE_HEIGHT },
-        fill: "#F2F3F5",
-        stroke: "#C9CDD4",
-        text: spec.title,
-        fontSize: 18,
-        bold: true,
-        textColor: "#1F2329",
+      createBoardTitleShape(spec.title, {
+        x: ORIGIN_X,
+        y: ORIGIN_Y,
+        width: totalWidth,
+        height: TITLE_HEIGHT,
       }),
     );
   }
@@ -932,32 +969,16 @@ function layoutFlowShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, 
     if (items.length === 0) continue;
 
     const colX = ORIGIN_X + colIdx * (COL_WIDTH + COL_GAP);
-    let cursorY = Math.round(bodyTopY + (maxColHeight - colHeights[colIdx]!) / 2);
-
-    for (const { node, index } of items) {
-      const style = NODE_STYLE_BY_KIND[node.kind];
-      const shapeId = `node_${index}`;
-      const box: LayoutBox = {
-        x: Math.round(colX + (COL_WIDTH - style.width) / 2),
-        y: cursorY,
-        width: style.width,
-        height: style.height,
-      };
-      nodePlacement.set(node.id, { shapeId, box });
-      shapes.push(
-        createDmlPresetShape({
-          id: shapeId,
-          geom: style.geom,
-          box,
-          fill: style.fill,
-          stroke: style.stroke,
-          text: node.label,
-          fontSize: 13,
-          textColor: style.textColor,
-        }),
-      );
-      cursorY += style.height + ROW_GAP;
-    }
+    const startY = Math.round(bodyTopY + (maxColHeight - colHeights[colIdx]!) / 2);
+    placeVerticalNodeStack({
+      items,
+      columnX: colX,
+      columnWidth: COL_WIDTH,
+      startY,
+      gapY: ROW_GAP,
+      shapes,
+      nodePlacement,
+    });
   }
 
   shapes.push(...buildConnectorShapes(spec.edges, nodePlacement));
@@ -1091,9 +1112,12 @@ function extractStageShapesFromPartData(partData: unknown): Array<Record<string,
   return allShapes;
 }
 
-export function extractWhiteboardSummaryLabels(partData: unknown): string[] {
+export function extractWhiteboardSummaryLabels(partData: unknown): string[] | undefined {
   const shapes = extractStageShapesFromPartData(partData);
-  if (!shapes || shapes.length === 0) {
+  if (shapes === undefined) {
+    return undefined;
+  }
+  if (shapes.length === 0) {
     return [];
   }
 
