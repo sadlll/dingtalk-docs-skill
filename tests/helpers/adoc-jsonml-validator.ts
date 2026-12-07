@@ -114,6 +114,34 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
     }
   }
 
+  if (tag === "card" && attrs.cardType === "hetu") {
+    if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {
+      violations.push(`${pathLabel}.card: missing uuid`);
+    }
+    if (
+      typeof attrs.height !== "number" ||
+      !Number.isFinite(attrs.height) ||
+      attrs.height <= 0
+    ) {
+      violations.push(`${pathLabel}.card: expected positive numeric attrs.height`);
+    }
+    if (!isPlainObject(attrs.metadata)) {
+      violations.push(`${pathLabel}.card: missing attrs.metadata object`);
+    } else {
+      if (typeof attrs.metadata.id !== "string" || attrs.metadata.id.trim().length === 0) {
+        violations.push(`${pathLabel}.card: missing attrs.metadata.id`);
+      }
+      if (typeof attrs.metadata.type !== "string" || attrs.metadata.type.trim().length === 0) {
+        violations.push(`${pathLabel}.card: missing attrs.metadata.type`);
+      }
+    }
+    if (!hasValidTextLeafChild(node)) {
+      violations.push(
+        `${pathLabel}.card: expected empty span[data-type="text"] > span[data-type="leaf"] child`,
+      );
+    }
+  }
+
   // Slate 内联边界不变式：文本容器内的非文本内联元素前后必须有 span[data-type="text"] 节点包裹，且不可直接相邻
   if (TEXT_CONTAINER_BLOCK_TAGS.has(tag)) {
     const hasNonTextInline = children.some(

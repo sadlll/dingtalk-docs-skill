@@ -1,0 +1,1216 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { JsonMlElement } from "../src/adapters/types.js";
+import { runCli } from "../src/cli/run-cli.js";
+import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
+import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
+import type { FakeAlidocsServer } from "./helpers/fake-alidocs-server.js";
+import { createTestServerHarness } from "./helpers/test-env.js";
+
+const WHITEBOARD_PLUGIN_TYPE = "application/x-alidocs-plugin-draw";
+const EXPECTED_METADATA_PARTS = [
+  "preferences",
+  "shape_update_info",
+  "shape_lock_info",
+  "shape_prompt_info",
+  "tags",
+  "font_metadata",
+] as const;
+
+const harness = createTestServerHarness({
+  tempDirPrefix: "dtdoc-whiteboard-test-",
+  cookieHeader:
+    "doc_atoken=WHITEBOARD_COOKIE_SECRET_112233; XSRF-TOKEN=WHITEBOARD_XSRF_SECRET_445566",
+});
+
+afterEach(async () => {
+  await harness.cleanup();
+});
+
+interface ShapeBox {
+  id: string;
+  type: string;
+  geom?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rectData?: { x: number; y: number; width: number; height: number; angle: number };
+  sticky?: number;
+  playOrder?: number;
+  fill?: string;
+  stroke?: string;
+  text?: {
+    default?: {
+      type?: string;
+      children?: Array<{
+        type?: string;
+        children?: Array<{ text?: string }>;
+      }>;
+    };
+    $schema?: string;
+  };
+}
+
+interface PolyLineShape {
+  id: string;
+  type: "polyLine";
+  from: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
+  to: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
+  stroke?: string;
+  toMarker?: unknown;
+  text?: ShapeBox["text"];
+}
+
+function readDeltaOperations(server: FakeAlidocsServer): Array<Record<string, unknown>> {
+  const ops: Array<Record<string, unknown>> = [];
+  for (const conn of server.wsConnections) {
+    for (const entry of conn.frames) {
+      if (entry.direction === "inbound" && entry.frame.path === "/s/delta") {
+        const payload = entry.frame.payload as { operations?: string };
+        if (typeof payload.operations === "string") {
+          ops.push(...(JSON.parse(payload.operations) as Array<Record<string, unknown>>));
+        }
+      }
+    }
+  }
+  return ops;
+}
+
+function getShapeText(shape: { text?: ShapeBox["text"] }): string {
+  const paragraphs = shape.text?.default?.children ?? [];
+  return paragraphs
+    .map((p) => (p.children ?? []).map((span) => span.text ?? "").join(""))
+    .join(" ")
+    .trim();
+}
+
+function boxesOverlap(a: ShapeBox, b: ShapeBox): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写入与只读摘要 (#28)", () => {
+  it("支持 swimlane 布局通过 --mode insert 完成 --dry-run 预览与单次原子提交，产出无重叠坐标、可见列头与磁吸 ArrowMarker 箭头", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardSwimlane01";
+    server.setDocument({
+      nodeId,
+      title: "研发流程 SOP",
+      baseVersion: 5,
+      packageContent: buildAdocPackage([
+        [
+          "h2",
+          { uuid: "blk-section-flow" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "跨角色发布流程"]],
+        ],
+        [
+          "p",
+          { uuid: "blk-after-note" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "后续说明段落"]],
+        ],
+      ]),
+    });
+
+    const env = harness.createTestEnv(server);
+    const whiteboardSpec = {
+      schemaVersion: "1.0",
+      layout: "swimlane",
+      title: "迭代研发与发布泳道图",
+      height: 680,
+      lanes: [
+        { id: "pm", title: "产品", color: "#1677FF" },
+        { id: "dev", title: "开发", color: "#00B42A" },
+        { id: "qa", title: "测试", color: "#FF7D00" },
+      ],
+      stages: [
+        { id: "design", title: "需求与设计" },
+        { id: "impl", title: "实现与验证" },
+        { id: "release", title: "发布验收" },
+      ],
+      nodes: [
+        { id: "prd", label: "输出 PRD", laneId: "pm", stageId: "design", kind: "start" },
+        { id: "tech", label: "技术方案评审", laneId: "dev", stageId: "design", kind: "action" },
+        { id: "code", label: "编码开发", laneId: "dev", stageId: "impl", kind: "action" },
+        { id: "ut", label: "单元自测", laneId: "dev", stageId: "impl", kind: "action" },
+        { id: "test", label: "提测回归", laneId: "qa", stageId: "impl", kind: "decision" },
+        { id: "ship", label: "上线验收", laneId: "pm", stageId: "release", kind: "end" },
+      ],
+      edges: [
+        { from: "prd", to: "tech", label: "评审通过" },
+        { from: "tech", to: "code" },
+        { from: "code", to: "ut" },
+        { from: "ut", to: "test", label: "提测" },
+        { from: "test", to: "ship", label: "回归通过" },
+      ],
+    };
+
+    const markdown = [
+      "```dingtalk-whiteboard",
+      JSON.stringify(whiteboardSpec, null, 2),
+      "```",
+    ].join("\n");
+
+    // 1. --dry-run：零 WS 建连，返回结构化白板预览
+    const dryRunRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "insert",
+        "--block-id",
+        "blk-section-flow",
+        "--position",
+        "after",
+        "--revision",
+        "5",
+        "--content",
+        markdown,
+        "--dry-run",
+      ],
+      { env },
+    );
+    expect(dryRunRes.exitCode, dryRunRes.stdout).toBe(0);
+    expect(server.wsConnections).toHaveLength(0);
+    const dryRunParsed = JSON.parse(dryRunRes.stdout);
+    expect(dryRunParsed).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        mode: "insert",
+        dryRun: true,
+        applied: false,
+        insertStartIndex: 1,
+        operationCount: 2,
+        addedBlocks: [
+          {
+            index: 1,
+            type: "card",
+            opaque: true,
+            opaqueSubtype: "whiteboard",
+            whiteboard: {
+              layout: "swimlane",
+              title: "迭代研发与发布泳道图",
+              height: 680,
+              laneCount: 3,
+              stageCount: 3,
+              nodeCount: 6,
+              edgeCount: 5,
+              lanes: ["产品", "开发", "测试"],
+              stages: ["需求与设计", "实现与验证", "发布验收"],
+            },
+          },
+        ],
+      },
+    });
+    expect(dryRunParsed.data.addedBlocks[0].opaqueSummary).toContain("迭代研发与发布泳道图");
+
+    // 2. --yes：单次 WS /s/delta 原子提交（card + init_we_plugin），并通过写后纯 HTTP 回读校验
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "insert",
+        "--block-id",
+        "blk-section-flow",
+        "--position",
+        "after",
+        "--revision",
+        "5",
+        "--content",
+        markdown,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    expect(writeParsed).toMatchObject({
+      ok: true,
+      transport: "ws",
+      data: {
+        mode: "insert",
+        applied: true,
+        verified: true,
+        baseRevision: 5,
+        newRevision: 6,
+        verification: {
+          readBackTransport: "http",
+          snapshotCompacted: true,
+        },
+      },
+    });
+
+    // 校验发出的单次 /s/delta 操作帧：card 满足 JSONML schema + 伴随同包 init_we_plugin
+    expect(server.wsConnections).toHaveLength(1);
+    const ops = readDeltaOperations(server);
+    expect(ops).toHaveLength(2);
+    expect(ops[0]?.groupKey).toBe("host");
+    expect(ops[1]?.groupKey).toBe("host");
+
+    const cardNode = (ops[0]!.value as { n: JsonMlElement }).n;
+    expect(validateAdocBlocksSchema([cardNode])).toEqual([]);
+    const cardAttrs = cardNode[1] as {
+      cardType: string;
+      height: number;
+      metadata: { id: string; type: string };
+      uuid: string;
+    };
+    expect(cardAttrs).toMatchObject({
+      cardType: "hetu",
+      height: 680,
+      metadata: {
+        type: WHITEBOARD_PLUGIN_TYPE,
+      },
+    });
+    expect(cardAttrs.metadata.id).toBeTruthy();
+    expect(cardAttrs.uuid).toBe(writeParsed.data.addedBlocks[0].blockId);
+
+    // 校验 init_we_plugin 载荷结构
+    const pluginOp = ops[1]!;
+    expect(pluginOp.targetId).toBe(cardAttrs.metadata.id);
+    expect(pluginOp.targetType).toBe(WHITEBOARD_PLUGIN_TYPE);
+    const pluginPayload = (pluginOp.value as {
+      type: string;
+      payload: {
+        id: string;
+        type: string;
+        version: number;
+        data: {
+          data: {
+            version: number;
+            type: string;
+            main: string;
+            parts: Record<string, { id: string; type?: string; version?: string; data: Record<string, unknown> }>;
+          };
+        };
+      };
+    });
+    expect(pluginPayload.type).toBe("init_we_plugin");
+    expect(pluginPayload.payload.id).toBe(cardAttrs.metadata.id);
+    expect(pluginPayload.payload.type).toBe(WHITEBOARD_PLUGIN_TYPE);
+    expect(pluginPayload.payload.version).toBe(1);
+
+    const innerPkg = pluginPayload.payload.data.data;
+    expect(innerPkg.version).toBe(1);
+    expect(innerPkg.type).toBe("application/x-alidocs-package");
+    expect(innerPkg.main).toBe("stage");
+    for (const metaPart of EXPECTED_METADATA_PARTS) {
+      expect(innerPkg.parts[metaPart]).toEqual({ id: metaPart, data: {} });
+    }
+
+    const stagePart = innerPkg.parts.stage!;
+    expect(stagePart.type).toBe("application/x-alidocs-draw");
+    expect(stagePart.version).toBe("2.0.0");
+    expect(stagePart.data.themes).toBeTruthy();
+
+    const pages = stagePart.data.pages as Array<{ id: string; type: string; shapes: Array<ShapeBox | PolyLineShape> }>;
+    expect(pages).toHaveLength(1);
+    expect(pages[0]!.id).toBe("page");
+    const shapes = pages[0]!.shapes;
+
+    // 1) 三列泳道 frame 容器 + 顶部常驻可见 DMLPreset(rect) 列头标题条
+    const frames = shapes.filter((s): s is ShapeBox => s.type === "frame");
+    expect(frames).toHaveLength(3);
+    expect(frames.map((f) => f.sticky)).toEqual([-1, -1, -1]);
+    expect(frames.map((f) => f.playOrder)).toEqual([1, 2, 3]);
+    expect(frames.map((f) => getShapeText(f))).toEqual(["产品", "开发", "测试"]);
+
+    const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    for (const laneTitle of ["产品", "开发", "测试"]) {
+      const headerRect = presets.find((p) => p.geom === "rect" && getShapeText(p) === laneTitle);
+      expect(headerRect, `缺少泳道列头 ${laneTitle}`).toBeDefined();
+      expect(headerRect!.rectData).toEqual({
+        x: headerRect!.x,
+        y: headerRect!.y,
+        width: headerRect!.width,
+        height: headerRect!.height,
+        angle: 0,
+      });
+    }
+
+    // 2) 所有 DMLPreset 图元（标题、列头、阶段格、动作/判断节点）坐标两两无重叠
+    for (let i = 0; i < presets.length; i += 1) {
+      for (let j = i + 1; j < presets.length; j += 1) {
+        expect(
+          boxesOverlap(presets[i]!, presets[j]!),
+          `图元 ${presets[i]!.id} (${getShapeText(presets[i]!)}) 与 ${presets[j]!.id} (${getShapeText(presets[j]!)}) 重叠`,
+        ).toBe(false);
+      }
+    }
+
+    // 3) 节点几何映射：action/start/end -> roundRect，decision -> diamond；同格多节点纵向分离
+    const findNode = (label: string) => presets.find((p) => getShapeText(p) === label);
+    expect(findNode("输出 PRD")?.geom).toBe("roundRect");
+    expect(findNode("技术方案评审")?.geom).toBe("roundRect");
+    expect(findNode("编码开发")?.geom).toBe("roundRect");
+    expect(findNode("单元自测")?.geom).toBe("roundRect");
+    expect(findNode("提测回归")?.geom).toBe("diamond");
+    expect(findNode("上线验收")?.geom).toBe("roundRect");
+
+    const codeBox = findNode("编码开发")!;
+    const utBox = findNode("单元自测")!;
+    expect(codeBox.x).toBe(utBox.x);
+    expect(utBox.y).toBeGreaterThanOrEqual(codeBox.y + codeBox.height);
+
+    // 4) 连线 polyLine：绑定真实 from.id/to.id，合法磁吸锚点索引，且 toMarker 为对象型 ArrowMarker
+    const lines = shapes.filter((s): s is PolyLineShape => s.type === "polyLine");
+    expect(lines).toHaveLength(5);
+    const shapeIds = new Set(presets.map((p) => p.id));
+    for (const line of lines) {
+      expect(shapeIds.has(line.from.id)).toBe(true);
+      expect(shapeIds.has(line.to.id)).toBe(true);
+      expect([0, 1, 2, 3]).toContain(line.from.index);
+      expect([0, 1, 2, 3]).toContain(line.to.index);
+      expect(line.from.edgeRatio).toBe(0.5);
+      expect(line.to.edgeRatio).toBe(0.5);
+      expect(typeof line.from.fallback.x).toBe("number");
+      expect(typeof line.from.fallback.y).toBe("number");
+      expect(typeof line.to.fallback.x).toBe("number");
+      expect(typeof line.to.fallback.y).toBe("number");
+      expect(line.toMarker).toMatchObject({
+        type: "ArrowMarker",
+        content: { size: 5 },
+      });
+      expect(typeof (line.toMarker as { id: string }).id).toBe("string");
+    }
+
+    const prdToTech = lines.find(
+      (l) => l.from.id === findNode("输出 PRD")!.id && l.to.id === findNode("技术方案评审")!.id,
+    );
+    expect(prdToTech).toBeDefined();
+    expect(getShapeText(prdToTech!)).toBe("评审通过");
+    expect(prdToTech!.from.index).toBe(1); // 右出
+    expect(prdToTech!.to.index).toBe(3); // 左入
+  });
+
+  it("支持 whiteboard 别名与 flow 布局（含环路安全兜底）通过 --mode append 与 --mode replace 写入", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardFlow02";
+    server.setDocument({
+      nodeId,
+      title: "审批流程图文档",
+      baseVersion: 2,
+      packageContent: buildAdocPackage([
+        [
+          "h1",
+          { uuid: "blk-title" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "审批流程"]],
+        ],
+        [
+          "p",
+          { uuid: "blk-replace-me" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "旧占位段落"]],
+        ],
+      ]),
+    });
+
+    const env = harness.createTestEnv(server);
+    const flowSpec = {
+      layout: "flow",
+      title: "发布审批流程",
+      nodes: [
+        { id: "start", label: "发起申请", kind: "start" },
+        { id: "review", label: "是否通过", kind: "decision" },
+        { id: "revise", label: "修改重提", kind: "action" },
+        { id: "done", label: "归档结束", kind: "end" },
+      ],
+      edges: [
+        { from: "start", to: "review" },
+        { from: "review", to: "revise", label: "驳回" },
+        { from: "revise", to: "review", label: "重新提交" },
+        { from: "review", to: "done", label: "通过" },
+      ],
+    };
+    const flowMarkdown = ["```whiteboard", JSON.stringify(flowSpec), "```"].join("\n");
+
+    // 1. --mode append 使用 whiteboard 别名与默认 height=600
+    const appendRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--revision",
+        "2",
+        "--content",
+        flowMarkdown,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(appendRes.exitCode, appendRes.stdout).toBe(0);
+    const appendParsed = JSON.parse(appendRes.stdout);
+    expect(appendParsed).toMatchObject({
+      ok: true,
+      data: {
+        mode: "append",
+        applied: true,
+        verified: true,
+        newRevision: 3,
+        addedBlocks: [
+          {
+            index: 2,
+            type: "card",
+            opaque: true,
+            opaqueSubtype: "whiteboard",
+            whiteboard: {
+              layout: "flow",
+              title: "发布审批流程",
+              height: 600,
+              laneCount: 0,
+              stageCount: 0,
+              nodeCount: 4,
+              edgeCount: 4,
+            },
+          },
+        ],
+      },
+    });
+
+    const ops = readDeltaOperations(server);
+    const cardNode = (ops[0]!.value as { n: JsonMlElement }).n;
+    expect(validateAdocBlocksSchema([cardNode])).toEqual([]);
+    expect((cardNode[1] as { height: number }).height).toBe(600);
+
+    const stageData = (ops[1]!.value as {
+      payload: { data: { data: { parts: { stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } } } } } };
+    }).payload.data.data.parts.stage.data;
+    const shapes = stageData.pages[0]!.shapes;
+    const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const frames = shapes.filter((s): s is ShapeBox => s.type === "frame");
+    expect(frames).toHaveLength(0);
+
+    // 验证拓扑分层从左到右无重叠（含环路 review <-> revise）
+    for (let i = 0; i < presets.length; i += 1) {
+      for (let j = i + 1; j < presets.length; j += 1) {
+        expect(boxesOverlap(presets[i]!, presets[j]!)).toBe(false);
+      }
+    }
+    const startBox = presets.find((p) => getShapeText(p) === "发起申请")!;
+    const reviewBox = presets.find((p) => getShapeText(p) === "是否通过")!;
+    const doneBox = presets.find((p) => getShapeText(p) === "归档结束")!;
+    expect(startBox.geom).toBe("roundRect");
+    expect(reviewBox.geom).toBe("diamond");
+    expect(doneBox.geom).toBe("roundRect");
+    expect(startBox.x).toBeLessThan(reviewBox.x);
+    expect(reviewBox.x).toBeLessThan(doneBox.x);
+
+    // 2. --mode replace 将普通段落替换为白板卡片
+    const replaceSpec = {
+      layout: "flow",
+      height: 450,
+      nodes: [
+        { id: "a", label: "步骤一" },
+        { id: "b", label: "步骤二" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    };
+    const replaceRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "replace",
+        "--block-id",
+        "blk-replace-me",
+        "--revision",
+        "3",
+        "--content",
+        ["```dingtalk-whiteboard", JSON.stringify(replaceSpec), "```"].join("\n"),
+        "--yes",
+      ],
+      { env },
+    );
+    expect(replaceRes.exitCode, replaceRes.stdout).toBe(0);
+    expect(JSON.parse(replaceRes.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        mode: "replace",
+        applied: true,
+        verified: true,
+        newRevision: 4,
+        addedBlocks: [
+          {
+            index: 1,
+            type: "card",
+            opaque: true,
+            opaqueSubtype: "whiteboard",
+            whiteboard: {
+              layout: "flow",
+              height: 450,
+              nodeCount: 2,
+              edgeCount: 1,
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("严格校验白板 Schema：非法 JSON、未知字段、空节点、重复 ID、悬空引用、自环、非法色值/高度均 Fail-Fast 且零 WS 建连", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardInvalid03";
+    server.setDocument({
+      nodeId,
+      title: "白板校验测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-p1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+
+    const invalidCases: Array<{ name: string; raw: string; expectedField?: string }> = [
+      { name: "空白围栏", raw: "   \n  " },
+      { name: "非法 JSON", raw: "{ invalid json" },
+      { name: "非对象根节点", raw: '["not", "an", "object"]' },
+      {
+        name: "未知顶层字段",
+        raw: JSON.stringify({
+          layout: "flow",
+          unknownProp: true,
+          nodes: [{ id: "n1", label: "A" }],
+        }),
+        expectedField: "unknownProp",
+      },
+      {
+        name: "未知节点嵌套字段",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "A", x: 100 }],
+        }),
+        expectedField: "nodes[0].x",
+      },
+      {
+        name: "不支持的 schemaVersion",
+        raw: JSON.stringify({
+          schemaVersion: "2.0",
+          layout: "flow",
+          nodes: [{ id: "n1", label: "A" }],
+        }),
+      },
+      {
+        name: "非法 layout",
+        raw: JSON.stringify({
+          layout: "mindmap",
+          nodes: [{ id: "n1", label: "A" }],
+        }),
+      },
+      {
+        name: "height 超出范围（过小）",
+        raw: JSON.stringify({
+          layout: "flow",
+          height: 200,
+          nodes: [{ id: "n1", label: "A" }],
+        }),
+      },
+      {
+        name: "height 超出范围（过大）",
+        raw: JSON.stringify({
+          layout: "flow",
+          height: 1500,
+          nodes: [{ id: "n1", label: "A" }],
+        }),
+      },
+      {
+        name: "空 nodes 列表",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [],
+        }),
+      },
+      {
+        name: "空节点标签",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "   " }],
+        }),
+      },
+      {
+        name: "重复节点 ID",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [
+            { id: "dup", label: "节点1" },
+            { id: "dup", label: "节点2" },
+          ],
+        }),
+      },
+      {
+        name: "重复泳道 ID",
+        raw: JSON.stringify({
+          layout: "swimlane",
+          lanes: [
+            { id: "l1", title: "产品" },
+            { id: "l1", title: "开发" },
+          ],
+          stages: [{ id: "s1", title: "阶段1" }],
+          nodes: [{ id: "n1", label: "动作", laneId: "l1", stageId: "s1" }],
+        }),
+      },
+      {
+        name: "非法泳道色值",
+        raw: JSON.stringify({
+          layout: "swimlane",
+          lanes: [{ id: "l1", title: "产品", color: "blue" }],
+          stages: [{ id: "s1", title: "阶段1" }],
+          nodes: [{ id: "n1", label: "动作", laneId: "l1", stageId: "s1" }],
+        }),
+      },
+      {
+        name: "非法节点 kind",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "A", kind: "hexagon" }],
+        }),
+      },
+      {
+        name: "swimlane 缺少 lanes",
+        raw: JSON.stringify({
+          layout: "swimlane",
+          stages: [{ id: "s1", title: "阶段1" }],
+          nodes: [{ id: "n1", label: "动作", laneId: "l1", stageId: "s1" }],
+        }),
+      },
+      {
+        name: "swimlane 缺少 stages",
+        raw: JSON.stringify({
+          layout: "swimlane",
+          lanes: [{ id: "l1", title: "产品" }],
+          nodes: [{ id: "n1", label: "动作", laneId: "l1", stageId: "s1" }],
+        }),
+      },
+      {
+        name: "swimlane 节点缺少 laneId",
+        raw: JSON.stringify({
+          layout: "swimlane",
+          lanes: [{ id: "l1", title: "产品" }],
+          stages: [{ id: "s1", title: "阶段1" }],
+          nodes: [{ id: "n1", label: "动作", stageId: "s1" }],
+        }),
+      },
+      {
+        name: "swimlane 节点悬空 stageId",
+        raw: JSON.stringify({
+          layout: "swimlane",
+          lanes: [{ id: "l1", title: "产品" }],
+          stages: [{ id: "s1", title: "阶段1" }],
+          nodes: [{ id: "n1", label: "动作", laneId: "l1", stageId: "missing_stage" }],
+        }),
+      },
+      {
+        name: "edges 悬空引用",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "A" }],
+          edges: [{ from: "n1", to: "missing_node" }],
+        }),
+      },
+      {
+        name: "edges 自环连线",
+        raw: JSON.stringify({
+          layout: "flow",
+          nodes: [{ id: "n1", label: "A" }],
+          edges: [{ from: "n1", to: "n1" }],
+        }),
+      },
+    ];
+
+    for (const testCase of invalidCases) {
+      const md = ["```dingtalk-whiteboard", testCase.raw, "```"].join("\n");
+      const res = await runCli(
+        ["doc", "update", nodeId, "--mode", "append", "--content", md, "--yes"],
+        { env },
+      );
+      expect(res.exitCode, `用例 "${testCase.name}" 应返回退出码 2，实际：${res.stdout}`).toBe(2);
+      const parsed = JSON.parse(res.stdout);
+      expect(parsed.errorCode, `用例 "${testCase.name}" 应返回 INVALID_ARGUMENT`).toBe(
+        "INVALID_ARGUMENT",
+      );
+      if (testCase.expectedField) {
+        expect(parsed.details?.field).toBe(testCase.expectedField);
+      }
+    }
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 回归：高亮块内的 whiteboard 围栏不升级为白板，普通 json/mermaid 零回归
+    const regressionMd = [
+      "> [!NOTE]",
+      "> ```whiteboard",
+      "> not-a-whiteboard-inside-callout",
+      "> ```",
+      "",
+      "```json",
+      '{"hello":"world"}',
+      "```",
+      "",
+      "```mermaid",
+      "graph LR",
+      "  A --> B",
+      "```",
+    ].join("\n");
+
+    const regRes = await runCli(
+      ["doc", "update", nodeId, "--mode", "append", "--content", regressionMd, "--dry-run"],
+      { env },
+    );
+    expect(regRes.exitCode, regRes.stdout).toBe(0);
+    expect(JSON.parse(regRes.stdout).data.addedBlocks).toMatchObject([
+      { type: "callout", opaque: false },
+      { type: "code", opaque: false },
+      { type: "text_diagram", opaque: false },
+    ]);
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("写后回读校验：服务端丢弃插件 part、篡改类型/节点文本或损坏 ArrowMarker/连线绑定时返回 WRITE_VERIFICATION_FAILED，附加良性元数据时仍通过", async () => {
+    const server = await harness.startServer();
+    const env = harness.createTestEnv(server);
+    const spec = {
+      layout: "flow",
+      nodes: [
+        { id: "n1", label: "提交变更" },
+        { id: "n2", label: "完成验收" },
+      ],
+      edges: [{ from: "n1", to: "n2", label: "流转" }],
+    };
+    const markdown = ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n");
+
+    const setupDoc = (nodeId: string) => {
+      server.setDocument({
+        nodeId,
+        title: "回读校验测试",
+        baseVersion: 1,
+        packageContent: buildAdocPackage([
+          [
+            "p",
+            { uuid: "blk-base" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "正文"]],
+          ],
+        ]),
+      });
+    };
+
+    // 1. 服务端丢弃插件 part -> WRITE_VERIFICATION_FAILED
+    setupDoc("nodeWbDropPart");
+    server.setWsBehavior({ kind: "ack_drop_plugin_parts" });
+    const dropRes = await runCli(
+      ["doc", "update", "nodeWbDropPart", "--mode", "append", "--content", markdown, "--yes"],
+      { env },
+    );
+    expect(dropRes.exitCode, dropRes.stdout).toBe(6);
+    expect(JSON.parse(dropRes.stdout)).toMatchObject({
+      ok: false,
+      errorCode: "WRITE_VERIFICATION_FAILED",
+    });
+
+    // 2. 服务端清空插件 part.type -> WRITE_VERIFICATION_FAILED
+    setupDoc("nodeWbStripType");
+    server.setWsBehavior({
+      kind: "ack_mutate_persisted_document",
+      mutateDocument(doc) {
+        for (const [id, part] of Object.entries(doc.parts ?? {})) {
+          if (id !== "00000000-0000-0000-0000-000000000001") {
+            delete part.type;
+          }
+        }
+      },
+    });
+    const stripTypeRes = await runCli(
+      ["doc", "update", "nodeWbStripType", "--mode", "append", "--content", markdown, "--yes"],
+      { env },
+    );
+    expect(stripTypeRes.exitCode, stripTypeRes.stdout).toBe(6);
+    expect(JSON.parse(stripTypeRes.stdout).errorCode).toBe("WRITE_VERIFICATION_FAILED");
+
+    // 3. 服务端篡改节点文本 -> WRITE_VERIFICATION_FAILED
+    setupDoc("nodeWbMutateText");
+    server.setWsBehavior({
+      kind: "ack_mutate_persisted_document",
+      mutateDocument(doc) {
+        for (const part of Object.values(doc.parts ?? {})) {
+          if (part.type === WHITEBOARD_PLUGIN_TYPE) {
+            const inner = (part.data as { data: { parts: { stage: { data: { pages: Array<{ shapes: Array<Record<string, unknown>> }> } } } } }).data;
+            const target = inner.parts.stage.data.pages[0]!.shapes.find((s) => s.type === "DMLPreset");
+            if (target) {
+              target.text = {
+                default: {
+                  type: "rich-text",
+                  children: [{ type: "paragraph", children: [{ text: "已被篡改" }] }],
+                },
+                $schema: "1",
+              };
+            }
+          }
+        }
+      },
+    });
+    const mutateTextRes = await runCli(
+      ["doc", "update", "nodeWbMutateText", "--mode", "append", "--content", markdown, "--yes"],
+      { env },
+    );
+    expect(mutateTextRes.exitCode, mutateTextRes.stdout).toBe(6);
+    expect(JSON.parse(mutateTextRes.stdout).errorCode).toBe("WRITE_VERIFICATION_FAILED");
+
+    // 4. 服务端将 polyLine.toMarker 替换为非法字符串 "triangle" -> WRITE_VERIFICATION_FAILED
+    setupDoc("nodeWbBadMarker");
+    server.setWsBehavior({
+      kind: "ack_mutate_persisted_document",
+      mutateDocument(doc) {
+        for (const part of Object.values(doc.parts ?? {})) {
+          if (part.type === WHITEBOARD_PLUGIN_TYPE) {
+            const inner = (part.data as { data: { parts: { stage: { data: { pages: Array<{ shapes: Array<Record<string, unknown>> }> } } } } }).data;
+            const line = inner.parts.stage.data.pages[0]!.shapes.find((s) => s.type === "polyLine");
+            if (line) {
+              line.toMarker = "triangle";
+            }
+          }
+        }
+      },
+    });
+    const badMarkerRes = await runCli(
+      ["doc", "update", "nodeWbBadMarker", "--mode", "append", "--content", markdown, "--yes"],
+      { env },
+    );
+    expect(badMarkerRes.exitCode, badMarkerRes.stdout).toBe(6);
+    expect(JSON.parse(badMarkerRes.stdout).errorCode).toBe("WRITE_VERIFICATION_FAILED");
+
+    // 5. 服务端破坏 polyLine.to.id 悬空绑定 -> WRITE_VERIFICATION_FAILED
+    setupDoc("nodeWbBadEdgeTarget");
+    server.setWsBehavior({
+      kind: "ack_mutate_persisted_document",
+      mutateDocument(doc) {
+        for (const part of Object.values(doc.parts ?? {})) {
+          if (part.type === WHITEBOARD_PLUGIN_TYPE) {
+            const inner = (part.data as { data: { parts: { stage: { data: { pages: Array<{ shapes: Array<Record<string, unknown>> }> } } } } }).data;
+            const line = inner.parts.stage.data.pages[0]!.shapes.find((s) => s.type === "polyLine") as { to?: { id: string } } | undefined;
+            if (line?.to) {
+              line.to.id = "dangling_shape_id";
+            }
+          }
+        }
+      },
+    });
+    const badTargetRes = await runCli(
+      ["doc", "update", "nodeWbBadEdgeTarget", "--mode", "append", "--content", markdown, "--yes"],
+      { env },
+    );
+    expect(badTargetRes.exitCode, badTargetRes.stdout).toBe(6);
+    expect(JSON.parse(badTargetRes.stdout).errorCode).toBe("WRITE_VERIFICATION_FAILED");
+
+    // 6. 服务端在元数据 part 附加良性字段（如 preferences.zoom）时，语义回读校验仍通过
+    setupDoc("nodeWbBenignMeta");
+    server.setWsBehavior({
+      kind: "ack_mutate_persisted_document",
+      mutateDocument(doc) {
+        for (const part of Object.values(doc.parts ?? {})) {
+          if (part.type === WHITEBOARD_PLUGIN_TYPE) {
+            const inner = (part.data as { data: { parts: Record<string, { data: Record<string, unknown> }> } }).data;
+            inner.parts.preferences!.data.zoom = 1.25;
+            inner.parts.shape_update_info!.data.lastCompacted = 1730000000000;
+          }
+        }
+      },
+    });
+    const benignRes = await runCli(
+      ["doc", "update", "nodeWbBenignMeta", "--mode", "append", "--content", markdown, "--yes"],
+      { env },
+    );
+    expect(benignRes.exitCode, benignRes.stdout).toBe(0);
+    expect(JSON.parse(benignRes.stdout).data.verified).toBe(true);
+  });
+
+  it("doc read 识别 application/x-alidocs-plugin-draw 为 opaqueSubtype: whiteboard 并提取脱敏可读摘要；保留块防误删门禁与锚定插入生效", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardReadAndGuard05";
+    server.setDocument({
+      nodeId,
+      title: "白板回读与保护测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "h1",
+          { uuid: "blk-head" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "架构图章"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+
+    const spec = {
+      layout: "swimlane",
+      title: '发布流程 "核心" --> 评审',
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+      ],
+      stages: [{ id: "s1", title: "设计" }],
+      nodes: [
+        { id: "a", label: "需求冻结", laneId: "pm", stageId: "s1" },
+        { id: "b", label: "接口联调", laneId: "dev", stageId: "s1" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    };
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n"),
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    const whiteboardBlockId = JSON.parse(writeRes.stdout).data.addedBlocks[0].blockId as string;
+
+    // 1. doc read --with-ids 与 --format json 均标记 opaque: true, opaqueSubtype: "whiteboard", 可读 opaqueSummary
+    for (const flags of [["--with-ids"], ["--format", "json"]]) {
+      const readRes = await runCli(["doc", "read", nodeId, ...flags], { env });
+      expect(readRes.exitCode, readRes.stdout).toBe(0);
+      const { blocks, markdown } = JSON.parse(readRes.stdout).data;
+      expect(blocks[1]).toMatchObject({
+        blockId: whiteboardBlockId,
+        type: "card",
+        opaque: true,
+        opaqueSubtype: "whiteboard",
+      });
+      expect(blocks[1].opaqueSummary).toContain('发布流程 "核心" --> 评审');
+      expect(blocks[1].opaqueSummary).toContain("需求冻结");
+      expect(blocks[1].opaqueSummary.length).toBeLessThanOrEqual(100);
+      expect(markdown).toContain(`<!-- block:${whiteboardBlockId} type:card subtype:whiteboard summary:"`);
+      expect(markdown).toContain("&quot;核心&quot; &#45;&#45;&gt; 评审");
+    }
+
+    // 2. replace 命中白板块未传 --force -> OPAQUE_BLOCK_PROTECTED（退出码 4）
+    const replaceBlocked = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "replace",
+        "--block-id",
+        whiteboardBlockId,
+        "--content",
+        "替换内容",
+        "--yes",
+      ],
+      { env },
+    );
+    expect(replaceBlocked.exitCode).toBe(4);
+    expect(JSON.parse(replaceBlocked.stdout)).toMatchObject({
+      errorCode: "OPAQUE_BLOCK_PROTECTED",
+      details: {
+        affectedOpaqueBlocks: [
+          {
+            blockId: whiteboardBlockId,
+            type: "card",
+            subtype: "whiteboard",
+          },
+        ],
+      },
+    });
+
+    // 3. delete 命中白板块未传 --force -> OPAQUE_BLOCK_PROTECTED（退出码 4）
+    const deleteBlocked = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "delete",
+        "--block-id",
+        whiteboardBlockId,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(deleteBlocked.exitCode).toBe(4);
+    expect(JSON.parse(deleteBlocked.stdout).errorCode).toBe("OPAQUE_BLOCK_PROTECTED");
+
+    // 4. overwrite 命中含白板块的文档未传 --force -> UNSUPPORTED_OVERWRITE_RISK（退出码 4）
+    const overwriteBlocked = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "overwrite",
+        "--content",
+        "整篇新正文",
+        "--yes",
+      ],
+      { env },
+    );
+    expect(overwriteBlocked.exitCode).toBe(4);
+    expect(JSON.parse(overwriteBlocked.stdout).errorCode).toBe("UNSUPPORTED_OVERWRITE_RISK");
+
+    // 5. insert 锚定在白板块之后无需 --force 且 100% 保留白板无损
+    const insertAnchored = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "insert",
+        "--block-id",
+        whiteboardBlockId,
+        "--position",
+        "after",
+        "--content",
+        "白板下方补充说明",
+        "--yes",
+      ],
+      { env },
+    );
+    expect(insertAnchored.exitCode, insertAnchored.stdout).toBe(0);
+    expect(JSON.parse(insertAnchored.stdout).data.verified).toBe(true);
+
+    // 6. 读取钉钉原生白板时跳过默认占位文案（如 "双击输入文本"）并对长文本/凭据脱敏截断
+    const existingBoardNodeId = "nodeExistingWhiteboard06";
+    server.setDocument({
+      nodeId: existingBoardNodeId,
+      title: "已有白板摘要测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage(
+        [
+          [
+            "card",
+            {
+              uuid: "blk-native-wb",
+              cardType: "hetu",
+              height: 600,
+              metadata: { id: "part-native-wb", type: WHITEBOARD_PLUGIN_TYPE },
+            },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+        {
+          extraParts: {
+            "part-native-wb": {
+              id: "part-native-wb",
+              type: WHITEBOARD_PLUGIN_TYPE,
+              version: 1,
+              data: {
+                data: {
+                  version: 1,
+                  type: "application/x-alidocs-package",
+                  main: "stage",
+                  parts: {
+                    stage: {
+                      id: "stage",
+                      type: "application/x-alidocs-draw",
+                      version: "2.0.0",
+                      data: {
+                        pages: [
+                          {
+                            id: "page",
+                            type: "page",
+                            shapes: [
+                              {
+                                id: "s_placeholder",
+                                type: "DMLPreset",
+                                text: {
+                                  default: {
+                                    type: "rich-text",
+                                    children: [{ type: "paragraph", children: [{ text: "双击输入文本" }] }],
+                                  },
+                                },
+                              },
+                              {
+                                id: "s_real_1",
+                                type: "DMLPreset",
+                                text: {
+                                  default: {
+                                    type: "rich-text",
+                                    children: [{ type: "paragraph", children: [{ text: "订单履约链路" }] }],
+                                  },
+                                },
+                              },
+                              {
+                                id: "s_real_2",
+                                type: "DMLPreset",
+                                text: {
+                                  default: {
+                                    type: "rich-text",
+                                    children: [
+                                      {
+                                        type: "paragraph",
+                                        children: [
+                                          {
+                                            text: "凭证 WHITEBOARD_COOKIE_SECRET_112233 与超长描述文本".repeat(3),
+                                          },
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ),
+    });
+
+    const nativeRead = await runCli(["doc", "read", existingBoardNodeId, "--with-ids"], { env });
+    expect(nativeRead.exitCode, nativeRead.stdout).toBe(0);
+    expect(nativeRead.stdout).not.toContain("WHITEBOARD_COOKIE_SECRET");
+    const nativeBlock = JSON.parse(nativeRead.stdout).data.blocks[0];
+    expect(nativeBlock).toMatchObject({
+      blockId: "blk-native-wb",
+      opaque: true,
+      opaqueSubtype: "whiteboard",
+    });
+    expect(nativeBlock.opaqueSummary).not.toContain("双击输入文本");
+    expect(nativeBlock.opaqueSummary).toContain("订单履约链路");
+    expect(nativeBlock.opaqueSummary).toContain("<REDACTED>");
+    expect(nativeBlock.opaqueSummary.length).toBeLessThanOrEqual(100);
+  });
+
+  it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {
+    const violations = validateAdocBlocksSchema([
+      [
+        "card",
+        {
+          uuid: "blk-bad-card",
+          cardType: "hetu",
+          height: 0,
+          metadata: { type: WHITEBOARD_PLUGIN_TYPE },
+        },
+      ],
+    ]);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("height"),
+        expect.stringContaining("metadata.id"),
+        expect.stringContaining('span[data-type="text"]'),
+      ]),
+    );
+  });
+});
