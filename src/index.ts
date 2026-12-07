@@ -128,9 +128,9 @@ export {
 } from "./doc/delta-folder.js";
 export {
   readDocumentNode,
-  readDocumentNodeMeta,
+  readDocumentNodeMetadata,
   type DocumentAbilities,
-  type ReadDocumentNodeMetaResult,
+  type ReadDocumentNodeMetadataResult,
   type ReadDocumentNodeOptions,
   type ReadDocumentNodeResult,
 } from "./doc/http-reader.js";
@@ -149,7 +149,7 @@ export { parseNodeRef, type ParsedNodeRef } from "./doc/node-ref.js";
 export {
   executeDocumentRename,
   MAX_DOCUMENT_TITLE_LENGTH,
-  normalizeAndValidateDocumentTitle,
+  validateAndNormalizeDocumentTitle,
   type ExecuteDocumentRenameOptions,
   type ExecuteDocumentRenameResult,
 } from "./doc/rename-pipeline.js";

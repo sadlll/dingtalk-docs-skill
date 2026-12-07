@@ -5,7 +5,7 @@ import {
 import { CliError } from "../cli/errors.js";
 import type { DingTalkHttpClient } from "../transport/http-client.js";
 import { isPlainObject } from "../utils/guards.js";
-import { readDocumentNodeMeta } from "./http-reader.js";
+import { readDocumentNodeMetadata } from "./http-reader.js";
 
 /**
  * 钉钉文字文档（adoc）纯 HTTP 重命名管线（ADR-0006）：
@@ -59,7 +59,7 @@ interface RenameApiPayload {
 /**
  * 规范化并本地 Fail-Fast 校验文档标题（可在加载网页会话前调用，实现零网络拦截）。
  */
-export function normalizeAndValidateDocumentTitle(
+export function validateAndNormalizeDocumentTitle(
   rawTitle: string | undefined,
 ): string {
   if (rawTitle === undefined) {
@@ -140,6 +140,16 @@ async function submitDocumentRenameHttp(params: {
   httpClient.assertAuthenticatedResponse(response);
 
   const rawText = await response.text();
+  if (response.status === 404) {
+    throw new CliError(
+      "TARGET_NOT_FOUND",
+      `未找到目标文档节点（${nodeId}），请确认节点存在且当前账号有权访问。`,
+      {
+        nodeId,
+        httpStatus: response.status,
+      },
+    );
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -247,12 +257,12 @@ export async function executeDocumentRename(
     options;
 
   // 1. 本地标题规范化与 Fail-Fast 校验
-  const normalizedTitle = normalizeAndValidateDocumentTitle(options.newTitle);
+  const normalizedTitle = validateAndNormalizeDocumentTitle(options.newTitle);
 
   // 2. 纯 HTTP 读取当前节点元数据与 adoc 类型门禁
   const resolvedAdapterRegistry =
     adapterRegistry ?? createDefaultContentAdapterRegistry();
-  const current = await readDocumentNodeMeta({
+  const current = await readDocumentNodeMetadata({
     nodeId,
     httpClient,
     registry: resolvedAdapterRegistry,
@@ -332,7 +342,7 @@ export async function executeDocumentRename(
   });
 
   // 8. 写后纯 HTTP 回读核验
-  const readBack = await readDocumentNodeMeta({
+  const readBack = await readDocumentNodeMetadata({
     nodeId: current.nodeId,
     httpClient,
     registry: resolvedAdapterRegistry,

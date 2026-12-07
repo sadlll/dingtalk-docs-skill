@@ -382,6 +382,24 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
     });
     assertNoWriteAndNoWs();
 
+    // 2b. --expected-title="" 允许传入空串并与当前非空标题产生 REVISION_CONFLICT
+    server.clearRequests();
+    const casEmptyExpected = await runCli(
+      ["doc", "rename", nodeId, "--title", "新标题", "--expected-title=", "--yes"],
+      { env },
+    );
+    expect(casEmptyExpected.exitCode).toBe(4);
+    expect(JSON.parse(casEmptyExpected.stdout)).toMatchObject({
+      ok: false,
+      errorCode: "REVISION_CONFLICT",
+      details: {
+        nodeId,
+        expectedTitle: "",
+        currentTitle: "-当前标题",
+      },
+    });
+    assertNoWriteAndNoWs();
+
     // 3. --dry-run 预览（变更场景，含匹配的 --expected-title -当前标题）
     server.clearRequests();
     const dryRunChanged = await runCli(
@@ -618,7 +636,7 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
       assertNoSecrets(res);
     }
 
-    // 3. 节点不存在 -> TARGET_NOT_FOUND（退出码 5，零写请求）
+    // 3. 节点不存在 -> TARGET_NOT_FOUND（退出码 5，零写请求）；改名写请求返回 404 亦映射为 TARGET_NOT_FOUND
     server.clearRequests();
     const notFoundRes = await runCli(
       ["doc", "rename", "nodeNotExists404", "--title", "新标题", "--yes"],
@@ -631,6 +649,31 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
       errorCode: "TARGET_NOT_FOUND",
     });
     expect(server.requests.filter((r) => r.method === "PUT")).toHaveLength(0);
+
+    const vanishNodeId = "nodeVanishOnPut404";
+    server.setDocument({
+      nodeId: vanishNodeId,
+      title: "即将消失的文档",
+      accessToken: secretAccessToken,
+      packageContent: buildAdocPackage([]),
+      renameBehavior: {
+        kind: "http_error",
+        status: 404,
+        body: "Not Found",
+      },
+    });
+    const putNotFoundRes = await runCli(
+      ["doc", "rename", vanishNodeId, "--title", "新标题", "--yes"],
+      { env },
+    );
+    expect(putNotFoundRes.exitCode).toBe(5);
+    expect(JSON.parse(putNotFoundRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.rename",
+      errorCode: "TARGET_NOT_FOUND",
+      details: { httpStatus: 404 },
+    });
+    assertNoSecrets(putNotFoundRes);
 
     // 4. 读阶段 302 跳转登录页 -> AUTH_EXPIRED（退出码 3）且跳转 query 参数脱敏
     server.setDocument({
@@ -703,7 +746,7 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
     });
     assertNoSecrets(forbiddenRes);
 
-    // 5c. 写阶段返回 HTTP 200 但 JSON 业务 payload 报 errorCode: "307" -> AUTH_EXPIRED
+    // 5c. 写阶段返回 HTTP 200 但 JSON 业务 payload 报 errorCode: "307" 或 errorMsg: "P_TOKEN_invalidToken" -> AUTH_EXPIRED
     server.setRenameBehavior({
       kind: "business_error",
       status: 200,
@@ -721,6 +764,42 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
       errorCode: "AUTH_EXPIRED",
     });
     assertNoSecrets(json307Res);
+
+    server.setRenameBehavior({
+      kind: "business_error",
+      status: 200,
+      errorCode: "999",
+      errorMsg: "P_TOKEN_invalidToken",
+    });
+    const jsonInvalidTokenMsgRes = await runCli(
+      ["doc", "rename", adocNodeId, "--title", "新标题", "--yes"],
+      { env },
+    );
+    expect(jsonInvalidTokenMsgRes.exitCode).toBe(3);
+    expect(JSON.parse(jsonInvalidTokenMsgRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.rename",
+      errorCode: "AUTH_EXPIRED",
+    });
+    assertNoSecrets(jsonInvalidTokenMsgRes);
+
+    // 5e. 写阶段返回登录 HTML 页面 -> AUTH_EXPIRED
+    server.setRenameBehavior({
+      kind: "http_error",
+      status: 200,
+      body: "<html><body><script>location.href='https://login.dingtalk.com/oauth2/auth'</script></body></html>",
+    });
+    const putLoginHtmlRes = await runCli(
+      ["doc", "rename", adocNodeId, "--title", "新标题", "--yes"],
+      { env },
+    );
+    expect(putLoginHtmlRes.exitCode).toBe(3);
+    expect(JSON.parse(putLoginHtmlRes.stdout)).toMatchObject({
+      ok: false,
+      command: "doc.rename",
+      errorCode: "AUTH_EXPIRED",
+    });
+    assertNoSecrets(putLoginHtmlRes);
 
     // 5d. 写阶段 302 重定向到登录页 -> AUTH_EXPIRED 且重定向 query 脱敏
     server.setRenameBehavior({
@@ -778,6 +857,7 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
       { errorCode: "003", errorMsg: "S_ONEPARTY_RemoteServiceError" },
       { errorCode: "1311", errorMsg: "B_DOC_NAME_outOfSizeLimit" },
       { errorCode: "9999", errorMsg: `B_DOC_NAME_illegalChar doc_atoken=${secretDocAtoken}` },
+      { errorCode: "4001", errorMsg: "invalid document name: forbidden symbol" },
     ];
     for (const errCase of namingErrors) {
       server.setRenameBehavior({

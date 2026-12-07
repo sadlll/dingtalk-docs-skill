@@ -33,7 +33,7 @@ export interface ReadDocumentNodeOptions {
 
 export type DocumentAbilities = Record<string, unknown>;
 
-export interface ReadDocumentNodeMetaResult {
+export interface ReadDocumentNodeMetadataResult {
   nodeId: string;
   dentryKey: string;
   docKey: string;
@@ -439,7 +439,7 @@ function detectRawContentType(
 }
 
 interface ValidatedDocumentPackage {
-  meta: ReadDocumentNodeMetaResult;
+  meta: ReadDocumentNodeMetadataResult;
   mainPartId: string;
   mainPart: AlidocsPackagePart;
   rawBody: JsonMlElement;
@@ -599,9 +599,9 @@ async function readValidatedDocumentPackage(
  * 仅通过纯 HTTP（GET /i/nodes/<nodeId> + POST /api/document/data）读取节点元信息与 adoc 类型校验，
  * 不拉取协同增量也不折叠正文（供 doc rename 等元数据操作复用）。
  */
-export async function readDocumentNodeMeta(
+export async function readDocumentNodeMetadata(
   options: ReadDocumentNodeOptions,
-): Promise<ReadDocumentNodeMetaResult> {
+): Promise<ReadDocumentNodeMetadataResult> {
   const { meta } = await readValidatedDocumentPackage(options);
   return meta;
 }

@@ -27,7 +27,7 @@ import {
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
   executeDocumentRename,
-  normalizeAndValidateDocumentTitle,
+  validateAndNormalizeDocumentTitle,
 } from "../doc/rename-pipeline.js";
 import {
   executeDocumentUpdate,
@@ -807,7 +807,7 @@ async function handleDocCommand(
   if (action === "rename") {
     const parsedArgs = parseDocRenameArgs(argv.slice(2));
     const nodeRef = parseNodeRef(parsedArgs.rawNodeRef);
-    const normalizedTitle = normalizeAndValidateDocumentTitle(
+    const normalizedTitle = validateAndNormalizeDocumentTitle(
       parsedArgs.rawTitle,
     );
     const { httpClient } = createAuthenticatedHttpClient(context);
