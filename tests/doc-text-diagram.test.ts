@@ -185,8 +185,8 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
         "# 系统架构",
         "```mermaid\nsequenceDiagram\n  Client->>Server: Request\n  Server-->>Client: Response\n```",
         "```mermaid\ngraph TD\n  A[开始] --> B[处理]\n  B --> C[结束]\n```",
-        "<!-- block:blk-flowchart-canvas type:card -->",
-        "<!-- block:blk-diagram-broken type:card -->",
+        '<!-- block:blk-flowchart-canvas type:card subtype:flowchart -->',
+        '<!-- block:blk-diagram-broken type:card subtype:empty_text_diagram summary:"文本绘图内容为空或缺失" -->',
       ].join("\n\n"),
     );
 
@@ -544,7 +544,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
       [
         "前置说明",
         `\`\`\`mermaid\n${updatedMermaid}\n\`\`\``,
-        "<!-- block:blk-keep-flowchart type:card -->",
+        '<!-- block:blk-keep-flowchart type:card subtype:flowchart -->',
       ].join("\n\n"),
     );
   });
@@ -958,7 +958,7 @@ describe("文本绘图（Mermaid）双向读写与单文档包多 Part 插件增
         type: "card",
         opaque: true,
         opaqueReason: "invalid_text_diagram_part",
-        markdown: "<!-- block:blk-wrong-type-diagram type:card -->",
+        markdown: '<!-- block:blk-wrong-type-diagram type:card subtype:empty_text_diagram summary:"文本绘图插件载荷异常" -->',
       },
     ]);
 

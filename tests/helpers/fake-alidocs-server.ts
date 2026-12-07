@@ -3,7 +3,7 @@ import type {
   AlidocsPackagePart,
   JsonMlElement,
 } from "../../src/adapters/types.js";
-import { foldDocumentDeltas } from "../../src/doc/delta-folder.js";
+import { foldDocumentDeltas, type FoldDeltasResult } from "../../src/doc/delta-folder.js";
 import { isPlainObject } from "../../src/utils/guards.js";
 import {
   startFakeAlidocsHttpServer,
@@ -71,6 +71,10 @@ export type FakeWsBehavior =
   | {
       /** 模拟服务端仅持久化主文档 body 变更并递增版本，但丢弃非主插件 part 的 init_we_plugin/set_data 增量 */
       kind: "ack_drop_plugin_parts";
+    }
+  | {
+      kind: "ack_mutate_persisted_document";
+      mutateDocument(document: FoldDeltasResult): void;
     }
   | {
       /** 模拟在客户端读取之后、/s/delta 提交之前，另一协同用户并发提交使版本递增 */
@@ -524,10 +528,16 @@ export async function startFakeAlidocsServer(
           isPlainObject(compactedMainPart.data) &&
           Array.isArray(compactedMainPart.data.body)
         ) {
-          compactedMainPart.data.body = compactBodyEnforcingDingTalkInlineSchema(
+          const compactedBody = compactBodyEnforcingDingTalkInlineSchema(
             compactedMainPart.data.body as JsonMlElement,
             dropSet,
           );
+          compactedMainPart.data.body = compactedBody;
+          folded.body = compactedBody;
+        }
+
+        if (wsBehavior.kind === "ack_mutate_persisted_document") {
+          wsBehavior.mutateDocument(folded);
         }
 
         if (wsBehavior.kind === "delayed_compaction_drop") {

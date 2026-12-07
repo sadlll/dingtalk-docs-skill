@@ -10,10 +10,12 @@ import {
   readDocumentNode,
   type ReadDocumentNodeResult,
 } from "./http-reader.js";
+import type { AffectedOpaqueBlockSummary } from "./modes/opaque-risk.js";
+import type { BlockLocatorOptions } from "./modes/target.js";
 
 /**
  * 共享文档安全写入管线：
- * 供 --mode append（#4）、--mode replace（#5）、--mode overwrite（#6）共同复用。
+ * 供 append、insert、replace、delete、overwrite 更新模式共同复用。
  *
  * 强制安全执行顺序：
  * 1. 纯 HTTP 读取目标文字文档，获取最新修订版本（Revision）、docKey、accessToken 与规范化块列表
@@ -26,9 +28,10 @@ import {
  * 8. 写后自动纯 HTTP 回读校验，确认 revision 递增且写入内容真实落地，否则返回 WRITE_VERIFICATION_FAILED
  */
 
-export const VALID_UPDATE_MODES = ["append", "replace", "overwrite"] as const;
+export const VALID_UPDATE_MODES = ["append", "insert", "replace", "delete", "overwrite"] as const;
 
 export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
+export type InsertPosition = "before" | "after";
 
 export function isUpdateMode(value: string): value is UpdateMode {
   return (VALID_UPDATE_MODES as readonly string[]).includes(value);
@@ -46,7 +49,9 @@ export interface BlockPreview {
 export interface UpdateRiskSummary {
   level: "low" | "medium" | "high";
   affectsOpaqueBlocks: boolean;
-  affectedOpaqueBlocks: Array<{ blockId: string; type: string }>;
+  affectedOpaqueBlocks: Array<
+    Pick<AffectedOpaqueBlockSummary, "blockId" | "type"> & Partial<AffectedOpaqueBlockSummary>
+  >;
   summary: string;
 }
 
@@ -80,15 +85,13 @@ export interface UpdatePlan {
   extraData?: Record<string, unknown>;
 }
 
-export interface UpdatePlanContext {
+export interface UpdatePlanContext extends BlockLocatorOptions {
   nodeId: string;
   current: ReadDocumentNodeResult;
   markdownContent: string;
   dryRun: boolean;
   force: boolean;
-  /** 供 #5 replace 模式使用的目标定位参数 */
-  blockId?: string;
-  match?: string;
+  position?: InsertPosition;
   generateUuid?: () => string;
 }
 
@@ -150,7 +153,7 @@ export function toBlockPreview(
   };
 }
 
-export interface ExecuteDocumentUpdateOptions {
+export interface ExecuteDocumentUpdateOptions extends BlockLocatorOptions {
   nodeId: string;
   mode: UpdateMode;
   markdownContent: string;
@@ -158,8 +161,7 @@ export interface ExecuteDocumentUpdateOptions {
   dryRun: boolean;
   yes: boolean;
   force: boolean;
-  blockId?: string;
-  match?: string;
+  position?: InsertPosition;
   httpClient: DingTalkHttpClient;
   adapterRegistry?: ContentAdapterRegistry;
   /** 可选：测试或调用方覆写模式处理器注册表；省略时通过命中的 ContentAdapter.planUpdate 调度 */
@@ -191,7 +193,11 @@ export async function executeDocumentUpdate(
     yes,
     force,
     blockId,
+    blockIds,
+    startBlockId,
+    endBlockId,
     match,
+    position,
     httpClient,
     adapterRegistry,
     modeRegistry,
@@ -240,7 +246,11 @@ export async function executeDocumentUpdate(
     dryRun,
     force,
     blockId,
+    blockIds,
+    startBlockId,
+    endBlockId,
     match,
+    position,
     generateUuid,
   };
 
@@ -266,6 +276,13 @@ export async function executeDocumentUpdate(
     );
   }
 
+  const planBlocks = {
+    targetBlocks: plan.targetBlocks,
+    addedBlocks: plan.addedBlocks,
+    ...(plan.removedBlocks ? { removedBlocks: plan.removedBlocks } : {}),
+    ...(plan.removedBlocks?.length ? { removedBlockCount: plan.removedBlocks.length } : {}),
+  };
+
   // 4. --dry-run 预览：返回完整变更计划，零 WS 建连、零远端变更
   if (dryRun) {
     return {
@@ -279,9 +296,7 @@ export async function executeDocumentUpdate(
         ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         forced: force,
         currentBlockCount: current.document.blocks.length,
-        targetBlocks: plan.targetBlocks,
-        addedBlocks: plan.addedBlocks,
-        ...(plan.removedBlocks ? { removedBlocks: plan.removedBlocks } : {}),
+        ...planBlocks,
         operationCount: plan.operations.length,
         riskSummary: plan.riskSummary,
         ...(plan.extraData ?? {}),
@@ -304,6 +319,7 @@ export async function executeDocumentUpdate(
         nodeId,
         baseRevision: current.revision,
         addedBlockCount: plan.addedBlocks.length,
+        ...planBlocks,
         operationCount: plan.operations.length,
         riskSummary: plan.riskSummary,
       },
@@ -405,9 +421,7 @@ export async function executeDocumentUpdate(
         checkedBlockIds: modeVerification.checkedBlockIds,
         matchedBlockCount: modeVerification.matchedBlockCount,
       },
-      targetBlocks: plan.targetBlocks,
-      addedBlocks: plan.addedBlocks,
-      ...(plan.removedBlocks ? { removedBlocks: plan.removedBlocks } : {}),
+      ...planBlocks,
       operationCount: plan.operations.length,
       riskSummary: plan.riskSummary,
       ...(plan.extraData ?? {}),

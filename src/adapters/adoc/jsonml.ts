@@ -75,6 +75,29 @@ export function prefixBlockquote(text: string): string {
     .join("\n");
 }
 
-export function formatOpaquePlaceholder(blockId: string, type: string): string {
-  return `<!-- block:${blockId} type:${type} -->`;
+function escapeCommentValue(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/-{2,}/g, (run) => "&#45;".repeat(run.length));
+}
+
+function escapeCommentToken(text: string): string {
+  return escapeCommentValue(text).replace(/\s/g, (space) => `&#${space.charCodeAt(0)};`);
+}
+
+export function formatOpaquePlaceholder(
+  blockId: string,
+  type: string,
+  metadata: { opaqueSubtype?: string; opaqueSummary?: string; empty?: boolean } = {},
+): string {
+  const { opaqueSubtype, opaqueSummary, empty } = metadata;
+  const subtype = opaqueSubtype
+    ? ` subtype:${escapeCommentToken(opaqueSubtype)}`
+    : "";
+  const summary = opaqueSummary ? ` summary:"${escapeCommentValue(opaqueSummary)}"` : "";
+  const emptyMarker = empty ? " empty:true" : "";
+  return `<!-- block:${escapeCommentToken(blockId)} type:${escapeCommentToken(type)}${subtype}${summary}${emptyMarker} -->`;
 }

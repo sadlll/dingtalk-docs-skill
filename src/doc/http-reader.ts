@@ -563,6 +563,7 @@ export async function readDocumentNode(
     part: folded.parts[mainPartId] ?? mainPart,
     body: folded.body,
     parts: folded.parts,
+    redactText: (text) => httpClient.redactor.redactString(text),
   });
 
   return {

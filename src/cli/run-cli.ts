@@ -18,11 +18,18 @@ import {
 } from "../config/runtime.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
+import {
+  parseBlockRangeLocator,
+  parseDeleteLocator,
+  parseSingleBlockLocator,
+  type BlockLocatorOptions,
+} from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
 import {
   executeDocumentUpdate,
   isUpdateMode,
   VALID_UPDATE_MODES,
+  type InsertPosition,
   type UpdateMode,
 } from "../doc/update-pipeline.js";
 import { SecretRedactor } from "../security/redaction.js";
@@ -303,8 +310,8 @@ interface ParsedDocUpdateArgs {
   dryRun: boolean;
   yes: boolean;
   force: boolean;
-  blockId?: string;
-  match?: string;
+  locator: BlockLocatorOptions;
+  position?: InsertPosition;
 }
 
 function parseRevisionArg(raw: string | undefined): number {
@@ -335,7 +342,7 @@ function readOptionValue(
     return { value: token.slice(eqPrefix.length), nextIndex: index };
   }
   const next = args[index + 1];
-  if (next === undefined) {
+  if (next === undefined || next.startsWith("--")) {
     throw new CliError(
       "INVALID_ARGUMENT",
       `参数 ${flagName} 缺少取值。`,
@@ -353,8 +360,11 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   let dryRun = false;
   let yes = false;
   let force = false;
-  let blockId: string | undefined;
+  const blockIds: string[] = [];
+  let startBlockId: string | undefined;
+  let endBlockId: string | undefined;
   let match: string | undefined;
+  let position: InsertPosition | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i] ?? "";
@@ -397,13 +407,40 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     }
     if (token === "--block-id" || token.startsWith("--block-id=")) {
       const parsed = readOptionValue(args, i, "--block-id");
-      blockId = parsed.value;
+      blockIds.push(parsed.value);
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--start-block-id" || token.startsWith("--start-block-id=")) {
+      const parsed = readOptionValue(args, i, "--start-block-id");
+      if (startBlockId !== undefined) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --start-block-id 需要一个起点块标识。");
+      }
+      startBlockId = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--end-block-id" || token.startsWith("--end-block-id=")) {
+      const parsed = readOptionValue(args, i, "--end-block-id");
+      if (endBlockId !== undefined) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --end-block-id 需要一个终点块标识。");
+      }
+      endBlockId = parsed.value;
       i = parsed.nextIndex;
       continue;
     }
     if (token === "--match" || token.startsWith("--match=")) {
       const parsed = readOptionValue(args, i, "--match");
       match = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--position" || token.startsWith("--position=")) {
+      const parsed = readOptionValue(args, i, "--position");
+      if (parsed.value !== "before" && parsed.value !== "after") {
+        throw new CliError("INVALID_ARGUMENT", "参数 --position 必须为 before 或 after。");
+      }
+      position = parsed.value;
       i = parsed.nextIndex;
       continue;
     }
@@ -425,13 +462,13 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   if (!rawNodeRef) {
     throw new CliError(
       "INVALID_NODE_REF",
-      "缺少文档节点引用参数，用法：dtdoc doc update <url|nodeId> --mode <append|replace|overwrite> [--content <text> | --content-file <path>] [--revision <rev>] [--dry-run] [--yes] [--force]",
+      `缺少文档节点引用参数，用法：dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [--content <text> | --content-file <path>] [--revision <rev>] [--dry-run] [--yes] [--force]`,
     );
   }
   if (!mode) {
     throw new CliError(
       "INVALID_ARGUMENT",
-      "缺少必填参数 --mode（支持 append / replace / overwrite）。",
+      `缺少必填参数 --mode（支持 ${VALID_UPDATE_MODES.join(" / ")}）。`,
     );
   }
   if (!isUpdateMode(mode)) {
@@ -443,6 +480,42 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
         supportedModes: [...VALID_UPDATE_MODES],
       },
     );
+  }
+  const blockId = blockIds[0];
+  const locator: BlockLocatorOptions = {
+    ...(mode === "delete" ? { blockIds } : { blockId }),
+    startBlockId,
+    endBlockId,
+    match,
+  };
+  const hasRange = startBlockId !== undefined || endBlockId !== undefined;
+  if (hasRange && mode !== "replace" && mode !== "delete") {
+    throw new CliError("INVALID_ARGUMENT", "区间定位参数仅适用于 replace 与 delete 模式。");
+  }
+  if (mode === "delete") {
+    if (content !== undefined || contentFile !== undefined) {
+      throw new CliError("INVALID_ARGUMENT", "delete 模式不接受 --content 或 --content-file。");
+    }
+    parseDeleteLocator(locator);
+  } else if (mode === "insert" || mode === "replace") {
+    if (blockIds.length > 1) {
+      throw new CliError("INVALID_ARGUMENT", `${mode} 模式仅允许传入一个 --block-id。`);
+    }
+    if (!parseBlockRangeLocator(locator)) {
+      parseSingleBlockLocator(mode, locator);
+    }
+  } else if (blockId !== undefined || match !== undefined) {
+    throw new CliError("INVALID_ARGUMENT", `${mode} 模式不接受目标块定位参数。`);
+  }
+  if (mode === "insert") {
+    if (position === undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "insert 模式必须传入 --position <before|after>。",
+      );
+    }
+  } else if (position !== undefined) {
+    throw new CliError("INVALID_ARGUMENT", "参数 --position 仅适用于 insert 模式。");
   }
   if (content !== undefined && contentFile !== undefined) {
     throw new CliError(
@@ -460,8 +533,8 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     dryRun,
     yes,
     force,
-    blockId,
-    match,
+    locator,
+    position,
   };
 }
 
@@ -483,6 +556,9 @@ async function resolveUpdateMarkdownContent(
   parsedArgs: ParsedDocUpdateArgs,
   stdin: StdinInput | undefined,
 ): Promise<string> {
+  if (parsedArgs.mode === "delete") {
+    return "";
+  }
   if (parsedArgs.content !== undefined) {
     return parsedArgs.content;
   }
@@ -570,6 +646,8 @@ async function handleDocCommand(
           type: block.type,
           opaque: block.opaque,
           ...(block.opaqueReason ? { opaqueReason: block.opaqueReason } : {}),
+          ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
+          ...(block.opaqueSummary ? { opaqueSummary: block.opaqueSummary } : {}),
           text: block.text,
           markdown: block.markdown,
         }));
@@ -598,6 +676,13 @@ async function handleDocCommand(
       deps.stdin,
     );
 
+    if (parsedArgs.mode === "insert" && markdownContent.trim().length === 0) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "insert 模式的插入内容不能为空，请提供非空的 Markdown 内容。",
+      );
+    }
+
     const { httpClient } = createAuthenticatedHttpClient(context);
 
     const result = await executeDocumentUpdate({
@@ -608,8 +693,8 @@ async function handleDocCommand(
       dryRun: parsedArgs.dryRun,
       yes: parsedArgs.yes,
       force: parsedArgs.force,
-      blockId: parsedArgs.blockId,
-      match: parsedArgs.match,
+      ...parsedArgs.locator,
+      position: parsedArgs.position,
       httpClient,
       adapterRegistry: deps.adapterRegistry,
       modeRegistry: deps.updateModeRegistry,

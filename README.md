@@ -4,7 +4,7 @@
 
 在企业未开放钉钉开放平台应用授权（无法使用官方 `dws` CLI 与服务端 OpenAPI）的场景下，本项目通过用户本机钉钉网页版扫码产生的**网页会话（Web Session）**，以**纯 HTTP 读取 + Node.js 原生 WebSocket 增量写入**完成单篇文字文档的亚秒级原地更新，并内置乐观锁、保留块防误覆盖与写后回读校验等安全护栏。
 
-> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)；核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）与 [`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（无损往返富文本块白名单与文本绘图优先方案）。
+> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）与 [`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）。
 
 ---
 
@@ -13,7 +13,7 @@
 - **零企业开放平台授权**：复用用户本机网页会话访问当前账号有权限的**文档节点（Document Node）**，同时兼容知识库内文档与个人文档空间文档。
 - **日常读写零浏览器依赖**：
   - `dtdoc doc read`：100% 纯 HTTP 读取（`GET /i/nodes/<nodeId>` → `POST /api/document/data` → `GET /api/collab/v2/getDeltasWithVersion`），自动按版本升序折叠主文档 `body` 及同文档包插件 `part` 的未合并增量（`init_we_plugin` / `set_data`），计算权威**修订版本（Revision）**。
-  - `dtdoc doc update`：100% Node.js 原生 WebSocket（`wss://collab-ws.dingtalk.com/ws/editing/v3.2`）提交明文 JSONML 增量操作（含同批次插件 `init_we_plugin` 原子提交），支持 `replace`（局部精准替换）、`append`（末尾追加）、`overwrite`（整篇覆写）三种**更新模式（Update Mode）**。
+  - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）和整篇覆写（`overwrite`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
 - **明确的产品边界（`ADR-0002`）**：
@@ -113,38 +113,95 @@ dtdoc doc read "https://alidocs.dingtalk.com/i/nodes/<nodeId>"
 # 写前必用：附带块标识（blockId）与保留块占位符，同时返回权威 revision
 dtdoc doc read "<nodeId>" --with-ids
 
-# 输出完整结构化 JSON 块模型（含 opaque、opaqueReason、raw JSONML 等）
+# 输出完整结构化 JSON 块模型（保留块可含 opaqueSubtype、opaqueSummary，原始 JSONML 在 raw 字段）
 dtdoc doc read "<nodeId>" --format json
 ```
 
-### 局部精准替换（`--mode replace`，首选写入模式）
+有子类型或摘要的保留块会在 Markdown 占位符中显示相应元信息。读不到这两项时沿用原占位符。`--with-ids` 还会显式标出可用于批量清理的空段落。以下是返回的 `data.markdown` 摘录。
 
-仅替换单个目标**文档块（Block）**，文档内其余普通块与**保留块（Opaque Block）**保持 100% 原样无损：
+```markdown
+<!-- block:canvas-flowchart type:card subtype:flowchart summary:"历史审批流程" -->
+
+<!-- block:blank-1 type:paragraph empty:true -->
+
+<!-- block:unknown type:futureWidget -->
+```
+
+在 `--with-ids` 或 `--format json` 的 `data.blocks[]` 中，同一张卡片可包含以下字段。
+
+```json
+{
+  "blockId": "canvas-flowchart",
+  "type": "card",
+  "opaque": true,
+  "opaqueReason": "opaque_block_tag:card",
+  "opaqueSubtype": "flowchart",
+  "opaqueSummary": "历史审批流程"
+}
+```
+
+摘要优先从 Hetu 插件卡片、复杂表格、媒体与链接卡片、含评论或脚注锚点的块提取。摘要折叠空白并截断到约 100 字符，链接预览省略查询串，Markdown 占位符会转义双引号和可破坏 HTML 注释的字符。
+
+### 五种更新模式（`doc update`）
+
+| 模式 | 定位参数 | 内容 | 保留块规则 |
+|---|---|---|---|
+| `append` | 省略定位 | 必填 | 在末尾新增内容 |
+| `insert` | 单个 `--block-id` 或唯一 `--match`，加必填 `--position before\|after` | 必填 | 可用 ID 锚定保留块，无需 `--force` |
+| `replace` | 单个 `--block-id`、唯一 `--match` 或 `--start-block-id` 与 `--end-block-id` | 必填 | 移除保留块须传 `--force` |
+| `delete` | 一个或多个 `--block-id`、唯一 `--match` 或 `--start-block-id` 与 `--end-block-id` | 拒绝内容参数，跳过标准输入 | 删除保留块须传 `--force`，且必须保留至少一个顶层块 |
+| `overwrite` | 省略定位 | 必填 | 文档含保留块时须传 `--force` |
+
+- 各模式共用 `--revision <rev>`、`--dry-run`、`--yes` 和 `--force`。只有 `insert` 接受 `--position`。
+- 定位方式互斥。`--match` 在可编辑块的纯文本中做子串匹配，须唯一命中。区间包含两端，起点必须在终点之前或与终点相同。`insert` 和单块 `replace` 的 `--block-id` 只接受一个非空、不含逗号的 ID。`delete` 支持逗号分隔、重复传入 `--block-id` 或将两种写法合用。遇到空 ID、重复 ID 或缺失目标时整体拒绝。
+- 写入内容时使用 `--content <md>`、`--content-file <path>` 或标准输入提供非空 Markdown，两个内容参数互斥。
+- 用 `doc read --with-ids` 得到最新的 `revision` 和块 ID。使用相同的内容、定位参数与修订版本先带 `--dry-run` 预览，确认后改用 `--yes` 提交。以下示例中的修订版本和块 ID 均需换成实际读到的值。
+
+### 局部替换（`--mode replace`）
 
 ```bash
-# 1. 先用 --dry-run 预览变更计划（零 WebSocket 建连、零远端写入）
-dtdoc doc update "<nodeId>" \
-  --mode replace \
-  --block-id "<blockId>" \
-  --revision 12 \
-  --content "更新后的段落内容，支持 **加粗**、\`行内代码\` 与 [链接](https://example.com)" \
-  --dry-run
+# 预览单块替换。也可用 --match "待替换的唯一文本" 定位
+dtdoc doc update "<nodeId>" --mode replace --block-id "<blockId>" \
+  --revision 12 --content "更新后的段落内容" --dry-run
 
-# 2. 确认预览无误后，传入 --yes 提交写入并自动执行写后纯 HTTP 回读校验
-dtdoc doc update "<nodeId>" \
-  --mode replace \
-  --block-id "<blockId>" \
-  --revision 12 \
-  --content "更新后的段落内容" \
-  --yes
+dtdoc doc update "<nodeId>" --mode replace --block-id "<blockId>" \
+  --revision 12 --content "更新后的段落内容" --yes
 
-# 也可通过 --match 按唯一纯文本定位目标块（命中多块返回 AMBIGUOUS_MATCH，默认跳过保留块）
-dtdoc doc update "<nodeId>" \
-  --mode replace \
-  --match "待替换的唯一文本" \
-  --revision 12 \
-  --content-file ./section.md \
-  --yes
+# 将连续七段源码地址合并为 sources.md 中的一张 GFM 表格
+dtdoc doc update "<nodeId>" --mode replace --start-block-id source-1 --end-block-id source-7 \
+  --revision 13 --content-file ./sources.md --dry-run
+
+dtdoc doc update "<nodeId>" --mode replace --start-block-id source-1 --end-block-id source-7 \
+  --revision 13 --content-file ./sources.md --yes
+```
+
+### 定点插入（`--mode insert`）
+
+```bash
+# 在画布流程图后新增说明
+dtdoc doc update "<nodeId>" --mode insert --block-id canvas-flowchart --position after \
+  --revision 14 --content "此流程已迁移至发布白板。" --dry-run
+
+dtdoc doc update "<nodeId>" --mode insert --block-id canvas-flowchart --position after \
+  --revision 14 --content "此流程已迁移至发布白板。" --yes
+```
+
+### 批量删除（`--mode delete`）
+
+从 `doc read --with-ids` 收集不再需要的块和 `empty:true` 空段落的 ID，用一次 `delete` 清理。清行时避免以空白内容替换，也避免整篇覆写。
+
+```bash
+dtdoc doc update "<nodeId>" --mode delete --block-id example,blank-1 --block-id blank-2 \
+  --revision 15 --dry-run
+
+dtdoc doc update "<nodeId>" --mode delete --block-id example,blank-1 --block-id blank-2 \
+  --revision 15 --yes
+
+# 先预览保留块删除，逐一确认 ID、子类型与摘要
+dtdoc doc update "<nodeId>" --mode delete --block-id canvas-flowchart --revision 16 --dry-run
+
+# 确认删除并重新读取核对目标与修订版本后，定点提交
+dtdoc doc update "<nodeId>" --mode delete --block-id canvas-flowchart --revision 16 --force --yes
 ```
 
 ### 末尾追加（`--mode append`）
@@ -183,8 +240,7 @@ dtdoc doc update "<nodeId>" \
 # 2. 若文档不含保留块，传入 --yes 即可提交
 dtdoc doc update "<nodeId>" --mode overwrite --revision 14 --content-file ./full-doc.md --yes
 
-# 3. 若文档含复杂表格/画布型流程图/图片/白板卡片等保留块，默认返回 UNSUPPORTED_OVERWRITE_RISK 阻断；
-#    仅在明确知晓将永久删除保留块时，显式同时传入 --force --yes
+# 3. 获得移除保留块的明确授权并重新读取核对目标与修订版本后提交
 dtdoc doc update "<nodeId>" --mode overwrite --revision 14 --content-file ./full-doc.md --force --yes
 ```
 
@@ -203,7 +259,7 @@ dtdoc doc update "<nodeId>" --mode overwrite --revision 14 --content-file ./full
 
 ### 富文本块写入与块级修订示例
 
-修改已有表格、文本绘图、高亮块或含公式段落时，统一遵循**文档块（Block）级**粒度（先 `dtdoc doc read --with-ids` 获取稳定 `blockId`，再整块 `--mode replace --block-id` 替换，不引入单元格级或图内节点级子命令）：
+修改已有表格、文本绘图、高亮块或含公式段落时，统一遵循**文档块（Block）级**粒度（先 `dtdoc doc read <url|nodeId> --with-ids` 获取稳定 `blockId`，再整块 `--mode replace --block-id` 替换，不引入单元格级或图内节点级子命令）：
 
 ````bash
 # 追加包含简单表格（表内公式）、Mermaid 文本绘图、高亮块与独立公式的混合内容
@@ -218,12 +274,12 @@ flowchart LR
 ```
 
 > [!TIP]
-> 复杂合并表格与画布型流程图会自动作为保留块保护，局部替换不会触碰它们。
+> 复杂合并表格与画布型流程图会自动作为保留块保护。局部替换保留目标范围外的所有块；目标命中保留块时，须先通过 `--dry-run` 核对风险，再以 `--force --yes` 确认替换。
 
 $$\int_0^1 x^2 \, dx = \frac{1}{3}$$
 EOF
 
-# 替换单张已有表格或流程图：先 read --with-ids 取得目标 blockId，再整块 replace
+# 替换单张已有简单表格或文本绘图：先 read --with-ids 取得目标 blockId，再整块 replace
 dtdoc doc update "<nodeId>" \
   --mode replace \
   --block-id "<diagramBlockId>" \
@@ -236,11 +292,31 @@ dtdoc doc update "<nodeId>" \
 
 ## 内置安全护栏
 
-1. **乐观锁修订版本校验（`--revision`）**：写前校验本地预期 `revision` 与远端最新修订版本是否一致，WS 提交时同步携带 `contextVersion`；任一环节检测到并发修改即返回 `REVISION_CONFLICT`（退出码 `4`）。
-2. **保留块（Opaque Block）无损保护**：含合并单元格/自定义着色/多块单元格的复杂表格、分栏布局（`sr: true`）、含嵌套保留元素的高亮块、画布型流程图（`/lct`）、内嵌白板/脑图/路线图/电子表格卡片、附件、内嵌图片、@提及、脚注及评论挂载块等无法无损往返的复杂块，在 Markdown 中以 `<!-- block:<blockId> type:<type> -->` 显式占位；`--mode replace` 与 `--mode append` 不触碰非目标保留块，`--mode overwrite` 命中保留块时默认以 `UNSUPPORTED_OVERWRITE_RISK` 拦截（仅含普通文本与上述四类无损富文本块的文档可直接放行）。
-3. **写前预览与确认门禁（`--dry-run` / `--yes`）**：`--dry-run` 仅走纯 HTTP 返回变更计划与风险摘要；实际提交未传 `--yes` 时一律返回 `CONFIRMATION_REQUIRED`，绝不静默写入。
-4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，自动再走一次纯 HTTP 读取，核对修订版本递增、主文档新增/替换块（含表格单元格与高亮块文本）、关联插件 `part` 载荷（文本绘图 `code`、公式 `formula`）及非目标保留块全部真实落地，否则返回 `WRITE_VERIFICATION_FAILED`。
-5. **全局凭据脱敏**：所有 `stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor` 脱敏，确保 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 与 WS `token` 参数零泄露。
+1. **修订版本校验（`--revision`）**：CLI 在规划前比对传入的修订版本与最新 HTTP 读取结果。`--force` 会跳过这一步，WebSocket 仍基于本次读取的 `contextVersion` 检测提交期间的并发冲突。使用 `--force` 前应重新读取并核对目标和修订版本。
+2. **保留块护栏**：`replace` 或 `delete` 会移除保留块时，实际提交默认返回 `OPAQUE_BLOCK_PROTECTED`。`overwrite` 保留原错误码 `UNSUPPORTED_OVERWRITE_RISK`。两类错误的 `details.affectedOpaqueBlocks` 均提供受影响的块 ID、类型及可用的子类型与摘要。确认移除后需带 `--force --yes`。
+3. **预览与确认（`--dry-run` / `--yes`）**：`--dry-run` 走纯 HTTP，零 WebSocket 建连、零写入。它会执行修订版本和目标校验，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划，即使该计划须用 `--force` 才能提交。正式提交通过写前检查后仍须带 `--yes`。
+4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增及新增、移除、插件内容和非目标块的完整性，具体检查随模式而定。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
+5. **全局凭据脱敏**：`stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor`，保护 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 与 WS `token` 等凭据。
+
+### 错误码与退出码
+
+| 错误码 | 退出码 | 含义 |
+|---|---:|---|
+| `INVALID_ARGUMENT` | 2 | 参数无效、内容为空或删除目标覆盖全部顶层块 |
+| `INVALID_NODE_REF` | 2 | 文档 URL 或 `nodeId` 无效 |
+| `AUTH_MISSING` | 3 | 缺少网页会话 |
+| `AUTH_EXPIRED` | 3 | 网页会话过期 |
+| `REVISION_CONFLICT` | 4 | 写前修订版本不符或提交期间检测到并发冲突 |
+| `OPAQUE_BLOCK_PROTECTED` | 4 | `replace` 或 `delete` 会移除保留块，须经确认并传 `--force --yes` |
+| `UNSUPPORTED_OVERWRITE_RISK` | 4 | `overwrite` 会移除保留块，须经确认并传 `--force --yes` |
+| `CONFIRMATION_REQUIRED` | 4 | 通过写前检查后的实际提交缺少 `--yes` |
+| `TARGET_NOT_FOUND` | 5 | 指定的块不存在或 `--match` 未命中可编辑块 |
+| `AMBIGUOUS_MATCH` | 5 | `--match` 命中多个可编辑块 |
+| `UNSUPPORTED_CONTENT_TYPE` | 5 | 文档节点超出当前支持范围 |
+| `WRITE_VERIFICATION_FAILED` | 6 | 写后 HTTP 回读结果与计划不符 |
+| `PROTOCOL_ERROR` | 6 | 请求、提交或协议响应异常 |
+
+提交异常后，先执行 `dtdoc doc read <url|nodeId> --with-ids` 核对文档状态再决定是否重试。
 
 ---
 

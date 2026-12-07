@@ -44,7 +44,7 @@ export interface AlidocsPackage {
 }
 
 export interface NormalizedBlock {
-  /** 在文档顶层块列表中的 0-based 位置索引 */
+  /** 在原始 JSONML 根节点子项中的 0-based 位置索引，包含未规范化为文档块的子项 */
   index: number;
   /** 稳定块标识（优先取 JSONML attrs.uuid，缺失时回退为确定性索引标识） */
   blockId: string;
@@ -58,7 +58,11 @@ export interface NormalizedBlock {
   opaque: boolean;
   /** 标记为保留块时的原因说明 */
   opaqueReason?: string;
-  /** 该块渲染后的 Markdown 文本（保留块为 <!-- block:<blockId> type:<type> -->） */
+  /** 保留块的只读细分类型 */
+  opaqueSubtype?: string;
+  /** 保留块的只读纯文本摘要 */
+  opaqueSummary?: string;
+  /** 该块渲染后的 Markdown 文本（保留块为占位注释） */
   markdown: string;
   /** 该块提取出的纯文本内容 */
   text: string;
@@ -100,6 +104,8 @@ export interface AdapterParseInput {
   body: JsonMlElement;
   /** 同文档包内折叠全部未合并增量后的完整部件映射（含主文档与插件 part） */
   parts?: Record<string, AlidocsPackagePart>;
+  /** 在生成派生展示文本时移除已注册的敏感信息。 */
+  redactText?: (text: string) => string;
 }
 
 export interface AdapterUpdatePlanInput extends UpdatePlanContext {

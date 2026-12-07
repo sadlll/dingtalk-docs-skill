@@ -4,6 +4,7 @@ import type {
   AlidocsPackagePart,
   JsonMlElement,
   NormalizedBlock,
+  NormalizedDocument,
   PluginPartInit,
 } from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
@@ -56,6 +57,19 @@ export function buildSyntheticPartsMap(
     };
   }
   return parts;
+}
+
+export function buildBlockInsertionOperations(
+  document: Pick<NormalizedDocument, "mainPartId" | "rawContentType">,
+  nodes: readonly JsonMlElement[],
+  startIndex: number,
+): CollabOperationEnvelope[] {
+  return nodes.map((node, offset) => ({
+    targetId: document.mainPartId,
+    targetType: document.rawContentType,
+    value: { t: 1, p: [startIndex + offset], n: node, v: 1, rt: "body" },
+    version: 1,
+  }));
 }
 
 export function buildPluginInitOperations(
