@@ -108,7 +108,9 @@ function isNamingValidationRejection(
   if (NAMING_VALIDATION_ERROR_CODES.has(errorCode)) {
     return true;
   }
-  return /B_DOC_NAME_/i.test(errorMsg);
+  return /B_DOC_NAME_|outOfSizeLimit|invalid\s+(?:document\s+)?name|(?:document\s+)?name\s+.*(?:invalid|illegal|too long|empty|forbidden)/i.test(
+    errorMsg,
+  );
 }
 
 async function submitDocumentRenameHttp(params: {
@@ -200,7 +202,8 @@ async function submitDocumentRenameHttp(params: {
   if (
     payload.status === 401 ||
     payload.status === 403 ||
-    errorCode === "307"
+    errorCode === "307" ||
+    rawErrorMsg === "P_TOKEN_invalidToken"
   ) {
     throw new CliError(
       "AUTH_EXPIRED",
@@ -245,6 +248,7 @@ async function submitDocumentRenameHttp(params: {
           : {}),
         ...(errorCode ? { serverErrorCode: errorCode } : {}),
         ...(safeErrorMsg ? { reason: safeErrorMsg } : {}),
+        bodySnippet: httpClient.redactor.redactSnippet(rawText, 200),
       },
     );
   }
