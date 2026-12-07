@@ -186,6 +186,14 @@ export {
   type LiveSmokeStepResult,
 } from "./smoke/live-smoke.js";
 export {
+  buildTempSmokeTitle,
+  runLiveWriteSmoke,
+  type LiveWriteSmokeOptions,
+  type LiveWriteSmokeRenameSummary,
+  type LiveWriteSmokeReport,
+  type LiveWriteSmokeRunResult,
+} from "./smoke/live-write-smoke.js";
+export {
   CHROME_USER_AGENT,
   DingTalkHttpClient,
   type AuthProbeResult,
