@@ -3,7 +3,7 @@ import { planOpaqueRemoval } from "./opaque-risk.js";
 import {
   buildAdocUpdatePlan,
   buildBlockInsertionOperations,
-  parseNonEmptyAdocMarkdown,
+  parseModeMarkdown,
 } from "./shared.js";
 import {
   parseBlockRangeLocator,
@@ -17,23 +17,22 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
   mode: "replace",
 
   plan(context) {
-    const { nodeId, current, markdownContent, force, generateUuid } = context;
+    const { nodeId, current, force } = context;
     const { document } = current;
-    const { blocks, mainPartId, rawContentType } = document;
+    const { blocks } = document;
     const locator = parseBlockRangeLocator(context) ?? parseSingleBlockLocator("replace", context);
     const targets = locator.kind === "range"
       ? resolveBlockRange(blocks, locator, nodeId)
       : [resolveSingleBlockTarget(blocks, locator, nodeId)];
     const targetIndex = targets[0]!.index;
-    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
-      markdownContent,
-      mainPartId,
-      rawContentType,
-      startIndex: targetIndex,
-      emptyContentMessage: "replace 模式的替换内容不能为空，请提供非空的 Markdown 内容。",
-      emptyParsedMessage: "未能从输入内容解析出任何可替换的文字文档块，请检查 Markdown 内容。",
-      generateUuid,
-    });
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseModeMarkdown(
+      context,
+      {
+        startIndex: targetIndex,
+        emptyContentMessage: "replace 模式的替换内容不能为空，请提供非空的 Markdown 内容。",
+        emptyParsedMessage: "未能从输入内容解析出任何可替换的文字文档块，请检查 Markdown 内容。",
+      },
+    );
 
     const deleteOps = buildBlockRemovalOperations(document, targets);
     const insertOps = buildBlockInsertionOperations(document, newNodes, targetIndex);
@@ -50,6 +49,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
       mode: "replace",
       bodyOperations: [...deleteOps, ...insertOps],
       pluginParts,
+      pendingImages,
       targetBlocks,
       removedBlocks: targetBlocks,
       addedBlocks,

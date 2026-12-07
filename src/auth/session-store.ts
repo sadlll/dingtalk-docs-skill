@@ -54,6 +54,14 @@ export function extractXsrfToken(cookies: SessionCookie[]): string | undefined {
   return match?.value || undefined;
 }
 
+export function extractDocAtoken(cookies: SessionCookie[]): string | undefined {
+  const match = cookies.find(
+    (cookie) => cookie.name.toLowerCase() === "doc_atoken",
+  );
+  const value = match?.value?.trim();
+  return value ? value : undefined;
+}
+
 export function hasAuthCookie(cookies: SessionCookie[]): boolean {
   return cookies.some(
     (cookie) =>

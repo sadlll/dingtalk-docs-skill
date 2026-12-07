@@ -1,13 +1,26 @@
+import { getElementAttrs } from "../../adapters/adoc/jsonml.js";
+import {
+  applyUploadedImageResult,
+  verifyUploadedImagesInReadBack,
+  type PendingLocalImage,
+} from "../../adapters/adoc/local-image.js";
 import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
+import {
+  WHITEBOARD_PLUGIN_TYPE,
+  verifyWhiteboardPluginPart,
+} from "../../adapters/adoc/whiteboard.js";
 import type {
   AlidocsPackagePart,
   JsonMlElement,
   NormalizedBlock,
   NormalizedDocument,
   PluginPartInit,
+  PluginPartPreview,
 } from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
+import type { DingTalkHttpClient } from "../../transport/http-client.js";
+import { uploadLocalPngToDingTalk } from "../../transport/oss-image-uploader.js";
 import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import { isPlainObject } from "../../utils/guards.js";
 import type { ReadDocumentNodeResult } from "../http-reader.js";
@@ -16,6 +29,8 @@ import {
   type BlockPreview,
   type UpdateMode,
   type UpdatePlan,
+  type UpdatePlanContext,
+  type UpdatePrepareBeforeWriteContext,
   type UpdateRiskSummary,
 } from "../update-pipeline.js";
 
@@ -27,6 +42,7 @@ import {
 
 export interface ParseAdocMarkdownOptions {
   markdownContent: string;
+  contentBaseDir?: string;
   mainPartId: string;
   rawContentType: string;
   startIndex: number;
@@ -38,6 +54,7 @@ export interface ParseAdocMarkdownOptions {
 export interface ParsedAdocMarkdownResult {
   newNodes: JsonMlElement[];
   pluginParts: PluginPartInit[];
+  pendingImages: PendingLocalImage[];
   addedBlocks: BlockPreview[];
 }
 
@@ -113,10 +130,11 @@ export function parseNonEmptyAdocMarkdown(
     throw new CliError("INVALID_ARGUMENT", options.emptyContentMessage);
   }
 
-  const { blocks: newNodes, pluginParts } = markdownToAdoc(
+  const { blocks: newNodes, pluginParts, pendingImages } = markdownToAdoc(
     options.markdownContent,
     {
       generateUuid: options.generateUuid,
+      contentBaseDir: options.contentBaseDir,
     },
   );
   if (newNodes.length === 0) {
@@ -130,11 +148,143 @@ export function parseNonEmptyAdocMarkdown(
     ...(syntheticParts ? { parts: syntheticParts } : {}),
   });
 
-  const addedBlocks = normalizedNew.blocks.map((blk, i) =>
-    toBlockPreview(blk, options.startIndex + i),
+  const pendingImageByBlockId = new Map(
+    pendingImages.map((img) => [img.blockId, img]),
   );
+  const previewByPartId = new Map<string, PluginPartPreview>();
+  for (const part of pluginParts) {
+    if (part.preview) {
+      previewByPartId.set(part.partId, part.preview);
+    }
+  }
 
-  return { newNodes, pluginParts, addedBlocks };
+  const addedBlocks = normalizedNew.blocks.map((blk, i) => {
+    const preview = toBlockPreview(blk, options.startIndex + i);
+    const pendingImg = pendingImageByBlockId.get(blk.blockId);
+    if (pendingImg) {
+      preview.image = {
+        name: pendingImg.fileName,
+        width: pendingImg.width,
+        height: pendingImg.height,
+        size: pendingImg.size,
+        ...(pendingImg.alt ? { alt: pendingImg.alt } : {}),
+      };
+    }
+    const attrs = getElementAttrs(blk.raw);
+    const metadata = isPlainObject(attrs.metadata) ? attrs.metadata : undefined;
+    const partId = typeof metadata?.id === "string" ? metadata.id : undefined;
+    const partPreview = partId ? previewByPartId.get(partId) : undefined;
+    if (partPreview?.whiteboard) {
+      preview.whiteboard = partPreview.whiteboard;
+    }
+    return preview;
+  });
+
+  return { newNodes, pluginParts, pendingImages, addedBlocks };
+}
+
+export function parseModeMarkdown(
+  context: Pick<
+    UpdatePlanContext,
+    "current" | "markdownContent" | "contentBaseDir" | "generateUuid"
+  >,
+  options: {
+    startIndex: number;
+    emptyContentMessage: string;
+    emptyParsedMessage: string;
+  },
+): ParsedAdocMarkdownResult {
+  return parseNonEmptyAdocMarkdown({
+    markdownContent: context.markdownContent,
+    contentBaseDir: context.contentBaseDir,
+    mainPartId: context.current.document.mainPartId,
+    rawContentType: context.current.document.rawContentType,
+    startIndex: options.startIndex,
+    emptyContentMessage: options.emptyContentMessage,
+    emptyParsedMessage: options.emptyParsedMessage,
+    generateUuid: context.generateUuid,
+  });
+}
+
+export function buildPrepareLocalImagesHook(
+  pendingImages: readonly PendingLocalImage[],
+  addedBlocks: readonly BlockPreview[],
+): ((context: UpdatePrepareBeforeWriteContext) => Promise<void>) | undefined {
+  if (pendingImages.length === 0) {
+    return undefined;
+  }
+
+  return async ({
+    httpClient,
+    current,
+  }: {
+    httpClient: DingTalkHttpClient;
+    current: ReadDocumentNodeResult;
+  }): Promise<void> => {
+    const previewByBlockId = new Map(
+      addedBlocks.map((preview) => [preview.blockId, preview]),
+    );
+    const uploadedFiles: Array<{
+      fileName: string;
+      resourceId: string;
+      resourceUrl: string;
+      width: number;
+      height: number;
+      size: number;
+    }> = [];
+    const total = pendingImages.length;
+
+    for (let i = 0; i < total; i += 1) {
+      const pending = pendingImages[i]!;
+      let uploaded: Awaited<ReturnType<typeof uploadLocalPngToDingTalk>>;
+      try {
+        uploaded = await uploadLocalPngToDingTalk({
+          httpClient,
+          nodeId: current.nodeId,
+          docKey: current.docKey,
+          filePath: pending.filePath,
+          fileName: pending.fileName,
+        });
+      } catch (err) {
+        const failureDetails = {
+          failedFile: {
+            fileName: pending.fileName,
+            index: i,
+            total,
+          },
+          uploadedFiles,
+          remainingFiles: pendingImages
+            .slice(i + 1)
+            .map((item) => item.fileName),
+        };
+        if (err instanceof CliError) {
+          throw new CliError(err.errorCode, err.message, {
+            ...(err.details ?? {}),
+            ...failureDetails,
+          });
+        }
+        throw new CliError(
+          "PROTOCOL_ERROR",
+          err instanceof Error ? err.message : String(err),
+          failureDetails,
+        );
+      }
+      applyUploadedImageResult(pending, uploaded);
+      uploadedFiles.push({
+        fileName: pending.fileName,
+        resourceId: uploaded.resourceId,
+        resourceUrl: uploaded.resourceUrl,
+        width: pending.width,
+        height: pending.height,
+        size: pending.size,
+      });
+      const preview = previewByBlockId.get(pending.blockId);
+      if (preview?.image) {
+        preview.image.resourceId = uploaded.resourceId;
+        preview.image.src = uploaded.resourceUrl;
+      }
+    }
+  };
 }
 
 export interface VerifyAddedBlocksOptions {
@@ -273,6 +423,10 @@ export function verifyPluginPartsInReadBack(
       reasons.push(`回读插件 part（id=${expected.partId}）缺少 data 字段`);
       continue;
     }
+    if (expected.partType === WHITEBOARD_PLUGIN_TYPE) {
+      reasons.push(...verifyWhiteboardPluginPart(actualPart, expected));
+      continue;
+    }
     for (const [key, expectedVal] of Object.entries(expected.data)) {
       const actualVal = actualPart.data[key];
       if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
@@ -295,6 +449,7 @@ export interface BuildAdocUpdatePlanOptions {
   mode: UpdateMode;
   bodyOperations: readonly CollabOperationEnvelope[];
   pluginParts: readonly PluginPartInit[];
+  pendingImages?: readonly PendingLocalImage[];
   targetBlocks: BlockPreview[];
   removedBlocks?: BlockPreview[];
   addedBlocks: BlockPreview[];
@@ -320,6 +475,7 @@ export function buildAdocUpdatePlan(
     mode,
     bodyOperations,
     pluginParts,
+    pendingImages = [],
     targetBlocks,
     removedBlocks,
     addedBlocks,
@@ -336,6 +492,11 @@ export function buildAdocUpdatePlan(
     pluginParts,
   );
 
+  const prepareBeforeWrite = buildPrepareLocalImagesHook(
+    pendingImages,
+    addedBlocks,
+  );
+
   return {
     mode,
     operations,
@@ -344,6 +505,7 @@ export function buildAdocUpdatePlan(
     addedBlocks,
     riskSummary,
     ...(preWriteError ? { preWriteError } : {}),
+    ...(prepareBeforeWrite ? { prepareBeforeWrite } : {}),
     verifyReadBack(readBack) {
       const addedCheck = verifyAddedBlocksInReadBack({
         readBackBlocks: readBack.document.blocks,
@@ -355,11 +517,16 @@ export function buildAdocUpdatePlan(
         readBackParts: readBack.document.parts,
         expectedPluginParts: pluginParts,
       });
+      const imageReasons = verifyUploadedImagesInReadBack(
+        readBack.document.blocks,
+        pendingImages,
+      );
       const extraCheck = verifyExtraReadBack?.({ readBack, addedCheck });
 
       const reasons = [
         ...addedCheck.reasons,
         ...pluginReasons,
+        ...imageReasons,
         ...(extraCheck?.reasons ?? []),
       ];
       const checkedBlockIds = [

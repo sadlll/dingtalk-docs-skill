@@ -1,5 +1,11 @@
-import type { ContentAdapterRegistry } from "../adapters/registry.js";
-import type { NormalizedBlock } from "../adapters/types.js";
+import {
+  createDefaultContentAdapterRegistry,
+  type ContentAdapterRegistry,
+} from "../adapters/registry.js";
+import type {
+  NormalizedBlock,
+  WhiteboardPreviewSummary,
+} from "../adapters/types.js";
 import { CliError, type TransportKind } from "../cli/errors.js";
 import type { DingTalkHttpClient } from "../transport/http-client.js";
 import {
@@ -37,13 +43,27 @@ export function isUpdateMode(value: string): value is UpdateMode {
   return (VALID_UPDATE_MODES as readonly string[]).includes(value);
 }
 
+export interface ImageBlockPreviewMeta {
+  name: string;
+  width: number;
+  height: number;
+  size: number;
+  alt?: string;
+  resourceId?: string;
+  src?: string;
+}
+
 export interface BlockPreview {
   index?: number;
   blockId: string;
   type: string;
   opaque?: boolean;
+  opaqueSubtype?: string;
+  opaqueSummary?: string;
   text: string;
   markdown: string;
+  image?: ImageBlockPreviewMeta;
+  whiteboard?: WhiteboardPreviewSummary;
 }
 
 export interface UpdateRiskSummary {
@@ -67,6 +87,11 @@ export interface UpdateVerificationResult {
   reasons: string[];
 }
 
+export interface UpdatePrepareBeforeWriteContext {
+  httpClient: DingTalkHttpClient;
+  current: ReadDocumentNodeResult;
+}
+
 export interface UpdatePlan {
   mode: UpdateMode;
   operations: CollabOperationEnvelope[];
@@ -76,6 +101,10 @@ export interface UpdatePlan {
   riskSummary: UpdateRiskSummary;
   /** 模式级写前阻断错误（例如 overwrite 在未传 --force 时命中保留块），允许 --dry-run 先预览风险，真正提交时阻断 */
   preWriteError?: CliError;
+  /** 全部写前门禁（revision / --dry-run / preWriteError / --yes）通过后、WS 提交前的异步准备钩子（如本地 PNG 纯 HTTP 上传） */
+  prepareBeforeWrite?: (
+    context: UpdatePrepareBeforeWriteContext,
+  ) => Promise<void>;
   /** 写后纯 HTTP 回读校验钩子 */
   verifyReadBack(
     readBack: ReadDocumentNodeResult,
@@ -89,6 +118,7 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
   nodeId: string;
   current: ReadDocumentNodeResult;
   markdownContent: string;
+  contentBaseDir?: string;
   dryRun: boolean;
   force: boolean;
   position?: InsertPosition;
@@ -148,6 +178,8 @@ export function toBlockPreview(
     blockId: block.blockId,
     type: block.type,
     opaque: block.opaque,
+    ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
+    ...(block.opaqueSummary ? { opaqueSummary: block.opaqueSummary } : {}),
     text: block.text,
     markdown: block.markdown,
   };
@@ -157,6 +189,7 @@ export interface ExecuteDocumentUpdateOptions extends BlockLocatorOptions {
   nodeId: string;
   mode: UpdateMode;
   markdownContent: string;
+  contentBaseDir?: string;
   expectedRevision?: number;
   dryRun: boolean;
   yes: boolean;
@@ -188,6 +221,7 @@ export async function executeDocumentUpdate(
     nodeId,
     mode,
     markdownContent,
+    contentBaseDir,
     expectedRevision,
     dryRun,
     yes,
@@ -213,11 +247,20 @@ export async function executeDocumentUpdate(
     modeRegistry.getOrThrow(mode);
   }
 
+  // 0.5 在发起任何网络请求前通过已注册内容适配器执行同步 Fail-Fast 预检（如本地 PNG 校验）
+  const resolvedAdapterRegistry =
+    adapterRegistry ?? createDefaultContentAdapterRegistry();
+  if (mode !== "delete") {
+    for (const adapter of resolvedAdapterRegistry.listAdapters()) {
+      adapter.preflightUpdateContent?.(markdownContent, { contentBaseDir });
+    }
+  }
+
   // 1. 纯 HTTP 读取最新文档节点与权威修订版本（Revision），并解析对应内容适配器
   const current = await readDocumentNode({
     nodeId,
     httpClient,
-    registry: adapterRegistry,
+    registry: resolvedAdapterRegistry,
   });
 
   // 2. 乐观锁前置修订版本校验（仅 --force 可跳过）
@@ -243,6 +286,7 @@ export async function executeDocumentUpdate(
     nodeId,
     current,
     markdownContent,
+    contentBaseDir,
     dryRun,
     force,
     blockId,
@@ -326,6 +370,11 @@ export async function executeDocumentUpdate(
     );
   }
 
+  // 6.5 门禁全部通过后执行写前异步准备（例如串行纯 HTTP 上传本地 PNG 并回填真实媒体字段）
+  if (plan.prepareBeforeWrite) {
+    await plan.prepareBeforeWrite({ httpClient, current });
+  }
+
   // 7. 原生 WebSocket 提交增量操作序列
   const wsResult = await submitCollabDelta({
     collabWsUrl: httpClient.config.collabWsUrl,
@@ -342,7 +391,7 @@ export async function executeDocumentUpdate(
   let readBack = await readDocumentNode({
     nodeId,
     httpClient,
-    registry: adapterRegistry,
+    registry: resolvedAdapterRegistry,
   });
 
   if (readBack.appliedDeltaCount > 0 && readBackMaxSettleRetries > 0) {
@@ -353,7 +402,7 @@ export async function executeDocumentUpdate(
       readBack = await readDocumentNode({
         nodeId,
         httpClient,
-        registry: adapterRegistry,
+        registry: resolvedAdapterRegistry,
       });
       if (readBack.appliedDeltaCount === 0) {
         break;

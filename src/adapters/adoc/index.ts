@@ -8,6 +8,7 @@ import type {
   ContentAdapter,
   NormalizedDocument,
 } from "../types.js";
+import { preflightLocalImagesInMarkdown } from "./local-image.js";
 import {
   ADOC_RAW_CONTENT_TYPE,
   normalizeAdocBody,
@@ -30,6 +31,7 @@ export {
   ADOC_RAW_CONTENT_TYPE,
   FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
+  WHITEBOARD_PLUGIN_TYPE,
   formatOpaquePlaceholder,
   getElementAttrs,
   getElementChildren,
@@ -38,6 +40,33 @@ export {
   renderAdocMarkdown,
   type NormalizeAdocOptions,
 } from "./normalize.js";
+export {
+  DEFAULT_MAX_LOCAL_PNG_BYTES,
+  applyUploadedImageResult,
+  inspectLocalPngFile,
+  preflightLocalImagesInMarkdown,
+  verifyUploadedImagesInReadBack,
+  type InspectedLocalPng,
+  type ParsedMarkdownImage,
+  type PendingLocalImage,
+} from "./local-image.js";
+export {
+  WHITEBOARD_FENCE_LANGUAGES,
+  createWhiteboardCardNode,
+  extractWhiteboardSummaryLabels,
+  isWhiteboardFenceLanguage,
+  parseAndValidateWhiteboardSpec,
+  verifyWhiteboardPluginPart,
+  type NormalizedWhiteboardSpec,
+  type WhiteboardEdgeSpec,
+  type WhiteboardLaneSpec,
+  type WhiteboardLayout,
+  type WhiteboardNodeKind,
+  type WhiteboardNodeSpec,
+  type WhiteboardPreviewSummary,
+  type WhiteboardSpec,
+  type WhiteboardStageSpec,
+} from "./whiteboard.js";
 export {
   markdownToAdoc,
   markdownToAdocBlocks,
@@ -69,6 +98,9 @@ export const adocContentAdapter: ContentAdapter = {
       parts: input.parts,
       redactText: input.redactText,
     });
+  },
+  preflightUpdateContent(content: string, options: { contentBaseDir?: string }): void {
+    preflightLocalImagesInMarkdown(content, options);
   },
   planUpdate(input: AdapterUpdatePlanInput) {
     const registry = input.modeRegistry ?? getDefaultAdocUpdateModeRegistry();

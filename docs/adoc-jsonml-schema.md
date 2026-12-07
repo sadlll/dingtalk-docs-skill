@@ -142,7 +142,7 @@
 - **已验证的 `pages[0].shapes` 三类图元**：
   - **泳道容器 `frame`**：`type: "frame"`, `sticky: -1`, `playOrder`, `x/y/width/height`, `fill`, `stroke`, `text`（富文本 `rich-text`）。注：预览态下 `frame` 标题默认不常驻展示，泳道列头需额外放置顶部 `DMLPreset`（`geom: "rect"`）标题条以确保预览与编辑双态均清晰可读。
   - **节点图形 `DMLPreset`**：`type: "DMLPreset"`, `geom: "rect" | "roundRect" | "diamond"`, `x/y/width/height`, `rectData: { x, y, width, height, angle: 0 }`, `fill`, `stroke`, `text: { default: { type: "rich-text", children: [{ type: "paragraph", horizontalAlign: "center", children: [{ text, fontSize, bold?, color }] }], style: { padding: [4, 6], verticalAlign: "center" } }, "$schema": "1" }`。
-  - **跨泳道连线 `polyLine`**：`type: "polyLine"`, `from` / `to` 均支持按节点 ID 磁吸绑定 `{ id: "<shapeId>", index: 0|1|2|3, edgeRatio: 0.5, fallback: { x, y } }`（`index`：`0`=上、`1`=右、`2`=下、`3`=左），箭头端点**必须为对象形式** `toMarker: { type: "ArrowMarker", id: "<markerId>", content: { size: 5 } }`（字符串 `"triangle"` 不会渲染箭头）。
+  - **跨泳道连线 `polyLine`**：`type: "polyLine"`, `stroke`（连线描边色值，如 `"#646A73"`），`from` / `to` 均支持按节点 ID 磁吸绑定 `{ id: "<shapeId>", index: 0|1|2|3, edgeRatio: 0.5, fallback: { x, y } }`（`index`：`0`=上、`1`=右、`2`=下、`3`=左），箭头端点**必须为对象形式** `toMarker: { type: "ArrowMarker", id: "<markerId>", content: { size: 5 } }`（字符串 `"triangle"` 不会渲染箭头），以及可选富文本 `text`（与 `DMLPreset` 相同的 `rich-text` 结构，按 Spec #26 承载可选连线标签）。
 
 #### 6.3 内嵌脑图（`/nt`，`application/x-alidocs-plugin-mind`）
 

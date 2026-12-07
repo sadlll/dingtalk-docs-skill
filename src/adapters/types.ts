@@ -29,10 +29,28 @@ export interface AlidocsPackagePart {
   [key: string]: unknown;
 }
 
+export interface WhiteboardPreviewSummary {
+  layout: "swimlane" | "flow";
+  title?: string;
+  height: number;
+  laneCount: number;
+  stageCount: number;
+  nodeCount: number;
+  edgeCount: number;
+  lanes?: string[];
+  stages?: string[];
+}
+
+export interface PluginPartPreview {
+  whiteboard?: WhiteboardPreviewSummary;
+}
+
 export interface PluginPartInit {
   partId: string;
   partType: string;
   data: Record<string, unknown>;
+  /** 可选本地预览元信息（不发送至远端 /s/delta，仅供 --dry-run / addedBlocks 展示） */
+  preview?: PluginPartPreview;
 }
 
 export interface AlidocsPackage {
@@ -121,6 +139,11 @@ export interface ContentAdapter {
   readonly supportedUpdateModes?: readonly UpdateMode[];
   canHandle(rawContentType: string): boolean;
   parse(input: AdapterParseInput): NormalizedDocument;
+  /** 可选：写前同步 Fail-Fast 内容预检（在发起任何远端 HTTP/WS 请求之前执行） */
+  preflightUpdateContent?(
+    content: string,
+    options: { contentBaseDir?: string },
+  ): void;
   /** 可选：为该内容类型规划写前 OT 操作序列、风险摘要与写后回读校验器 */
   planUpdate?(input: AdapterUpdatePlanInput): UpdatePlan;
 }

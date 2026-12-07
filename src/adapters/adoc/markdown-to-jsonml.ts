@@ -11,6 +11,24 @@ import {
 } from "./formula.js";
 import type { AdocBuildContext } from "./jsonml.js";
 import {
+  createInlineImageRejectedError,
+  createPendingImageParagraphNode,
+  parseMarkdownImageAt,
+  tryParseStandaloneMarkdownImage,
+  type PendingLocalImage,
+} from "./local-image.js";
+import {
+  ALERT_HEADER_RE,
+  BLOCKQUOTE_RE,
+  BULLET_LIST_RE,
+  HEADING_RE,
+  HR_RE,
+  ORDERED_LIST_RE,
+  TASK_LIST_RE,
+  isBlockBoundaryLine,
+  tryConsumeFencedCodeBlock,
+} from "./markdown-blocks.js";
+import {
   buildSimpleTableBlock,
   hasUnescapedPipe,
   isTableStartAt,
@@ -20,6 +38,11 @@ import {
   createTextDiagramCardNode,
   resolveTextDiagramLanguage,
 } from "./text-diagram.js";
+import {
+  createWhiteboardCardNode,
+  isWhiteboardFenceLanguage,
+  parseAndValidateWhiteboardSpec,
+} from "./whiteboard.js";
 
 /**
  * Markdown → 文字文档（adoc）规范 JSONML 文档块转换器：
@@ -32,6 +55,7 @@ import {
 
 export interface MarkdownToAdocOptions {
   generateUuid?: () => string;
+  contentBaseDir?: string;
 }
 
 export interface ParseMarkdownInlinesOptions {
@@ -44,6 +68,7 @@ export interface ParseMarkdownInlinesOptions {
 export interface MarkdownToAdocResult {
   blocks: JsonMlElement[];
   pluginParts: PluginPartInit[];
+  pendingImages: PendingLocalImage[];
 }
 
 export interface TextMarks {
@@ -396,6 +421,13 @@ function tokenizeInline(
       }
     }
 
+    // 3.5 行内图片语法 ![alt](path)（不允许图文混排，必须置于顶层独立段落）
+    if (ch === "!" && input[i + 1] === "[") {
+      if (parseMarkdownImageAt(input, i)) {
+        throw createInlineImageRejectedError();
+      }
+    }
+
     // 4. 链接 [label](href)
     if (ch === "[") {
       const parsedLink = parseMarkdownLinkAt(input, i);
@@ -564,31 +596,6 @@ function computeIndentLevel(rawIndent: string): number {
   return Math.floor(spaces / 2);
 }
 
-const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/;
-const HR_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
-const BLOCKQUOTE_RE = /^[ \t]*>[ \t]?(.*)$/;
-const ALERT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i;
-const TASK_LIST_RE = /^([ \t]*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
-const BULLET_LIST_RE = /^([ \t]*)[-*+]\s+(.*)$/;
-const ORDERED_LIST_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
-
-function isBlockBoundaryLine(line: string, inCallout = false): boolean {
-  const trimmed = line.trim();
-  if (trimmed.length === 0) {
-    return true;
-  }
-  return (
-    HEADING_RE.test(trimmed) ||
-    FENCE_OPEN_RE.test(trimmed) ||
-    (!inCallout && HR_RE.test(line)) ||
-    BLOCKQUOTE_RE.test(line) ||
-    TASK_LIST_RE.test(line) ||
-    BULLET_LIST_RE.test(line) ||
-    ORDERED_LIST_RE.test(line)
-  );
-}
-
 type ListKind = "bullet" | "ordered" | "task";
 
 function convertMarkdownBlocks(
@@ -633,29 +640,20 @@ function convertMarkdownBlocks(
     }
 
     // 1. 围栏代码块 ```lang ... ``` 或 ~~~lang ... ~~~
-    const fenceOpen = FENCE_OPEN_RE.exec(trimmed);
-    if (fenceOpen?.[1]) {
+    const fenced = tryConsumeFencedCodeBlock(lines, i);
+    if (fenced) {
       resetListContext();
-      const fenceMarker = fenceOpen[1];
-      const fenceChar = fenceMarker[0]!;
-      const fenceLen = fenceMarker.length;
-      const rawSyntax = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] || "";
+      const { rawSyntax, codeLines, nextIndex } = fenced;
       const syntax = rawSyntax || "plaintext";
-      const codeLines: string[] = [];
-      i += 1;
-
-      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
-      while (i < lines.length) {
-        const candidate = lines[i] ?? "";
-        if (closeRe.test(candidate.trim())) {
-          i += 1;
-          break;
-        }
-        codeLines.push(candidate);
-        i += 1;
-      }
+      i = nextIndex;
 
       const code = codeLines.join("\n");
+      if (!inCallout && isWhiteboardFenceLanguage(rawSyntax)) {
+        const whiteboardSpec = parseAndValidateWhiteboardSpec(code);
+        blocks.push(createWhiteboardCardNode(whiteboardSpec, buildContext));
+        continue;
+      }
+
       const diagramLang = !inCallout
         ? resolveTextDiagramLanguage(rawSyntax)
         : undefined;
@@ -866,6 +864,28 @@ function convertMarkdownBlocks(
       continue;
     }
 
+    // 8.5 独立本地 PNG 图片段落 ![alt](path)（仅顶层允许，不支持高亮块内或图文混排）
+    const standaloneImage = tryParseStandaloneMarkdownImage(line);
+    if (standaloneImage) {
+      if (inCallout) {
+        throw createInlineImageRejectedError();
+      }
+      const nextLine = i + 1 < lines.length ? (lines[i + 1] ?? "") : undefined;
+      if (
+        nextLine !== undefined &&
+        !isBlockBoundaryLine(nextLine, inCallout) &&
+        !isTableStartAt(lines, i + 1) &&
+        !tryParseBlockFormula(lines, i + 1) &&
+        !tryParseStandaloneMarkdownImage(nextLine)
+      ) {
+        throw createInlineImageRejectedError();
+      }
+      resetListContext();
+      blocks.push(createPendingImageParagraphNode(standaloneImage, buildContext));
+      i += 1;
+      continue;
+    }
+
     // 9. 普通段落（合并连续非边界行）
     resetListContext();
     const paraLines: string[] = [line];
@@ -900,9 +920,15 @@ export function markdownToAdoc(
   const buildContext: AdocBuildContext = {
     generateUuid: options.generateUuid ?? (() => crypto.randomUUID()),
     pluginParts: [],
+    contentBaseDir: options.contentBaseDir,
+    pendingImages: [],
   };
   const blocks = convertMarkdownBlocks(markdown, buildContext, false);
-  return { blocks, pluginParts: buildContext.pluginParts };
+  return {
+    blocks,
+    pluginParts: buildContext.pluginParts,
+    pendingImages: buildContext.pendingImages ?? [],
+  };
 }
 
 export function markdownToAdocBlocks(

@@ -15,7 +15,7 @@ metadata:
 - 统一使用 `dtdoc`；stdout 始终为单行结构化 JSON（`ok: true/false`），按真实返回字段判定状态，不凭退出码宣称成功。
 - 严格复用命令返回的真实 `nodeId`、`blockId` 与 `revision`，不猜测任何参数、块标识或修订版本。
 - **凭据零暴露**：绝不读取、打印、记录或向用户索要 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 或 `DINGTALK_COOKIE` 原文；需认证时只提示用户在本机终端执行 `dtdoc auth login`。
-- **工具边界与防魔改纪律**：遇到 `dtdoc` 尚未支持的块类型（如图片、画布型流程图 `/lct`、复杂合并/着色表格、白板、脑图等）时，必须直接向用户说明能力边界或改用受支持的标准 Markdown 语法；**严禁复制、临时魔改 `dtdoc` 本机源码，或绕过 CLI 私自拼接未验证的私有 JSONML 协议载荷**。
+- **工具边界与防魔改纪律**：遇到 `dtdoc` 尚未支持的块类型（如画布型流程图 `/lct`、内嵌脑图 `/nt`、路线图 `/lxt`、复杂合并/着色表格、分栏布局、非 PNG 图片或附件等）时，必须直接向用户说明能力边界或改用受支持的标准 Markdown / 声明式语法；**严禁复制、临时魔改 `dtdoc` 本机源码，或绕过 CLI 私自拼接未验证的私有 JSONML 协议载荷**。
 - **写操作与确认门禁（对齐钉钉官方 `dws`）**：同一文档串行维护（Plan → Execute → Observe → Iterate），写前按需定锚并用 `--dry-run` 预检风险。原请求已明确目标文档、修改动作与范围且无保留块损失或歧义时，直接带 `--yes` 提交；命中保留块移除、高风险覆盖或范围不明时，先向用户展示简明操作摘要，获明确确认后再加 `--yes`（或 `--force --yes`）执行；禁止靠不带 `--yes` 试探门禁，答复时明确区分完成、待确认、阻塞或失败。
 
 ## Golden Route（唯一命令路由）
@@ -47,7 +47,7 @@ metadata:
    - `--force` 也会跳过写前 `--revision` 比对（WebSocket 提交仍检测并发冲突）；获得保留块移除授权后，在使用 `--force` 提交前重新读取并核对目标与修订版本，若文档已变化则重新预览。
 5. **消费写后回读回执**：`dtdoc doc update` 已内置写后纯 HTTP 回读校验（遇到未压缩增量时自动短暂等待复读直至命中服务端压缩快照）。核验 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision`、`data.verification.matchedBlockCount` 及 `data.verification.snapshotCompacted`；仅当 `snapshotCompacted: false`、`WRITE_VERIFICATION_FAILED` 或需额外结构验收时再发起独立 `doc read`。全部满足才可报告写入完成并简要汇报结果。
 
-## 富文本块语法与修订规范
+## 富文本块与受控视觉块语法及修订规范
 
 四类双向无损富文本块统一通过标准 Markdown 写入，并与钉钉原生块无损往返（其余复杂块自动作为保留块受保护）：
 
@@ -58,7 +58,18 @@ metadata:
 | 简单高亮块（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | 支持块内多段落、列表、行内格式与公式，按语义映射底色；普通 `> ...` 保持标准引用；嵌套图片/复杂表格等保留元素时整块降级为保留块 |
 | 数学公式（行内 / 独立段） | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$`（单行或多行） | 自动跳过普通货币与孤立 `$`（如 `$100`、`\$`）；可在段落、简单表格单元格与简单高亮块中使用 |
 
-- **块级修订工作流**：修改已有表格、文本绘图、高亮块或含公式段落时，先执行 `dtdoc doc read <url|nodeId> --with-ids` 获取目标 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，按安全写入流程确认并提交。
+### 受控写入视觉块（本地 PNG `/tp` 与内嵌白板 `/bb`，`ADR-0005`）
+
+以下两类视觉/媒体块支持经统一 `dtdoc doc update`（`insert` / `append` / `replace`）受控写入，但因无法与标准 Markdown 100% 双向无损往返，写入后**继续归类为受保护的保留块（Opaque Block）**：
+
+| 视觉块（类型） | 推荐输入语法 | 路径/结构边界、预检与保护门禁 |
+|---|---|---|
+| 本地 PNG 内联图片（`img`，`/tp`） | 独立段落仅放一张本地图片：`![alt](./path.png)`（支持 `<path with spaces>` 与可选标题） | 禁止与普通文字混排在同一段落；`--content-file` 相对 Markdown 文件所在目录解析，`--content` / `stdin` 相对当前工作目录（`cwd`）解析。写前本地校验 PNG 魔数、`IHDR` 像素宽高与体积上限（20 MiB），**禁止远程 `http://` / `https://` / `data:` URL**（Fail-Fast 返回 `INVALID_ARGUMENT`）。`--dry-run` 仅本地预检（**零上传**、零 WS）；`--yes` 后走纯 HTTP 两步直传并回读核验 `src` 与 `resourceId` |
+| 内嵌白板（`card`，`/bb`） | 顶层围栏代码块 `` ```dingtalk-whiteboard `` 或别名 `` ```whiteboard ``，输入高层声明式 JSON（`layout: "swimlane" \| "flow"`、`title`、`height` 300–1200、`lanes`、`stages`、`nodes`、`edges`） | 免手算像素坐标，由 `dtdoc` 确定性自动布局并原子提交同包插件与磁吸箭头；非法 JSON、未知字段、空 `nodes`、悬空引用或自环均写前报 `INVALID_ARGUMENT`；不可嵌套于高亮块内。`doc read --with-ids` / `--format json` 识别为 `opaqueSubtype: "whiteboard"` 并自动提取关键标题/节点文案为 `opaqueSummary` |
+
+- **块级修订与保留块门禁**：
+  - 修改已有表格、文本绘图、高亮块或含公式段落时，先执行 `dtdoc doc read <url|nodeId> --with-ids` 获取目标 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，按安全写入流程确认并提交。
+  - 已写入的本地 PNG 与内嵌白板无节点级局部增量编辑子命令：以它们作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**；后续对其执行 `replace` / `delete` 将触发 `OPAQUE_BLOCK_PROTECTED`，对含它们的文档执行 `overwrite` 将触发 `UNSUPPORTED_OVERWRITE_RISK`，须按安全写入流程展示影响摘要并获用户明确确认后再带 `--force --yes` 提交。
 
 ## 标准错误码最短恢复路径
 
@@ -80,5 +91,5 @@ metadata:
 
 ## 产品边界
 
-- **仅支持**：通过已知 URL 或 `nodeId` 操作单篇**已有**文字文档（`adoc`）文档节点（含标准文本块及简单表格、文本绘图、简单高亮块、公式四类无损富文本块；兼容知识库与个人文档空间）。
-- **不支持**：知识库空间枚举、目录树浏览/新建/复制/移动/删除文档节点、协作者权限与分享、评论/图片与附件上传、非 `adoc` 内容类型（电子表格 `axls`、多维表 `able`、脑图 `amind`、白板 `adraw`、演示文稿 `appt`），以及画布型流程图（`/lct`）、复杂合并/着色表格、分栏布局等保留块的写入编辑（可读取摘要并按上述流程定点删除）。遇到越界请求直接说明能力边界并停止。
+- **仅支持**：通过已知 URL 或 `nodeId` 操作单篇**已有**文字文档（`adoc`）文档节点（含标准文本块、四类双向无损富文本块，以及本地 PNG `/tp` 与声明式内嵌白板 `/bb` 两类受控写入视觉块；兼容知识库与个人文档空间）。
+- **不支持**：知识库空间枚举、目录树浏览/新建/复制/移动/删除文档节点、协作者权限与分享、评论、非 PNG 图片或通用附件上传、远程图片 URL 自动抓取、非 `adoc` 内容类型（电子表格 `axls`、多维表 `able`、脑图 `amind`、独立白板 `adraw`、演示文稿 `appt`），以及画布型流程图（`/lct`）、内嵌脑图（`/nt`）、路线图（`/lxt`）、复杂合并/着色表格、分栏布局等保留块的写入编辑（可读取摘要并按上述流程定点删除）。遇到越界请求直接说明能力边界并停止。
