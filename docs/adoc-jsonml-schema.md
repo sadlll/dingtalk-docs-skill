@@ -93,6 +93,116 @@
 - **文本绘图（Mermaid）**：主文档 `["card", { cardType: "hetu", height, metadata: { id: "<partId>", type: "application/x-alidocs-plugin-text-diagram" }, uuid }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]]` + 同包 `init_we_plugin` 插件 part。
 - **数学公式**：主文档 `["tag", { tagType: "hetu", metadata: { id: "<partId>", type: "application/x-alidocs-plugin-formula" }, uuid }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]]` + 同包 `init_we_plugin` 插件 part。
 
+### 6. 五类受控写入媒体与内嵌图形保留块（与 `ADR-0005` 一致，#25 实测通过）
+
+以下五类结构均已通过 100% 纯 HTTP + 原生 WebSocket 写入、服务端快照压缩（`baseVersion === revision`、`appliedDeltaCount === 0`）与网页端硬刷新视觉渲染验收：
+
+#### 6.1 本地 PNG 内联图片（`/tp`）
+
+- **两步纯 HTTP 上传链路**：
+  1. `GET /core/api/resources/1/sts_access_info`（请求头携带 `a-doc-key: <docKey>`、`a-token: <doc_atoken>`、`x-xsrf-token` 与网页会话 Cookie），获取 STS 凭据（`accessKeyId` / `accessKeySecret` / `securityToken`）、`callback` 模板以及 `resTypeToOssInfoMap["0"]`（`bucketName` / `endpoint` / `uploadPathPrefix`）。
+  2. `PUT https://<bucketName>.<endpoint>/<uploadPathPrefix><uuid>.png`（Aliyun OSS V1 HMAC-SHA1 签名，`Content-Type: image/png`，携带 `x-oss-security-token`、`x-oss-date`、`x-oss-callback`（Base64 编码的 `sts.callback`）与 `x-oss-callback-var`（Base64 编码的 `{"x:resource_type":"12","x:sub_resource_type":"png","x:a_token":"<doc_atoken>","x:doc_key":"<docKey>","x:res_name":"<fileName>"}`））。OSS 执行钉钉回调后直接返回 `data.resourceId` 与 `data.resourceUrl`（`/core/api/resources/img/<opaqueToken>`）。
+- **主文档 JSONML（遵守 Slate 内联边界不变式）**：
+
+```json
+[
+  "p",
+  { "uuid": "<blockUuid>" },
+  ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+  [
+    "img",
+    {
+      "uuid": "<imgUuid>",
+      "name": "diagram.png",
+      "size": 405,
+      "width": 240,
+      "height": 120,
+      "src": "/core/api/resources/img/<opaqueToken>",
+      "extraData": {
+        "resourceId": "<resourceId>",
+        "metaData": {
+          "size": 405,
+          "originWidth": 240,
+          "originHeight": 120,
+          "format": "png",
+          "ratio": 1
+        }
+      }
+    },
+    ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]
+  ],
+  ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]
+]
+```
+
+#### 6.2 内嵌白板（`/bb`，`application/x-alidocs-plugin-draw`）
+
+- **主文档卡片**：`["card", { "cardType": "hetu", "height": 600, "metadata": { "id": "<partId>", "type": "application/x-alidocs-plugin-draw" }, "uuid": "<blockUuid>" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]]`（`metadata.id` 必须由客户端预先生成，与官方 `dws` 实测一致）。
+- **伴随同包 `init_we_plugin`**：`payload.data.data` 为内嵌 `application/x-alidocs-package`（`main: "stage"`），包含 `parts.stage`（`type: "application/x-alidocs-draw"`, `version: "2.0.0"`, `themes`, `pages: [{ id: "page", type: "page", shapes: [...] }]`）及 `preferences`/`shape_update_info`/`shape_lock_info`/`shape_prompt_info`/`tags`/`font_metadata` 元数据空 part。
+- **已验证的 `pages[0].shapes` 三类图元**：
+  - **泳道容器 `frame`**：`type: "frame"`, `sticky: -1`, `playOrder`, `x/y/width/height`, `fill`, `stroke`, `text`（富文本 `rich-text`）。注：预览态下 `frame` 标题默认不常驻展示，泳道列头需额外放置顶部 `DMLPreset`（`geom: "rect"`）标题条以确保预览与编辑双态均清晰可读。
+  - **节点图形 `DMLPreset`**：`type: "DMLPreset"`, `geom: "rect" | "roundRect" | "diamond"`, `x/y/width/height`, `rectData: { x, y, width, height, angle: 0 }`, `fill`, `stroke`, `text: { default: { type: "rich-text", children: [{ type: "paragraph", horizontalAlign: "center", children: [{ text, fontSize, bold?, color }] }], style: { padding: [4, 6], verticalAlign: "center" } }, "$schema": "1" }`。
+  - **跨泳道连线 `polyLine`**：`type: "polyLine"`, `from` / `to` 均支持按节点 ID 磁吸绑定 `{ id: "<shapeId>", index: 0|1|2|3, edgeRatio: 0.5, fallback: { x, y } }`（`index`：`0`=上、`1`=右、`2`=下、`3`=左），箭头端点**必须为对象形式** `toMarker: { type: "ArrowMarker", id: "<markerId>", content: { size: 5 } }`（字符串 `"triangle"` 不会渲染箭头）。
+
+#### 6.3 内嵌脑图（`/nt`，`application/x-alidocs-plugin-mind`）
+
+- **主文档卡片**：`metadata.type = "application/x-alidocs-plugin-mind"`, `height: 402`。
+- **伴随 `init_we_plugin` 载荷**（纯声明式递归树，零坐标）：
+
+```json
+{
+  "id": "<partId>",
+  "type": "application/x-alidocs-plugin-mind",
+  "version": 1,
+  "data": {
+    "data": {
+      "id": "<mindId>",
+      "sheets": [
+        {
+          "id": "sheet1",
+          "title": "",
+          "root": {
+            "id": "<rootId>",
+            "subject": "根主题",
+            "state": 1,
+            "seal": false,
+            "encrypted": false,
+            "children": [
+              {
+                "id": "<childId>",
+                "subject": "子主题",
+                "state": 1,
+                "seal": false,
+                "encrypted": false,
+                "children": []
+              }
+            ]
+          }
+        }
+      ],
+      "syncTitle": false
+    },
+    "height": 400
+  }
+}
+```
+
+#### 6.4 内嵌路线图（`/lxt`，`application/x-alidocs-plugin-roadmap`）
+
+- **主文档卡片**：`metadata.type = "application/x-alidocs-plugin-roadmap"`, `height: 369..700`。
+- **伴随 `init_we_plugin` 载荷**：`payload.data` 含 `isWideScreen: false` 及 `diagramData`：
+  - `laneGroups`: `[{ id, title, prevId, nextId, isCollapsed }]`（按 `prevId`/`nextId` 双向链表排序）
+  - `lanes`: `[{ id, laneGroupId, prevId, nextId }]`（每个分组建议至少 3 条泳道）
+  - `items`: `[{ id, laneId, theme, title, description, startTime, endTime }]`（`startTime`/`endTime` 为毫秒时间戳）
+  - `markers`: `[{ id, title, timestamp }]`（红色垂直里程碑线，`timestamp` 为毫秒时间戳）
+
+#### 6.5 原生画布流程图（`/lct`，`application/x-alidocs-plugin-flowchart`）
+
+- **主文档卡片**：`metadata.type = "application/x-alidocs-plugin-flowchart"`, `height: 402`。
+- **伴随 `init_we_plugin` 载荷**：`payload.data.jsonData` 含 `mxGraphModel`、`mxCellList`（有序 cell ID 列表，含根 `c0` 与默认层 `c1`）与 `mxCellMap`：
+  - **关键实测陷阱**：子 XML 元素 `<mxGeometry>` 在 `mxCellMap[cellId]` 中的键名**必须是 `"-0-mxGeometry"`**（由插件反序列化器按 `"-"` 分隔索引与标签名还原，直接写 `"mxGeometry"` 会导致所有节点坐标坍缩重叠在 `(0,0)`）。
+  - 节点（`vertex: "1"`）使用 `"-0-mxGeometry": { x, y, width, height, as: "geometry" }`；连线（`edge: "1"`, `source`, `target`, 可选 `value` 分支标签）使用 `"-0-mxGeometry": { relative: "1", as: "geometry" }`。
+
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。
