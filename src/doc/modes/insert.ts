@@ -5,7 +5,7 @@ import { toBlockPreview, type UpdateModeHandler } from "../update-pipeline.js";
 import {
   buildAdocUpdatePlan,
   buildBlockInsertionOperations,
-  parseNonEmptyAdocMarkdown,
+  parseModeMarkdown,
 } from "./shared.js";
 import { parseSingleBlockLocator, resolveSingleBlockTarget } from "./target.js";
 
@@ -13,25 +13,23 @@ export const insertUpdateModeHandler: UpdateModeHandler = {
   mode: "insert",
 
   plan(context) {
-    const { nodeId, current, markdownContent, contentBaseDir, position, generateUuid } = context;
+    const { nodeId, current, position } = context;
     if (position !== "before" && position !== "after") {
       throw new CliError("INVALID_ARGUMENT", "insert 模式必须指定 --position <before|after>。");
     }
 
-    const { body, blocks, parts, mainPartId, rawContentType } = current.document;
+    const { body, blocks, parts, mainPartId } = current.document;
     const locator = parseSingleBlockLocator("insert", context);
     const anchor = resolveSingleBlockTarget(blocks, locator, nodeId);
     const insertIndex = position === "before" ? anchor.index : anchor.index + 1;
-    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
-      markdownContent,
-      contentBaseDir,
-      mainPartId,
-      rawContentType,
-      startIndex: insertIndex,
-      emptyContentMessage: "insert 模式的插入内容不能为空，请提供非空的 Markdown 内容。",
-      emptyParsedMessage: "未能从输入内容解析出任何可插入的文字文档块，请检查 Markdown 内容。",
-      generateUuid,
-    });
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseModeMarkdown(
+      context,
+      {
+        startIndex: insertIndex,
+        emptyContentMessage: "insert 模式的插入内容不能为空，请提供非空的 Markdown 内容。",
+        emptyParsedMessage: "未能从输入内容解析出任何可插入的文字文档块，请检查 Markdown 内容。",
+      },
+    );
 
     const bodyOperations = buildBlockInsertionOperations(current.document, newNodes, insertIndex);
 

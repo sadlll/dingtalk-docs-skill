@@ -527,10 +527,12 @@ describe("local PNG inline image (/tp) upload, write & read-back (#27)", () => {
       expect(server.wsConnections, `${tc.label} should make 0 WS connections`).toHaveLength(0);
     }
 
-    // 确认围栏代码块、行内代码与转义文本中的 ![...] 不会被误判拦截
+    // 确认围栏代码块、行内代码、数学公式块（$$...$$）与转义文本中的 ![...] 不会被误判拦截
     const safeMarkdown = [
       "行内代码示例：`![示例](https://example.com/a.png)` 与转义 \\![不触发](./missing.png)",
       "```markdown\n![代码块内不触发](https://example.com/b.png)\n```",
+      "$$\n\\text{![公式块内不触发](x.png)}\n$$",
+      "$$\\text{![单行公式内不触发](y.png)}$$",
     ].join("\n\n");
     const safeRes = await update(["--content", safeMarkdown, "--dry-run"], "append");
     expect(safeRes.exitCode, safeRes.stdout).toBe(0);
@@ -819,5 +821,150 @@ describe("local PNG inline image (/tp) upload, write & read-back (#27)", () => {
     ]);
     expect(readData.blocks[1]!.blockId).toBe(imgBlockId);
     expect(readData.blocks[2]!.text).toBe("图注说明文字");
+  });
+
+  it("多张本地 PNG 串行上传发生部分失败（OSS PUT 或 STS 失败）时，错误详情清晰列出 uploadedFiles / failedFile / remainingFiles，且零 WS 写入、零自动重传、零凭据泄露", async () => {
+    const { server, update } = await setup();
+    const dir = createTempDir();
+    const png1Bytes = createValidPngBuffer(110, 55);
+    const png2Bytes = createValidPngBuffer(220, 110);
+    const png3Bytes = createValidPngBuffer(330, 165);
+    const png1 = path.join(dir, "first.png");
+    const png2 = path.join(dir, "second.png");
+    const png3 = path.join(dir, "third.png");
+    fs.writeFileSync(png1, png1Bytes);
+    fs.writeFileSync(png2, png2Bytes);
+    fs.writeFileSync(png3, png3Bytes);
+
+    const akId = "STS.PARTIAL_AK_ID_112233";
+    const akSecret = "PARTIAL_AK_SECRET_445566";
+    const secToken = "PARTIAL_SEC_TOKEN_778899";
+
+    // 场景 A：3 张图串行上传，第 1 张成功、第 2 张 OSS PUT 返回 500 并回显凭据与上传 URL
+    server.setStsBehavior({
+      kind: "ok",
+      accessKeyId: akId,
+      accessKeySecret: akSecret,
+      securityToken: secToken,
+      bucketName: "partial-fail-bucket",
+      uploadPathPrefix: "partial/prefix/",
+    });
+    server.setOssUploadBehavior((callIndex) =>
+      callIndex === 0 ? { kind: "ok" } : { kind: "echo_error", status: 500 },
+    );
+
+    const markdown3 = `![图1](${png1})\n\n![图2](${png2})\n\n![图3](${png3})`;
+    const ossFailRes = await update(["--content", markdown3, "--yes"], "append");
+    expect(ossFailRes.exitCode, ossFailRes.stdout).toBe(6);
+
+    const ossFailParsed = JSON.parse(ossFailRes.stdout) as {
+      ok: boolean;
+      errorCode: string;
+      details: {
+        fileName?: string;
+        failedFile?: { fileName: string; index: number; total: number };
+        uploadedFiles?: Array<{
+          fileName: string;
+          resourceId: string;
+          resourceUrl: string;
+          width: number;
+          height: number;
+          size: number;
+        }>;
+        remainingFiles?: string[];
+      };
+    };
+
+    expect(ossFailParsed.ok).toBe(false);
+    expect(ossFailParsed.errorCode).toBe("PROTOCOL_ERROR");
+    expect(server.ossUploads).toHaveLength(1);
+    const firstUpload = server.ossUploads[0]!;
+    expect(ossFailParsed.details).toMatchObject({
+      fileName: "second.png",
+      failedFile: { fileName: "second.png", index: 1, total: 3 },
+      uploadedFiles: [
+        {
+          fileName: "first.png",
+          resourceId: firstUpload.resourceId,
+          resourceUrl: firstUpload.resourceUrl,
+          width: 110,
+          height: 55,
+          size: png1Bytes.length,
+        },
+      ],
+      remainingFiles: ["third.png"],
+    });
+    // 严格零 WS 建连，且 PUT 总次数恰好为 2（第 1 张成功 + 第 2 张失败即停止，无自动重传且不尝试第 3 张）
+    expect(server.wsConnections).toHaveLength(0);
+    const putReqsA = server.requests.filter(
+      (r) => r.method === "PUT" && r.url.startsWith("/oss-upload/"),
+    );
+    expect(putReqsA).toHaveLength(2);
+    const failedPutUrl = `${server.baseUrl}${putReqsA[1]!.url}`;
+    const failedCbVar = String(putReqsA[1]!.headers["x-oss-callback-var"] ?? "");
+    const ossFailAllText = `${ossFailRes.stdout}\n${ossFailRes.stderr}`;
+    for (const secret of [akId, akSecret, secToken, DOC_ATOKEN, XSRF_TOKEN, failedPutUrl, failedCbVar]) {
+      expect(ossFailAllText).not.toContain(secret);
+    }
+
+    // 场景 B：2 张图串行上传，第 1 张成功、第 2 张在 STS 阶段返回 500 并回显凭据
+    server.clearRequests();
+    server.clearOssUploads();
+    server.clearWsConnections();
+    server.setOssUploadBehavior({ kind: "ok" });
+    server.setStsBehavior((callIndex) =>
+      callIndex === 0
+        ? {
+            kind: "ok",
+            accessKeyId: akId,
+            accessKeySecret: akSecret,
+            securityToken: secToken,
+            bucketName: "partial-fail-bucket",
+            uploadPathPrefix: "partial/prefix/",
+          }
+        : {
+            kind: "error",
+            status: 500,
+            body: `sts err ${akId} ${akSecret} ${secToken} doc_atoken=${DOC_ATOKEN}`,
+          },
+    );
+
+    const markdown2 = `![图1](${png1})\n\n![图2](${png2})`;
+    const stsFailRes = await update(["--content", markdown2, "--yes"], "append");
+    expect(stsFailRes.exitCode, stsFailRes.stdout).toBe(6);
+
+    const stsFailParsed = JSON.parse(stsFailRes.stdout) as {
+      ok: boolean;
+      errorCode: string;
+      details: Record<string, unknown>;
+    };
+    expect(stsFailParsed.ok).toBe(false);
+    expect(stsFailParsed.errorCode).toBe("PROTOCOL_ERROR");
+    expect(server.ossUploads).toHaveLength(1);
+    const secondScenarioFirstUpload = server.ossUploads[0]!;
+    expect(stsFailParsed.details).toMatchObject({
+      fileName: "second.png",
+      failedFile: { fileName: "second.png", index: 1, total: 2 },
+      uploadedFiles: [
+        {
+          fileName: "first.png",
+          resourceId: secondScenarioFirstUpload.resourceId,
+          resourceUrl: secondScenarioFirstUpload.resourceUrl,
+          width: 110,
+          height: 55,
+          size: png1Bytes.length,
+        },
+      ],
+      remainingFiles: [],
+    });
+    expect(server.wsConnections).toHaveLength(0);
+    const stsReqsB = server.requests.filter((r) =>
+      r.url.includes("/core/api/resources/1/sts_access_info"),
+    );
+    expect(stsReqsB).toHaveLength(2);
+    const stsFailAllText = `${stsFailRes.stdout}\n${stsFailRes.stderr}`;
+    for (const secret of [akId, akSecret, secToken, DOC_ATOKEN, XSRF_TOKEN]) {
+      expect(stsFailAllText).not.toContain(secret);
+    }
   });
 });

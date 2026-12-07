@@ -385,9 +385,9 @@ function describeOpaqueCard(
   }
   if (subtype) {
     const whiteboardLabels =
-      subtype === "whiteboard" ? extractWhiteboardSummaryLabels(data) : [];
+      subtype === "whiteboard" ? extractWhiteboardSummaryLabels(data) : undefined;
     const extracted =
-      whiteboardLabels.length > 0 ? whiteboardLabels : collectDiagramLabels(data);
+      whiteboardLabels !== undefined ? whiteboardLabels : collectDiagramLabels(data);
     const labels = new Set([title, ...extracted].filter(Boolean));
     return summarize(subtype, [...labels].join(" · ") || text);
   }

@@ -8,6 +8,7 @@ import type {
   ContentAdapter,
   NormalizedDocument,
 } from "../types.js";
+import { preflightLocalImagesInMarkdown } from "./local-image.js";
 import {
   ADOC_RAW_CONTENT_TYPE,
   normalizeAdocBody,
@@ -97,6 +98,9 @@ export const adocContentAdapter: ContentAdapter = {
       parts: input.parts,
       redactText: input.redactText,
     });
+  },
+  preflightUpdateContent(content: string, options: { contentBaseDir?: string }): void {
+    preflightLocalImagesInMarkdown(content, options);
   },
   planUpdate(input: AdapterUpdatePlanInput) {
     const registry = input.modeRegistry ?? getDefaultAdocUpdateModeRegistry();

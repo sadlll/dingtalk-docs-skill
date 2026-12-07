@@ -7,7 +7,7 @@ import type {
 import {
   buildAdocUpdatePlan,
   buildBlockInsertionOperations,
-  parseNonEmptyAdocMarkdown,
+  parseModeMarkdown,
 } from "./shared.js";
 
 /**
@@ -19,22 +19,20 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
   mode: "append",
 
   plan(context: UpdatePlanContext): UpdatePlan {
-    const { current, markdownContent, contentBaseDir, generateUuid } = context;
+    const { current } = context;
 
     // root 子节点数量决定末尾插入的 0-based 起始索引
     const existingChildCount = getElementChildren(current.document.body).length;
-    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
-      markdownContent,
-      contentBaseDir,
-      mainPartId: current.document.mainPartId,
-      rawContentType: current.document.rawContentType,
-      startIndex: existingChildCount,
-      emptyContentMessage:
-        "append 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
-      emptyParsedMessage:
-        "未能从输入内容解析出任何可追加的文字文档块，请检查 Markdown 内容。",
-      generateUuid,
-    });
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseModeMarkdown(
+      context,
+      {
+        startIndex: existingChildCount,
+        emptyContentMessage:
+          "append 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
+        emptyParsedMessage:
+          "未能从输入内容解析出任何可追加的文字文档块，请检查 Markdown 内容。",
+      },
+    );
 
     const bodyOperations = buildBlockInsertionOperations(current.document, newNodes, existingChildCount);
 

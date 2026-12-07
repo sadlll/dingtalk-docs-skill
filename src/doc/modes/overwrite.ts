@@ -12,7 +12,7 @@ import { describeAffectedOpaqueBlock, type AffectedOpaqueBlockSummary } from "./
 import {
   buildAdocUpdatePlan,
   buildBlockInsertionOperations,
-  parseNonEmptyAdocMarkdown,
+  parseModeMarkdown,
 } from "./shared.js";
 
 export type { AffectedOpaqueBlockSummary } from "./opaque-risk.js";
@@ -35,20 +35,18 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
   mode: "overwrite",
 
   plan(context: UpdatePlanContext): UpdatePlan {
-    const { nodeId, current, markdownContent, contentBaseDir, force, generateUuid } = context;
+    const { nodeId, current, force } = context;
 
-    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
-      markdownContent,
-      contentBaseDir,
-      mainPartId: current.document.mainPartId,
-      rawContentType: current.document.rawContentType,
-      startIndex: 0,
-      emptyContentMessage:
-        "overwrite 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
-      emptyParsedMessage:
-        "未能从输入内容解析出任何可写入的文字文档块，请检查 Markdown 内容。",
-      generateUuid,
-    });
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseModeMarkdown(
+      context,
+      {
+        startIndex: 0,
+        emptyContentMessage:
+          "overwrite 模式的更新内容不能为空，请提供非空的 Markdown 内容。",
+        emptyParsedMessage:
+          "未能从输入内容解析出任何可写入的文字文档块，请检查 Markdown 内容。",
+      },
+    );
 
     const existingBlocks = current.document.blocks;
     const rawChildren = getElementChildren(current.document.body);

@@ -1,6 +1,11 @@
-import { preflightLocalImagesInMarkdown } from "../adapters/adoc/local-image.js";
-import type { ContentAdapterRegistry } from "../adapters/registry.js";
-import type { NormalizedBlock } from "../adapters/types.js";
+import {
+  createDefaultContentAdapterRegistry,
+  type ContentAdapterRegistry,
+} from "../adapters/registry.js";
+import type {
+  NormalizedBlock,
+  WhiteboardPreviewSummary,
+} from "../adapters/types.js";
 import { CliError, type TransportKind } from "../cli/errors.js";
 import type { DingTalkHttpClient } from "../transport/http-client.js";
 import {
@@ -58,7 +63,7 @@ export interface BlockPreview {
   text: string;
   markdown: string;
   image?: ImageBlockPreviewMeta;
-  whiteboard?: Record<string, unknown>;
+  whiteboard?: WhiteboardPreviewSummary;
 }
 
 export interface UpdateRiskSummary {
@@ -242,16 +247,20 @@ export async function executeDocumentUpdate(
     modeRegistry.getOrThrow(mode);
   }
 
-  // 0.5 在发起任何网络请求前同步 Fail-Fast 预检本地 PNG 引用（远程 URL、图文混排、非法文件头/体积等）
+  // 0.5 在发起任何网络请求前通过已注册内容适配器执行同步 Fail-Fast 预检（如本地 PNG 校验）
+  const resolvedAdapterRegistry =
+    adapterRegistry ?? createDefaultContentAdapterRegistry();
   if (mode !== "delete") {
-    preflightLocalImagesInMarkdown(markdownContent, { contentBaseDir });
+    for (const adapter of resolvedAdapterRegistry.listAdapters()) {
+      adapter.preflightUpdateContent?.(markdownContent, { contentBaseDir });
+    }
   }
 
   // 1. 纯 HTTP 读取最新文档节点与权威修订版本（Revision），并解析对应内容适配器
   const current = await readDocumentNode({
     nodeId,
     httpClient,
-    registry: adapterRegistry,
+    registry: resolvedAdapterRegistry,
   });
 
   // 2. 乐观锁前置修订版本校验（仅 --force 可跳过）
@@ -382,7 +391,7 @@ export async function executeDocumentUpdate(
   let readBack = await readDocumentNode({
     nodeId,
     httpClient,
-    registry: adapterRegistry,
+    registry: resolvedAdapterRegistry,
   });
 
   if (readBack.appliedDeltaCount > 0 && readBackMaxSettleRetries > 0) {
@@ -393,7 +402,7 @@ export async function executeDocumentUpdate(
       readBack = await readDocumentNode({
         nodeId,
         httpClient,
-        registry: adapterRegistry,
+        registry: resolvedAdapterRegistry,
       });
       if (readBack.appliedDeltaCount === 0) {
         break;
