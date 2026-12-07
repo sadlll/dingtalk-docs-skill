@@ -16,7 +16,7 @@ metadata:
 - 严格复用命令返回的真实 `nodeId`、`blockId` 与 `revision`，不猜测任何参数、块标识或修订版本。
 - **凭据零暴露**：绝不读取、打印、记录或向用户索要 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 或 `DINGTALK_COOKIE` 原文；需认证时只提示用户在本机终端执行 `dtdoc auth login`。
 - **工具边界与防魔改纪律**：遇到 `dtdoc` 尚未支持的块类型（如图片、画布型流程图 `/lct`、复杂合并/着色表格、白板、脑图等）时，必须直接向用户说明能力边界或改用受支持的标准 Markdown 语法；**严禁复制、临时魔改 `dtdoc` 本机源码，或绕过 CLI 私自拼接未验证的私有 JSONML 协议载荷**。
-- 写操作必须遵循**先读定锚 → 最小更新模式 → `--dry-run` 预览与确认 → `--yes` 提交 → 回读核验**，答复时明确区分完成、待确认、阻塞或失败。
+- **写操作与确认门禁（对齐钉钉官方 `dws`）**：同一文档串行维护（Plan → Execute → Observe → Iterate），写前按需定锚并用 `--dry-run` 预检风险。原请求已明确目标文档、修改动作与范围且无保留块损失或歧义时，直接带 `--yes` 提交；命中保留块移除、高风险覆盖或范围不明时，先向用户展示简明操作摘要，获明确确认后再加 `--yes`（或 `--force --yes`）执行；禁止靠不带 `--yes` 试探门禁，答复时明确区分完成、待确认、阻塞或失败。
 
 ## Golden Route（唯一命令路由）
 
@@ -32,13 +32,15 @@ metadata:
 
 ## 安全写入流程
 
-按顺序执行以下 5 步，每步满足完成条件后再进入下一步：
+同一篇文档由单一上下文串行维护，按顺序执行以下 5 步，每步满足完成条件后再进入下一步：
 
 1. **会话确认（按需）**：首次操作或刚遇认证异常时执行 `dtdoc auth status`，确认 `ok: true` 且 `data.authenticated: true`。
 2. **先读定锚**：执行 `dtdoc doc read <url|nodeId> --with-ids`，记录 `nodeId`、权威 `data.revision`、目标 `blockId` 及 `data.hasOpaqueBlocks`（保留块以 `<!-- block:<blockId> type:<type> -->` 显式占位）。
 3. **最小变更选路**：单段/单节修改优先 `--mode replace`，新增内容优先 `--mode append`，仅全文重写需求才选 `--mode overwrite`。`--content` 与 `--content-file` 互斥，长文本优先 `--content-file` 或管道 `stdin`。
-4. **预览与确认门禁**：执行带 `--revision <rev> --dry-run` 的命令，检查 `targetBlocks`、`addedBlocks`、`removedBlocks` 与 `riskSummary`（特别是 `affectsOpaqueBlocks` 与 `affectedOpaqueBlocks`）。向用户展示变更摘要与风险，获得明确确认后再传 `--yes` 提交；禁止跳过确认直接试探写入。
-5. **写后核验**：检查提交返回 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 及 `data.verification.matchedBlockCount`；全部满足才可报告写入完成。
+4. **`--dry-run` 预检与分级确认门禁**：执行带 `--revision <rev> --dry-run` 的命令，检查 `targetBlocks`、`addedBlocks`、`removedBlocks` 与 `riskSummary`（特别是 `affectsOpaqueBlocks` 与 `affectedOpaqueBlocks`）：
+   - **意图明确且无额外风险 → 直接 `--yes` 提交**：原请求已明确目标文档、更新动作与内容/范围，且 `affectsOpaqueBlocks: false`、无目标歧义与并发冲突时，直接带 `--yes` 落盘，无需先在会话里输出完整草稿等待二次确认。
+   - **高风险或边界未确认 → 先展摘要再确认**：命中保留块将被移除（`affectsOpaqueBlocks: true`，需 `--force --yes`）、改动范围超出原请求预期（如将局部修改扩大为整篇 `overwrite`）、目标存在歧义或发生 `REVISION_CONFLICT` 时，向用户展示简明**操作摘要（操作类型 + 目标对象 + 影响范围与受影响保留块）**，获明确回复后再在原计划上追加 `--yes`（或 `--force --yes`）执行。
+5. **消费写后回读回执**：`dtdoc doc update` 已内置写后纯 HTTP 回读校验（遇到未压缩增量时自动短暂等待复读直至命中服务端压缩快照）。核验 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision`、`data.verification.matchedBlockCount` 及 `data.verification.snapshotCompacted`；仅当 `snapshotCompacted: false`、`WRITE_VERIFICATION_FAILED` 或需额外结构验收时再发起独立 `doc read`。全部满足才可报告写入完成并简要汇报结果。
 
 ## 富文本块语法与修订规范
 
@@ -65,7 +67,7 @@ metadata:
 | `AMBIGUOUS_MATCH` (5) | `--match` 命中多个文档块 | 禁止默认第一项；向用户展示 `details.candidates`（`blockId` 与 `textPreview`），改用更精确的 `--match` 或指定唯一 `--block-id` |
 | `REVISION_CONFLICT` (4) | 修订版本冲突（写前校验或 WS 并发提交冲突） | 重新 `dtdoc doc read --with-ids` 获取最新 `revision` 并比对差异；未经用户确认禁止加 `--force` 强覆盖 |
 | `UNSUPPORTED_OVERWRITE_RISK` (4) | `overwrite` 命中含保留块的文档且未传 `--force` | 展示 `details.affectedOpaqueBlocks`，优先改为 `--mode replace` / `--mode append`；仅在用户明确授权删除保留块后传 `--force --yes` |
-| `CONFIRMATION_REQUIRED` (4) | 实际写入缺少 `--yes` | 先执行 `--dry-run` 向用户展示变更计划，获确认后再带 `--yes` 提交 |
+| `CONFIRMATION_REQUIRED` (4) | 实际写入缺少 `--yes` | 向用户展示操作类型、目标与影响摘要（必要时先 `--dry-run` 预览）；获明确确认后在原命令补 `--yes` 执行，禁止静默自动重试 |
 | `WRITE_VERIFICATION_FAILED` (6) | WS 提交后纯 HTTP 回读校验未通过 | **禁止自动重试写入**（防止重复追加）；立即执行 `dtdoc doc read --with-ids` 核查线上真实状态并向用户报告差异 |
 | `PROTOCOL_ERROR` (6) | 网络异常、WS 超时或协议响应异常 | 发生在读/预览阶段可重试一次；发生在写提交阶段必须先 `dtdoc doc read --with-ids` 确认是否已落地，禁止盲目重发写入 |
 | `INVALID_ARGUMENT` (2) | 命令名或参数组合错误（空内容、互斥参数等） | 对照 Golden Route 修正参数后重试，不盲猜未声明 flag |

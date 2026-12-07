@@ -80,6 +80,16 @@ export type FakeWsBehavior =
   | {
       /** 模拟其他协作者在握手期间及 ack 之前推送广播 /s/delta 帧（无 mid、不同 mid 或不同 guid） */
       kind: "collaborator_delta_push";
+    }
+  | {
+      /**
+       * 模拟钉钉服务端异步快照压缩：
+       * - 首次 HTTP 回读返回未压缩的 baseVersion + collabDeltas（appliedDeltaCount = 1，含全部块）
+       * - 随后服务端完成快照压缩（baseVersion = nextVersion, appliedDeltaCount = 0），
+       *   并丢弃指定索引块或违反钉钉内联 schema（inlineCode / a 含原始字符串子节点）的顶层块
+       */
+      kind: "delayed_compaction_drop";
+      dropBlockIndices?: number[];
     };
 
 export interface FakeAlidocsServer extends FakeAlidocsHttpServer {
@@ -88,6 +98,35 @@ export interface FakeAlidocsServer extends FakeAlidocsHttpServer {
   setWsBehavior(behavior: FakeWsBehavior): void;
   getCurrentRevision(nodeId: string): number | undefined;
   clearWsConnections(): void;
+}
+
+function hasRawStringChildInStrictInline(node: unknown): boolean {
+  if (!Array.isArray(node) || typeof node[0] !== "string") {
+    return false;
+  }
+  const tag = node[0];
+  const children = isPlainObject(node[1]) ? node.slice(2) : node.slice(1);
+  if (tag === "inlineCode" || tag === "a") {
+    if (children.some((child) => typeof child === "string")) {
+      return true;
+    }
+  }
+  return children.some((child) => hasRawStringChildInStrictInline(child));
+}
+
+function compactBodyEnforcingDingTalkInlineSchema(
+  body: JsonMlElement,
+  dropIndices?: ReadonlySet<number>,
+): JsonMlElement {
+  const attrs = isPlainObject(body[1]) ? body[1] : {};
+  const blocks = isPlainObject(body[1]) ? body.slice(2) : body.slice(1);
+  const kept = blocks.filter((blk, idx) => {
+    if (dropIndices?.has(idx)) {
+      return false;
+    }
+    return !hasRawStringChildInStrictInline(blk);
+  });
+  return ["root", attrs, ...kept];
 }
 
 function computeCurrentRevision(doc: FakeDocumentConfig): number {
@@ -458,7 +497,7 @@ export async function startFakeAlidocsServer(
           );
         }
 
-        // 先折叠历史未合并增量，再应用本次 /s/delta 操作，模拟钉钉服务端自动合并 checkpoint（含多 part 插件增量）
+        // 先折叠历史未合并增量，再应用本次 /s/delta 操作，模拟钉钉服务端合并 checkpoint（含多 part 插件增量）
         const folded = foldDocumentDeltas({
           body: rawBody as JsonMlElement,
           baseVersion: doc.baseVersion ?? 1,
@@ -474,12 +513,50 @@ export async function startFakeAlidocsServer(
           ],
         });
 
-        pkg.parts = folded.parts;
-        doc.packageContent = pkg;
-        doc.baseVersion = nextVersion;
-        doc.inlineDeltas = [];
-        doc.collabDeltas = [];
-        doc.gmtModified = Date.now();
+        const dropSet =
+          wsBehavior.kind === "delayed_compaction_drop" &&
+          wsBehavior.dropBlockIndices
+            ? new Set(wsBehavior.dropBlockIndices)
+            : undefined;
+        const compactedMainPart = folded.parts[mainPartId];
+        if (
+          compactedMainPart &&
+          isPlainObject(compactedMainPart.data) &&
+          Array.isArray(compactedMainPart.data.body)
+        ) {
+          compactedMainPart.data.body = compactBodyEnforcingDingTalkInlineSchema(
+            compactedMainPart.data.body as JsonMlElement,
+            dropSet,
+          );
+        }
+
+        if (wsBehavior.kind === "delayed_compaction_drop") {
+          // 首次 HTTP 回读仍看到未压缩增量（baseVersion 滞后、collabDeltas 含最新未合并 delta）；
+          // 首次读取后立即触发服务端快照压缩，将压缩过滤后的快照写入 checkpoint
+          doc.collabDeltas = [
+            ...(doc.collabDeltas ?? []),
+            {
+              version: nextVersion,
+              operations: effectiveRawOps,
+            },
+          ];
+          const compactedPkg = { ...pkg, parts: folded.parts };
+          doc.onCollabDeltasRead = () => {
+            doc.packageContent = compactedPkg;
+            doc.baseVersion = nextVersion;
+            doc.inlineDeltas = [];
+            doc.collabDeltas = [];
+            doc.onCollabDeltasRead = undefined;
+          };
+          doc.gmtModified = Date.now();
+        } else {
+          pkg.parts = folded.parts;
+          doc.packageContent = pkg;
+          doc.baseVersion = nextVersion;
+          doc.inlineDeltas = [];
+          doc.collabDeltas = [];
+          doc.gmtModified = Date.now();
+        }
 
         if (wsBehavior.kind === "collaborator_delta_push") {
           // 在返回本次提交 ack 前，注入多条协作者广播帧：
