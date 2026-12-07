@@ -129,7 +129,6 @@ export {
 export {
   readDocumentNode,
   readDocumentNodeMetadata,
-  type DocumentAbilities,
   type ReadDocumentNodeMetadataResult,
   type ReadDocumentNodeOptions,
   type ReadDocumentNodeResult,

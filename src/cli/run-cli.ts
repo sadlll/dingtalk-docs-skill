@@ -544,7 +544,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
 
 interface ParsedDocRenameArgs {
   rawNodeRef: string;
-  rawTitle: string;
+  rawTitle?: string;
   expectedTitle?: string;
   dryRun: boolean;
   yes: boolean;
@@ -609,11 +609,6 @@ function parseDocRenameArgs(args: string[]): ParsedDocRenameArgs {
       "INVALID_NODE_REF",
       "缺少文档节点引用参数，用法：dtdoc doc rename <url|nodeId> --title <newTitle> [--expected-title <oldTitle>] [--dry-run] [--yes]",
     );
-  }
-  if (rawTitle === undefined) {
-    throw new CliError("INVALID_ARGUMENT", "缺少必填参数 --title <newTitle>。", {
-      flag: "--title",
-    });
   }
 
   return {

@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadWebSession, parseCookieHeader } from "../auth/session-store.js";
 import type { ErrorCode } from "../cli/errors.js";
 import {
   runCli,
@@ -10,13 +9,13 @@ import {
   type CliRunResult,
   type OutputWriter,
 } from "../cli/run-cli.js";
-import { resolveRuntimeConfig } from "../config/runtime.js";
-import { MAX_DOCUMENT_TITLE_LENGTH } from "../doc/rename-pipeline.js";
 import {
-  extractSensitiveCookieValues,
-  SecretRedactor,
-} from "../security/redaction.js";
+  CONTROL_CHAR_PATTERN,
+  MAX_DOCUMENT_TITLE_LENGTH,
+} from "../doc/rename-pipeline.js";
+import { SecretRedactor } from "../security/redaction.js";
 import { isPlainObject } from "../utils/guards.js";
+import { collectKnownSecretValues, detectSecretLeak } from "./secret-leak.js";
 
 /**
  * 独立手工线上写入与服务端快照压缩回归执行器（Opt-in Live Write Smoke）：
@@ -92,12 +91,7 @@ const DEFAULT_REPO_ROOT = path.resolve(
 
 const PRIMARY_SMOKE_TITLE_SUFFIX = " [dtdoc-smoke]";
 const FALLBACK_SMOKE_TITLE_SUFFIX = " [dtdoc-smoke-2]";
-
-const UNREDACTED_SECRET_PATTERNS: RegExp[] = [
-  /\b(?:doc_atoken|XSRF-TOKEN|x-xsrf-token|a-token|accessToken|access_token)\s*[:=]\s*(?!<REDACTED>)[^\s;,"'{}<>]{6,}/i,
-  /"(?:doc_atoken|XSRF-TOKEN|x-xsrf-token|a-token|accessToken|access_token)"\s*:\s*"(?!<REDACTED>)[^"]{6,}"/i,
-  /[?&](?:token|accessToken|access_token)=(?!<REDACTED>)[^&\s"'<>]{6,}/i,
-];
+const CONTROL_CHAR_GLOBAL_PATTERN = new RegExp(CONTROL_CHAR_PATTERN.source, "g");
 
 const ALL_SYNTAX_FIXTURE = [
   "# Live Write Compaction Smoke `v2.1`",
@@ -219,64 +213,6 @@ function parseWriteSmokeArgs(
   return { targetRef, allowWrite, force, restore, help };
 }
 
-function collectKnownSecretValues(
-  env: NodeJS.ProcessEnv,
-  redactor: SecretRedactor,
-): string[] {
-  const config = resolveRuntimeConfig(env);
-  const literals = new Set<string>();
-
-  if (config.cookieEnv) {
-    redactor.registerCookieHeader(config.cookieEnv);
-    for (const secret of extractSensitiveCookieValues(
-      parseCookieHeader(config.cookieEnv),
-      config.cookieEnv,
-    )) {
-      literals.add(secret);
-    }
-  }
-
-  try {
-    const session = loadWebSession(
-      config.sessionPath,
-      config.cookieEnv,
-      redactor,
-    );
-    if (session) {
-      for (const secret of extractSensitiveCookieValues(
-        session.cookies,
-        session.cookieHeader,
-      )) {
-        literals.add(secret);
-      }
-      if (session.xsrfToken && session.xsrfToken.trim().length >= 4) {
-        literals.add(session.xsrfToken.trim());
-      }
-    }
-  } catch {
-    // 会话缺失或损坏交由 auth status 步骤统一报错
-  }
-
-  return [...literals];
-}
-
-function detectSecretLeak(
-  rawText: string,
-  knownSecrets: readonly string[],
-): string | undefined {
-  for (const secret of knownSecrets) {
-    if (rawText.includes(secret)) {
-      return "输出包含未脱敏的本地网页会话 Cookie 或令牌明文";
-    }
-  }
-  for (const pattern of UNREDACTED_SECRET_PATTERNS) {
-    if (pattern.test(rawText)) {
-      return "输出包含疑似未脱敏凭据模式（token/accessToken/XSRF-TOKEN）";
-    }
-  }
-  return undefined;
-}
-
 function truncateSafeUtf16(input: string, maxLength: number): string {
   if (input.length <= maxLength) {
     return input;
@@ -294,8 +230,8 @@ function truncateSafeUtf16(input: string, maxLength: number): string {
 }
 
 export function buildTempSmokeTitle(originalTitle: string): string {
-  // eslint-disable-next-line no-control-regex
-  const cleanedBase = originalTitle.replace(/[\u0000-\u001f\u007f]/g, "").trim() || "dtdoc";
+  const cleanedBase =
+    originalTitle.replace(CONTROL_CHAR_GLOBAL_PATTERN, "").trim() || "dtdoc";
 
   const buildCandidate = (suffix: string): string => {
     const maxPrefixLen = MAX_DOCUMENT_TITLE_LENGTH - suffix.length;
@@ -555,15 +491,13 @@ export async function runLiveWriteSmoke(
   };
 
   try {
-    // 3A. doc rename --dry-run 预检
+    // 3A. doc rename --dry-run 预检（使用 --flag=value 形式，兼容 -- 开头的原标题）
     const renameDry = await invokeDtdoc([
       "doc",
       "rename",
       targetRef,
-      "--title",
-      tempTitle,
-      "--expected-title",
-      originalTitle,
+      `--title=${tempTitle}`,
+      `--expected-title=${originalTitle}`,
       "--dry-run",
     ]);
     if (
@@ -593,10 +527,8 @@ export async function runLiveWriteSmoke(
         "doc",
         "rename",
         targetRef,
-        "--title",
-        tempTitle,
-        "--expected-title",
-        originalTitle,
+        `--title=${tempTitle}`,
+        `--expected-title=${originalTitle}`,
         "--yes",
       ]);
       if (!renameApply.response.ok) {
@@ -822,8 +754,7 @@ export async function runLiveWriteSmoke(
           "doc",
           "rename",
           targetRef,
-          "--title",
-          originalTitle,
+          `--title=${originalTitle}`,
           "--yes",
         ]);
         if (restoreRename.exitCode === 0 && restoreRename.response.ok) {
