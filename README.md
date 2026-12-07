@@ -4,7 +4,7 @@
 
 在企业未开放钉钉开放平台应用授权（无法使用官方 `dws` CLI 与服务端 OpenAPI）的场景下，本项目通过用户本机钉钉网页版扫码产生的**网页会话（Web Session）**，以**纯 HTTP 读取 + Node.js 原生 WebSocket 增量写入**完成单篇文字文档的亚秒级原地更新，并内置乐观锁、保留块防误覆盖与写后回读校验等安全护栏。
 
-> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）、[`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）与 [`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)（受控写入视觉/媒体块与纯协议底线）。
+> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）、[`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）、[`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)（受控写入视觉/媒体块与纯协议底线）与 [`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md)（独立纯 HTTP `doc rename` 文档标题修改与元数据边界）。
 
 ---
 
@@ -13,13 +13,14 @@
 - **零企业开放平台授权**：复用用户本机网页会话访问当前账号有权限的**文档节点（Document Node）**，同时兼容知识库内文档与个人文档空间文档。
 - **日常读写零浏览器依赖**：
   - `dtdoc doc read`：100% 纯 HTTP 读取（`GET /i/nodes/<nodeId>` → `POST /api/document/data` → `GET /api/collab/v2/getDeltasWithVersion`），自动按版本升序折叠主文档 `body` 及同文档包插件 `part` 的未合并增量（`init_we_plugin` / `set_data`），计算权威**修订版本（Revision）**。
+  - `dtdoc doc rename`：100% 纯 HTTP 修改单篇 `adoc` 的**文档标题（Document Title）**（`PUT /core/api/document/rename`，详见 [`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md) 与 [协议契约](docs/doc-rename-http-protocol.md)），兼容知识库与个人文档空间，提供 `--expected-title` 标题级乐观锁、同名零写幂等与写后纯 HTTP 回读核验，与正文 WebSocket 及修订版本解耦。
   - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）和整篇覆写（`overwrite`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
 - **两类视觉/媒体块受控写入（`ADR-0005`）**：在统一 `dtdoc doc update` 安全管线下支持**本地 PNG 内联图片（`/tp`）**（纯 HTTP 两步 STS + Aliyun OSS V1 上传）与**声明式内嵌白板（`/bb`）**（`swimlane` 泳道图与 `flow` 流程图自动布局、磁吸箭头及只读摘要提取）；写入后仍按**保留块（Opaque Block）**受防误删保护。
-- **明确的产品边界（`ADR-0002`）**：
-  - 仅支持通过已知 URL（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）或 `nodeId` 操作单篇**已有**文字文档（`adoc`）。
-  - 不包含知识库空间枚举、目录树浏览/新建/移动/删除、协作者权限与分享管理，也不包含电子表格（`axls`）、多维表（`able`）、脑图（`amind`）、白板（`adraw`）等非 `adoc` 内容类型（已通过**内容适配器（Content Adapter）**预留后续扩展边界）。
+- **明确的产品边界（`ADR-0002` / `ADR-0006`）**：
+  - 仅支持通过已知 URL（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）或 `nodeId` 操作单篇**已有**文字文档（`adoc`），包括正文读取（`doc read`）、修改**文档标题（Document Title）**（`doc rename`）与块级正文更新（`doc update`）。
+  - 不支持单条命令同时修改标题与正文、自动同步正文 `# H1` 标题块、知识库空间枚举、目录树浏览/新建/复制/移动/删除、协作者权限与分享管理，也不包含电子表格（`axls`）、多维表（`able`）、脑图（`amind`）、白板（`adraw`）等非 `adoc` 内容类型（已通过**内容适配器（Content Adapter）**预留后续扩展边界）。
 
 ---
 
@@ -142,6 +143,70 @@ dtdoc doc read "<nodeId>" --format json
 ```
 
 摘要优先从 Hetu 插件卡片、复杂表格、媒体与链接卡片、含评论或脚注锚点的块提取。摘要折叠空白并截断到约 100 字符，链接预览省略查询串，Markdown 占位符会转义双引号和可破坏 HTML 注释的字符。
+
+### 修改文档标题（`doc rename`，`ADR-0006`）
+
+修改单篇已有 `adoc` 的**文档标题（Document Title）**走独立纯 HTTP 子命令（[`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md)），不建立 WebSocket 连接，也不改动正文块与正文修订版本（`Revision`）：
+
+```bash
+# 命令形态
+dtdoc doc rename <url|nodeId> --title <newTitle> [--expected-title <oldTitle>] [--dry-run] [--yes]
+```
+
+**参数说明**：
+
+- `--title <newTitle>` / `--title=<newTitle>`（必填）：目标文档标题（仅接受具名参数，不接受第二位置参数）。CLI 自动 `trim()` 首尾空白，并在发网前拒绝空串、换行/控制字符及超过 255 字符的值（`INVALID_ARGUMENT`）；**标题以 `-` 开头时使用 `--title=<value>` 写法**，避免被解析为 flag。
+- `--expected-title <oldTitle>` / `--expected-title=<oldTitle>`（可选）：标题级精确匹配 CAS 乐观锁；若服务端当前标题不匹配，直接返回 `REVISION_CONFLICT`（退出码 `4`，`details` 附 `expectedTitle` / `currentTitle`）。无条件覆盖时省略该参数。
+- `--dry-run`（可选）：纯 HTTP 预检，零远端写请求，返回 `dryRun: true`、`applied: false`、`unchanged`、`oldTitle` 与 `newTitle`。
+- `--yes`（可选）：写操作确认门禁，实际改名缺失时返回 `CONFIRMATION_REQUIRED`（退出码 `4`）；若当前标题与目标标题一致，命令执行零写请求幂等 No-op，直接返回 `applied: false`、`unchanged: true`（无需 `--yes`）。
+
+**典型示例**：
+
+```bash
+# 1. 预览改名计划（纯 HTTP，零写入）
+dtdoc doc rename "https://alidocs.dingtalk.com/i/nodes/<nodeId>" \
+  --title "项目架构设计（终稿）" \
+  --expected-title "项目架构设计（草稿）" \
+  --dry-run
+
+# 2. 确认后提交改名，自动纯 HTTP 回读核验
+dtdoc doc rename "<nodeId>" \
+  --title "项目架构设计（终稿）" \
+  --expected-title "项目架构设计（草稿）" \
+  --yes
+
+# 3. 标题以 "-" 开头时，使用 --title=<value> 形式
+dtdoc doc rename "<nodeId>" --title="- 2026 Q4 复盘纪要" --yes
+
+# 4. 同名幂等重试（当前标题已是目标值时零写请求，直接返回 unchanged: true，免 --yes）
+dtdoc doc rename "<nodeId>" --title "项目架构设计（终稿）"
+```
+
+**JSON 返回契约示例（正式提交成功）**：
+
+```json
+{
+  "ok": true,
+  "command": "doc.rename",
+  "nodeId": "<nodeId>",
+  "transport": "http",
+  "data": {
+    "dryRun": false,
+    "applied": true,
+    "unchanged": false,
+    "oldTitle": "项目架构设计（草稿）",
+    "newTitle": "项目架构设计（终稿）",
+    "expectedTitle": "项目架构设计（草稿）",
+    "verified": true,
+    "verification": {
+      "readBackTitle": "项目架构设计（终稿）",
+      "readBackTransport": "http"
+    }
+  }
+}
+```
+
+> 写后纯 HTTP 回读若发现服务端标题与预期不一致，将返回 `WRITE_VERIFICATION_FAILED`（退出码 `6`）；`doc rename` 仅修改文档节点元数据标题，不会自动修改正文 `# H1` 标题块。
 
 ### 五种更新模式（`doc update`）
 
@@ -386,18 +451,18 @@ EOF
 
 | 错误码 | 退出码 | 含义 |
 |---|---:|---|
-| `INVALID_ARGUMENT` | 2 | 参数无效、内容为空或删除目标覆盖全部顶层块 |
+| `INVALID_ARGUMENT` | 2 | 参数无效、内容为空、删除目标覆盖全部顶层块，或 `doc rename` 标题为空/含控制字符/超 255 字符/被服务端命名规则拒绝 |
 | `INVALID_NODE_REF` | 2 | 文档 URL 或 `nodeId` 无效 |
 | `AUTH_MISSING` | 3 | 缺少网页会话 |
 | `AUTH_EXPIRED` | 3 | 网页会话过期 |
-| `REVISION_CONFLICT` | 4 | 写前修订版本不符或提交期间检测到并发冲突 |
+| `REVISION_CONFLICT` | 4 | 正文修订版本冲突、提交期间并发冲突，或 `doc rename` 的 `--expected-title` 与当前文档标题不匹配 |
 | `OPAQUE_BLOCK_PROTECTED` | 4 | `replace` 或 `delete` 会移除保留块，须经确认并传 `--force --yes` |
 | `UNSUPPORTED_OVERWRITE_RISK` | 4 | `overwrite` 会移除保留块，须经确认并传 `--force --yes` |
-| `CONFIRMATION_REQUIRED` | 4 | 通过写前检查后的实际提交缺少 `--yes` |
-| `TARGET_NOT_FOUND` | 5 | 指定的块不存在或 `--match` 未命中可编辑块 |
+| `CONFIRMATION_REQUIRED` | 4 | 通过写前检查后的实际写入或改名缺少 `--yes`（`doc rename` 同名幂等不触发） |
+| `TARGET_NOT_FOUND` | 5 | 指定的文档节点或块不存在，或 `--match` 未命中可编辑块 |
 | `AMBIGUOUS_MATCH` | 5 | `--match` 命中多个可编辑块 |
-| `UNSUPPORTED_CONTENT_TYPE` | 5 | 文档节点超出当前支持范围 |
-| `WRITE_VERIFICATION_FAILED` | 6 | 写后 HTTP 回读结果与计划不符 |
+| `UNSUPPORTED_CONTENT_TYPE` | 5 | 文档节点超出当前支持范围（非 `adoc`） |
+| `WRITE_VERIFICATION_FAILED` | 6 | 写后 HTTP 回读结果与计划不符（含正文 WS 写入与 `doc rename` 标题回读） |
 | `PROTOCOL_ERROR` | 6 | 请求、提交或协议响应异常 |
 
 提交异常后，先执行 `dtdoc doc read <url|nodeId> --with-ids` 核对文档状态再决定是否重试。
@@ -421,6 +486,8 @@ npm run check   # 等价于 npm run typecheck && npm test && npm run build
 - **四类无损富文本块与多 `part` 增量折叠校验（`ADR-0003`）**：当测试文档包含**简单表格**（`table`）、**文本绘图**（`text_diagram`，如 `` ```mermaid `` / `` ```plantuml ``）、**简单高亮块**（`callout`）或**数学公式**（`$...$` / `$$...$$`）时，`doc read --with-ids` 与 `--format json` 会验证同文档包插件 `part` 的 `init_we_plugin` / `set_data` 增量折叠结果，并将其识别为普通**文档块（Block）**（`opaque: false`）。
 - **整篇覆写风险与保留块护栏语义（`GLOSSARY.md`）**：`doc update --mode overwrite --dry-run` 会核对 `riskSummary.affectsOpaqueBlocks`、`requiresForce` 与读取结果 `hasOpaqueBlocks` 完全一致——仅含普通文本与上述四类无损富文本块的文档报告 `affectsOpaqueBlocks: false` / `requiresForce: false`（正式执行 `--mode overwrite --yes` 无需 `--force`）；仅当文档包含**保留块（Opaque Block）**（如复杂合并/着色表格、分栏布局、画布型流程图 `/lct`、嵌套保留元素或含 `hr` 的高亮块、缺失/类型不匹配插件 `part`、图片或评论挂载块）时才报告 `affectsOpaqueBlocks: true` / `requiresForce: true`（未带 `--force` 正式覆写将返回 `UNSUPPORTED_OVERWRITE_RISK` 阻断）。
 
+- **沙盒写入与 `doc rename` 往返闭环回归（`smoke:live:write -- --allow-write`）**：显式 opt-in 脚本，在个人沙盒文档上自动执行两段闭环验收——（1）`doc rename` 往返闭环：记录当前**文档标题** → `--dry-run` 预检 → 改名为带 `[dtdoc-smoke]` 标识的临时标题并验证 `applied: true` / `verified: true` → 在 `finally` 块中无条件自动恢复原标题并再次回读核验（即使后续正文覆写或快照压缩中途发生异常，或传入 `--no-restore`，文档标题仍始终自动还原，不污染沙盒文档原名）；（2）全语法正文覆写与服务端快照压缩（`appliedDeltaCount === 0`）无损验收，并在测后自动恢复原文档正文（`--no-restore` 仅保留正文夹具）。
+
 ```bash
 # 方式 1：命令行传入测试文档 URL 或 nodeId
 npm run smoke:live -- "https://alidocs.dingtalk.com/i/nodes/<你的测试文档nodeId>"
@@ -431,7 +498,7 @@ DTDOC_SMOKE_DOC="https://alidocs.dingtalk.com/i/nodes/<你的测试文档nodeId>
 # 可选：跳过 overwrite --dry-run 探测
 npm run smoke:live -- "<nodeId>" --skip-overwrite-dry-run
 
-# 沙盒写入与服务端快照压缩回归（显式 opt-in，需 --allow-write；默认自动读取本地 gitignored .env.local 中的 DTDOC_SMOKE_DOC，并在测后恢复原文档）
+# 沙盒写入回归（含 doc rename 往返闭环 + finally 自动还原原标题 + 正文快照压缩回归；需 --allow-write，默认读取本地 gitignored .env.local 中的 DTDOC_SMOKE_DOC）
 cp .env.example .env.local   # 在 .env.local 填入个人沙盒文档链接（绝不提交到 Git）
 npm run smoke:live:write -- --allow-write
 ```

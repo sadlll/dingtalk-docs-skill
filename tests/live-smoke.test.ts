@@ -8,6 +8,7 @@ import { ERROR_EXIT_CODES } from "../src/cli/errors.js";
 import { createDefaultUpdateModeRegistry } from "../src/doc/modes/index.js";
 import { SecretRedactor } from "../src/security/redaction.js";
 import { runLiveSmoke } from "../src/smoke/live-smoke.js";
+import { runLiveWriteSmoke } from "../src/smoke/live-write-smoke.js";
 import {
   startFakeAlidocsServer,
   type FakeAlidocsServer,
@@ -15,6 +16,7 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const SMOKE_SCRIPT_PATH = path.join(REPO_ROOT, "scripts", "live-smoke.mjs");
+const WRITE_SMOKE_SCRIPT_PATH = path.join(REPO_ROOT, "scripts", "live-smoke-write.mjs");
 
 function runNodeScript(
   scriptPath: string,
@@ -479,6 +481,391 @@ describe("manual live smoke runner (against local FakeAlidocsServer, zero live n
   });
 });
 
+function createSimpleAdocPackageWithoutOpaqueBlocks() {
+  return {
+    version: 1,
+    type: "application/x-alidocs-package",
+    main: "00000000-0000-0000-0000-000000000001",
+    parts: {
+      "00000000-0000-0000-0000-000000000001": {
+        type: "application/x-alidocs-word",
+        data: {
+          body: [
+            "root",
+            { sectPr: {} },
+            [
+              "h1",
+              { uuid: "blk-h1-write-smoke" },
+              [
+                "span",
+                { "data-type": "text" },
+                ["span", { "data-type": "leaf" }, "沙盒原始一级标题"],
+              ],
+            ],
+            [
+              "p",
+              { uuid: "blk-p-write-smoke" },
+              [
+                "span",
+                { "data-type": "text" },
+                ["span", { "data-type": "leaf" }, "沙盒原始正文段落"],
+              ],
+            ],
+          ],
+        },
+      },
+    },
+  };
+}
+
+describe("manual live write smoke runner (doc rename roundtrip + body compaction against FakeAlidocsServer)", () => {
+  const tempDirs: string[] = [];
+  const servers: FakeAlidocsServer[] = [];
+
+  function createTempSessionPath(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-write-smoke-test-"));
+    tempDirs.push(dir);
+    return path.join(dir, "session.json");
+  }
+
+  afterEach(async () => {
+    while (servers.length > 0) {
+      const server = servers.pop();
+      if (server) {
+        await server.close();
+      }
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("completes doc rename roundtrip (dry-run -> rename -> body compaction -> restore body & original title) with zero secret leaks", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeRoundtrip01";
+    const originalTitle = "沙盒回归原文档标题";
+    const docSecretToken = "SECRET_WRITE_SMOKE_ATOKEN_123456";
+    const xsrfSecret = "SECRET_WRITE_SMOKE_XSRF_654321";
+    const accessSecret = "SECRET_WRITE_SMOKE_ACCESS_999888";
+
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 10,
+      accessToken: accessSecret,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke([nodeId, "--allow-write"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: `doc_atoken=${docSecretToken}; XSRF-TOKEN=${xsrfSecret}`,
+      },
+      pollIntervalMs: 0,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.compacted).toBe(true);
+    expect(result.report.restored).toBe(true);
+
+    // 验证 doc rename 闭环摘要
+    expect(result.report.rename).toBeDefined();
+    expect(result.report.rename?.originalTitle).toBe(originalTitle);
+    expect(result.report.rename?.tempTitle).not.toBe(originalTitle);
+    expect(result.report.rename?.tempTitle.length).toBeLessThanOrEqual(255);
+    expect(result.report.rename?.dryRunOk).toBe(true);
+    expect(result.report.rename?.applied).toBe(true);
+    expect(result.report.rename?.verified).toBe(true);
+    expect(result.report.rename?.restored).toBe(true);
+    expect(result.report.rename?.restoreVerified).toBe(true);
+
+    // 确认服务端确实收到两次 PUT /core/api/document/rename（改临时名 + 恢复原名）且最终还原为原标题
+    const renameRequests = server.requests.filter(
+      (r) => r.method === "PUT" && r.url === "/core/api/document/rename",
+    );
+    expect(renameRequests).toHaveLength(2);
+    expect(JSON.parse(renameRequests[0]?.body ?? "{}")).toEqual({
+      name: result.report.rename?.tempTitle,
+    });
+    expect(JSON.parse(renameRequests[1]?.body ?? "{}")).toEqual({
+      name: originalTitle,
+    });
+    expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
+
+    // 零凭据泄露校验
+    const combinedOutput = `${result.stdout}\n${result.stderr}`;
+    expect(combinedOutput).not.toContain(docSecretToken);
+    expect(combinedOutput).not.toContain(xsrfSecret);
+    expect(combinedOutput).not.toContain(accessSecret);
+  });
+
+  it("automatically restores original title in finally when body overwrite fails mid-way after doc rename succeeds", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeMidFail02";
+    const originalTitle = "沙盒中途异常还原验证标题";
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 12,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+    // 注入正文覆写阶段 WS delta 失败，验证改名成功后的 finally 无条件还原
+    server.setWsBehavior({
+      kind: "delta_error",
+      status: 500,
+      message: "simulated overwrite ws failure",
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke([nodeId, "--allow-write"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: "doc_atoken=MID_FAIL_SECRET_123456; XSRF-TOKEN=MID_XSRF_654321",
+      },
+      pollIntervalMs: 0,
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.report.ok).toBe(false);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.rename?.dryRunOk).toBe(true);
+    expect(result.report.rename?.applied).toBe(true);
+    expect(result.report.rename?.verified).toBe(true);
+    expect(result.report.rename?.restored).toBe(true);
+    expect(result.report.rename?.restoreVerified).toBe(true);
+    expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
+
+    const renameRequests = server.requests.filter(
+      (r) => r.method === "PUT" && r.url === "/core/api/document/rename",
+    );
+    expect(renameRequests).toHaveLength(2);
+    expect(JSON.parse(renameRequests[1]?.body ?? "{}")).toEqual({
+      name: originalTitle,
+    });
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(
+      "MID_FAIL_SECRET_123456",
+    );
+  });
+
+  it("handles near-255-char original titles safely and restores original title even with --no-restore and .env.local fallback", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeMaxLen03";
+    const originalTitle = "标".repeat(255);
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 3,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const fakeRepoRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), "dtdoc-write-smoke-env-"),
+    );
+    tempDirs.push(fakeRepoRoot);
+    fs.writeFileSync(
+      path.join(fakeRepoRoot, ".env.local"),
+      `# local sandbox config\nDTDOC_SMOKE_DOC="${nodeId}"\n`,
+      "utf8",
+    );
+
+    const result = await runLiveWriteSmoke(["--allow-write", "--no-restore"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: "doc_atoken=MAXLEN_SECRET_987654; XSRF-TOKEN=MAXLEN_XSRF_123456",
+      },
+      repoRoot: fakeRepoRoot,
+      pollIntervalMs: 0,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.restored).toBe(false);
+    expect(result.report.rename?.tempTitle.length).toBeLessThanOrEqual(255);
+    expect(result.report.rename?.tempTitle).not.toBe(originalTitle);
+    expect(result.report.rename?.restored).toBe(true);
+    expect(result.report.rename?.restoreVerified).toBe(true);
+    expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
+  });
+
+  it("fails fast with exitCode 2 and zero HTTP requests when --allow-write is omitted", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke(["nodeNoAllowWrite01"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+      },
+    });
+
+    expect(result.exitCode).toBe(2);
+    expect(result.report.ok).toBe(false);
+    expect(server.requests).toHaveLength(0);
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("records mismatch and exits non-zero when finally title restoration fails", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeRestoreFail04";
+    const originalTitle = "沙盒还原失败检测标题";
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 4,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    let renamePutCount = 0;
+    const wrappedFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PUT" && url.endsWith("/core/api/document/rename")) {
+        renamePutCount += 1;
+        if (renamePutCount === 2) {
+          return new Response(
+            JSON.stringify({
+              isSuccess: false,
+              status: 500,
+              errorCode: "500",
+              errorMsg: "simulated restore rename failure",
+            }),
+            { status: 500, headers: { "content-type": "application/json" } },
+          );
+        }
+      }
+      return fetch(input, init);
+    };
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke([nodeId, "--allow-write"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: "doc_atoken=RESTORE_FAIL_SECRET_111; XSRF-TOKEN=RESTORE_FAIL_XSRF_222",
+      },
+      fetchImpl: wrappedFetch,
+      pollIntervalMs: 0,
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.report.ok).toBe(false);
+    expect(result.report.rename?.applied).toBe(true);
+    expect(result.report.rename?.verified).toBe(true);
+    expect(result.report.rename?.restored).toBe(false);
+    expect(result.report.rename?.restoreVerified).toBe(false);
+    expect(result.report.rename?.restoreError).toBeTruthy();
+    expect(result.report.mismatches?.some((m) => m.includes("恢复原文档标题"))).toBe(true);
+  });
+
+  it("standalone scripts/live-smoke-write.mjs runs end-to-end as a subprocess and package.json isolates smoke:live:write from npm test", async () => {
+    expect(fs.existsSync(WRITE_SMOKE_SCRIPT_PATH)).toBe(true);
+
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"),
+    ) as { scripts?: Record<string, string> };
+    expect(pkgJson.scripts?.["smoke:live:write"]).toContain(
+      "scripts/live-smoke-write.mjs",
+    );
+    expect(pkgJson.scripts?.test).not.toContain("smoke");
+
+    const tscPath = path.join(
+      REPO_ROOT,
+      "node_modules",
+      "typescript",
+      "bin",
+      "tsc",
+    );
+    execFileSync(process.execPath, [tscPath, "-p", "tsconfig.json"], {
+      cwd: REPO_ROOT,
+      stdio: "pipe",
+    });
+
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSubproc05";
+    const originalTitle = "子进程写冒烟原标题";
+    const subSecret = "SUBPROCESS_WRITE_SMOKE_TOKEN_987654";
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 6,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const proc = await runNodeScript(
+      WRITE_SMOKE_SCRIPT_PATH,
+      [nodeId, "--allow-write"],
+      {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: `doc_atoken=${subSecret}; XSRF-TOKEN=SUB_WRITE_XSRF_123456`,
+      },
+    );
+
+    expect(proc.status).toBe(0);
+    const parsed = JSON.parse(proc.stdout) as {
+      ok: boolean;
+      compacted: boolean;
+      restored: boolean;
+      rename: {
+        originalTitle: string;
+        tempTitle: string;
+        dryRunOk: boolean;
+        applied: boolean;
+        verified: boolean;
+        restored: boolean;
+        restoreVerified: boolean;
+      };
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.compacted).toBe(true);
+    expect(parsed.restored).toBe(true);
+    expect(parsed.rename.originalTitle).toBe(originalTitle);
+    expect(parsed.rename.dryRunOk).toBe(true);
+    expect(parsed.rename.applied).toBe(true);
+    expect(parsed.rename.verified).toBe(true);
+    expect(parsed.rename.restored).toBe(true);
+    expect(parsed.rename.restoreVerified).toBe(true);
+    expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
+    expect(`${proc.stdout}\n${proc.stderr}`).not.toContain(subSecret);
+  });
+});
+
 describe("SKILL.md 与 README.md 契约一致性", () => {
   it("SKILL.md 具备有效 Agent Skill frontmatter，并覆盖全部 dtdoc 命令、参数、更新模式与标准错误码", () => {
     const skillPath = path.join(REPO_ROOT, "SKILL.md");
@@ -497,6 +884,7 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "dtdoc auth status",
       "dtdoc auth logout",
       "dtdoc doc read",
+      "dtdoc doc rename",
       "dtdoc doc update",
     ]) {
       expect(content).toContain(cmd);
@@ -509,6 +897,8 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     for (const flag of [
       "--format",
       "--with-ids",
+      "--title",
+      "--expected-title",
       "--block-id",
       "--match",
       "--content",
@@ -666,5 +1056,52 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     ]) {
       expect(readmeContent, `README.md 缺少关键说明项: ${token}`).toContain(token);
     }
+  });
+
+  it("SKILL.md 与 README.md 同步覆盖 dtdoc doc rename 纯 HTTP 改名契约、ADR-0006、错误码与产品边界 (#34)", () => {
+    const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+
+    for (const token of [
+      "dtdoc doc rename",
+      "--title",
+      "--expected-title",
+      "ADR-0006",
+      "文档标题（Document Title）",
+      "unchanged: true",
+      "CONFIRMATION_REQUIRED",
+      "REVISION_CONFLICT",
+      "WRITE_VERIFICATION_FAILED",
+      "UNSUPPORTED_CONTENT_TYPE",
+      "INVALID_ARGUMENT",
+    ]) {
+      expect(skillContent, `SKILL.md 缺少 doc rename 关键契约项: ${token}`).toContain(token);
+    }
+
+    for (const token of [
+      "dtdoc doc rename",
+      "--title",
+      "--title=",
+      "--expected-title",
+      "ADR-0006",
+      "0006-document-node-rename-command-and-metadata-boundary.md",
+      "文档标题（Document Title）",
+      "unchanged",
+      "CONFIRMATION_REQUIRED",
+      "REVISION_CONFLICT",
+      "WRITE_VERIFICATION_FAILED",
+      "smoke:live:write",
+    ]) {
+      expect(readmeContent, `README.md 缺少 doc rename 关键说明项: ${token}`).toContain(token);
+    }
+
+    const liveSmokeSectionMatch =
+      /### 手工线上冒烟校验（Live Smoke）([\s\S]*?)(?:\n---\n|\n## |$)/.exec(
+        readmeContent,
+      );
+    expect(liveSmokeSectionMatch).not.toBeNull();
+    const liveSmokeSection = liveSmokeSectionMatch?.[1] ?? "";
+    expect(liveSmokeSection).toContain("doc rename");
+    expect(liveSmokeSection).toContain("finally");
   });
 });
