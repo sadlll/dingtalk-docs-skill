@@ -1,5 +1,10 @@
+import { getElementAttrs } from "../../adapters/adoc/jsonml.js";
 import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
+import {
+  WHITEBOARD_PLUGIN_TYPE,
+  verifyWhiteboardPluginPart,
+} from "../../adapters/adoc/whiteboard.js";
 import type {
   AlidocsPackagePart,
   JsonMlElement,
@@ -130,9 +135,21 @@ export function parseNonEmptyAdocMarkdown(
     ...(syntheticParts ? { parts: syntheticParts } : {}),
   });
 
-  const addedBlocks = normalizedNew.blocks.map((blk, i) =>
-    toBlockPreview(blk, options.startIndex + i),
-  );
+  const previewByPartId = new Map<string, Record<string, unknown>>();
+  for (const part of pluginParts) {
+    if (part.preview) {
+      previewByPartId.set(part.partId, part.preview);
+    }
+  }
+
+  const addedBlocks = normalizedNew.blocks.map((blk, i) => {
+    const preview = toBlockPreview(blk, options.startIndex + i);
+    const attrs = getElementAttrs(blk.raw);
+    const metadata = isPlainObject(attrs.metadata) ? attrs.metadata : undefined;
+    const partId = typeof metadata?.id === "string" ? metadata.id : undefined;
+    const partPreview = partId ? previewByPartId.get(partId) : undefined;
+    return partPreview ? { ...preview, ...partPreview } : preview;
+  });
 
   return { newNodes, pluginParts, addedBlocks };
 }
@@ -271,6 +288,10 @@ export function verifyPluginPartsInReadBack(
     }
     if (!isPlainObject(actualPart.data)) {
       reasons.push(`回读插件 part（id=${expected.partId}）缺少 data 字段`);
+      continue;
+    }
+    if (expected.partType === WHITEBOARD_PLUGIN_TYPE) {
+      reasons.push(...verifyWhiteboardPluginPart(actualPart, expected));
       continue;
     }
     for (const [key, expectedVal] of Object.entries(expected.data)) {
