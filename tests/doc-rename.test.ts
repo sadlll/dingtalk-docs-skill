@@ -783,6 +783,40 @@ describe("dtdoc doc rename 纯 HTTP 修改文字文档（adoc）标题 (#33)", (
     });
     assertNoSecrets(jsonInvalidTokenMsgRes);
 
+    // 5c-2. 写阶段返回 HTTP 200 包装的权限/认证拒绝（errorCode: "403" / P_AUTH_noPermission / 只读无权限提示）-> AUTH_EXPIRED（退出码 3）且零泄露
+    const wrappedPermissionErrors = [
+      { errorCode: "403", errorMsg: "P_AUTH_noPermission" },
+      { errorCode: "401", errorMsg: "UNAUTHORIZED" },
+      {
+        errorCode: "1001",
+        errorMsg: `当前账号没有权限修改文档标题 doc_atoken=${secretDocAtoken}`,
+      },
+      { errorCode: "1002", errorMsg: "PERMISSION_DENIED" },
+    ];
+    for (const permErr of wrappedPermissionErrors) {
+      server.setRenameBehavior({
+        kind: "business_error",
+        status: 200,
+        errorCode: permErr.errorCode,
+        errorMsg: permErr.errorMsg,
+      });
+      const wrappedPermRes = await runCli(
+        ["doc", "rename", adocNodeId, "--title", "新标题", "--yes"],
+        { env },
+      );
+      expect(wrappedPermRes.exitCode).toBe(3);
+      expect(JSON.parse(wrappedPermRes.stdout)).toMatchObject({
+        ok: false,
+        command: "doc.rename",
+        errorCode: "AUTH_EXPIRED",
+        details: {
+          httpStatus: 200,
+          serverErrorCode: permErr.errorCode,
+        },
+      });
+      assertNoSecrets(wrappedPermRes);
+    }
+
     // 5e. 写阶段返回登录 HTML 页面 -> AUTH_EXPIRED
     server.setRenameBehavior({
       kind: "http_error",

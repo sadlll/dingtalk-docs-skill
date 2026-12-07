@@ -27,8 +27,11 @@ export const MAX_DOCUMENT_TITLE_LENGTH = 255;
 
 // 禁止 \r / \n / \t 及所有 ASCII 控制字符（0x00–0x1F、0x7F）
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+export const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
+const AUTH_OR_PERMISSION_ERROR_CODES = new Set(["307", "401", "403"]);
+const AUTH_OR_PERMISSION_ERROR_MSG_PATTERN =
+  /P_TOKEN_|P_AUTH_|NO_PERMISSION|PERMISSION_DENIED|FORBIDDEN|UNAUTHORIZED|无权|没有权限/i;
 const NAMING_VALIDATION_ERROR_CODES = new Set(["003", "1311"]);
 
 export interface ExecuteDocumentRenameOptions {
@@ -111,6 +114,27 @@ function isNamingValidationRejection(
   return /B_DOC_NAME_|outOfSizeLimit|invalid\s+(?:document\s+)?name|(?:document\s+)?name\s+.*(?:invalid|illegal|too long|empty|forbidden)/i.test(
     errorMsg,
   );
+}
+
+function isAuthOrPermissionDenial(
+  payload: RenameApiPayload,
+  errorCode: string,
+  errorMsg: string,
+): boolean {
+  if (payload.isSuccess === true) {
+    return false;
+  }
+  if (
+    payload.status === 401 ||
+    payload.status === 403 ||
+    AUTH_OR_PERMISSION_ERROR_CODES.has(errorCode)
+  ) {
+    return true;
+  }
+  if (isNamingValidationRejection(errorCode, errorMsg)) {
+    return false;
+  }
+  return AUTH_OR_PERMISSION_ERROR_MSG_PATTERN.test(errorMsg);
 }
 
 async function submitDocumentRenameHttp(params: {
@@ -199,12 +223,7 @@ async function submitDocumentRenameHttp(params: {
         : "";
   const safeErrorMsg = httpClient.redactor.redactString(rawErrorMsg);
 
-  if (
-    payload.status === 401 ||
-    payload.status === 403 ||
-    errorCode === "307" ||
-    rawErrorMsg === "P_TOKEN_invalidToken"
-  ) {
+  if (isAuthOrPermissionDenial(payload, errorCode, rawErrorMsg)) {
     throw new CliError(
       "AUTH_EXPIRED",
       "网页会话已失效或无权修改该文档标题，请执行 dtdoc auth login 重新登录。",

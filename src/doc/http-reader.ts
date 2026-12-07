@@ -31,8 +31,6 @@ export interface ReadDocumentNodeOptions {
   registry?: ContentAdapterRegistry;
 }
 
-export type DocumentAbilities = Record<string, unknown>;
-
 export interface ReadDocumentNodeMetadataResult {
   nodeId: string;
   dentryKey: string;
@@ -40,7 +38,6 @@ export interface ReadDocumentNodeMetadataResult {
   title: string;
   baseVersion: number;
   gmtModified?: number;
-  abilities?: DocumentAbilities;
   rawContentType: string;
   /** 仅用于同进程下游协同链路，已注册至 SecretRedactor，绝不序列化至 CLI stdout */
   accessToken: string;
@@ -171,7 +168,6 @@ interface DocumentDataPayload {
       gmtModified?: number;
       contentType?: string;
       extension?: string;
-      abilities?: DocumentAbilities;
     };
     userInfo?: {
       accessToken?: string;
@@ -579,9 +575,6 @@ async function readValidatedDocumentPackage(
       baseVersion,
       ...(typeof fileMeta?.gmtModified === "number"
         ? { gmtModified: fileMeta.gmtModified }
-        : {}),
-      ...(isPlainObject(fileMeta?.abilities)
-        ? { abilities: fileMeta.abilities }
         : {}),
       rawContentType: detected.rawContentType,
       accessToken,

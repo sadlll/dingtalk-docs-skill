@@ -709,6 +709,65 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
   });
 
+  it("handles --prefixed originalTitle through dry-run, temp rename, body compaction, and finally restoration", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeDoubleDash04";
+    const originalTitle = "--draft 沙盒文档";
+    const docSecretToken = "SECRET_DOUBLE_DASH_ATOKEN_123456";
+    const xsrfSecret = "SECRET_DOUBLE_DASH_XSRF_654321";
+
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 5,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke([nodeId, "--allow-write"], {
+      env: {
+        DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_BASE_URL: server.baseUrl,
+        DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+        DTDOC_SESSION_PATH: sessionPath,
+        DINGTALK_COOKIE: `doc_atoken=${docSecretToken}; XSRF-TOKEN=${xsrfSecret}`,
+      },
+      pollIntervalMs: 0,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.compacted).toBe(true);
+    expect(result.report.restored).toBe(true);
+    expect(result.report.rename?.originalTitle).toBe(originalTitle);
+    expect(result.report.rename?.tempTitle.startsWith("--draft 沙盒文档")).toBe(
+      true,
+    );
+    expect(result.report.rename?.tempTitle).not.toBe(originalTitle);
+    expect(result.report.rename?.dryRunOk).toBe(true);
+    expect(result.report.rename?.applied).toBe(true);
+    expect(result.report.rename?.verified).toBe(true);
+    expect(result.report.rename?.restored).toBe(true);
+    expect(result.report.rename?.restoreVerified).toBe(true);
+    expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
+
+    const renameRequests = server.requests.filter(
+      (r) => r.method === "PUT" && r.url === "/core/api/document/rename",
+    );
+    expect(renameRequests).toHaveLength(2);
+    expect(JSON.parse(renameRequests[0]?.body ?? "{}")).toEqual({
+      name: result.report.rename?.tempTitle,
+    });
+    expect(JSON.parse(renameRequests[1]?.body ?? "{}")).toEqual({
+      name: originalTitle,
+    });
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(docSecretToken);
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(xsrfSecret);
+  });
+
   it("fails fast with exitCode 2 and zero HTTP requests when --allow-write is omitted", async () => {
     const server = await startFakeAlidocsServer({ kind: "valid" });
     servers.push(server);

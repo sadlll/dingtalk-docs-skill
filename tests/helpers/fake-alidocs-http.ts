@@ -394,11 +394,23 @@ export async function startFakeAlidocsHttpServer(
 
       const dentryKey = doc.dentryKey ?? nodeId;
       const docKey = doc.docKey ?? `doc_${nodeId}`;
-      const extraHtmlField = doc.htmlContentType
-        ? doc.escapedHtmlJson
-          ? `,\\"contentType\\":\\"${doc.htmlContentType}\\"`
-          : `,"contentType":"${doc.htmlContentType}"`
-        : "";
+      const extraParts: string[] = [];
+      if (doc.htmlContentType) {
+        extraParts.push(
+          doc.escapedHtmlJson
+            ? `\\"contentType\\":\\"${doc.htmlContentType}\\"`
+            : `"contentType":"${doc.htmlContentType}"`,
+        );
+      }
+      if (doc.portalWorkSpaceType !== undefined) {
+        extraParts.push(
+          doc.escapedHtmlJson
+            ? `\\"portalNodeInfo\\":{\\"workSpaceType\\":${doc.portalWorkSpaceType}}`
+            : `"portalNodeInfo":{"workSpaceType":${doc.portalWorkSpaceType}}`,
+        );
+      }
+      const extraHtmlField =
+        extraParts.length > 0 ? `,${extraParts.join(",")}` : "";
       const payloadFragment = doc.escapedHtmlJson
         ? `\\"dentryKey\\":\\"${dentryKey}\\",\\"docKey\\":\\"${docKey}\\"${extraHtmlField}`
         : `"dentryKey":"${dentryKey}","docKey":"${docKey}"${extraHtmlField}`;
