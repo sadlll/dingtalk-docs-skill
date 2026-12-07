@@ -33,6 +33,8 @@ export interface PluginPartInit {
   partId: string;
   partType: string;
   data: Record<string, unknown>;
+  /** 可选本地预览元信息（不发送至远端 /s/delta，仅供 --dry-run / addedBlocks 展示） */
+  preview?: Record<string, unknown>;
 }
 
 export interface AlidocsPackage {

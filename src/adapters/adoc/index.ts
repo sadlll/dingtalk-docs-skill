@@ -30,6 +30,7 @@ export {
   ADOC_RAW_CONTENT_TYPE,
   FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
+  WHITEBOARD_PLUGIN_TYPE,
   formatOpaquePlaceholder,
   getElementAttrs,
   getElementChildren,
@@ -48,6 +49,23 @@ export {
   type ParsedMarkdownImage,
   type PendingLocalImage,
 } from "./local-image.js";
+export {
+  WHITEBOARD_FENCE_LANGUAGES,
+  createWhiteboardCardNode,
+  extractWhiteboardSummaryLabels,
+  isWhiteboardFenceLanguage,
+  parseAndValidateWhiteboardSpec,
+  verifyWhiteboardPluginPart,
+  type NormalizedWhiteboardSpec,
+  type WhiteboardEdgeSpec,
+  type WhiteboardLaneSpec,
+  type WhiteboardLayout,
+  type WhiteboardNodeKind,
+  type WhiteboardNodeSpec,
+  type WhiteboardPreviewSummary,
+  type WhiteboardSpec,
+  type WhiteboardStageSpec,
+} from "./whiteboard.js";
 export {
   markdownToAdoc,
   markdownToAdocBlocks,

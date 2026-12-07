@@ -27,6 +27,11 @@ import {
   createTextDiagramCardNode,
   resolveTextDiagramLanguage,
 } from "./text-diagram.js";
+import {
+  createWhiteboardCardNode,
+  isWhiteboardFenceLanguage,
+  parseAndValidateWhiteboardSpec,
+} from "./whiteboard.js";
 
 /**
  * Markdown → 文字文档（adoc）规范 JSONML 文档块转换器：
@@ -672,6 +677,12 @@ function convertMarkdownBlocks(
       }
 
       const code = codeLines.join("\n");
+      if (!inCallout && isWhiteboardFenceLanguage(rawSyntax)) {
+        const whiteboardSpec = parseAndValidateWhiteboardSpec(code);
+        blocks.push(createWhiteboardCardNode(whiteboardSpec, buildContext));
+        continue;
+      }
+
       const diagramLang = !inCallout
         ? resolveTextDiagramLanguage(rawSyntax)
         : undefined;

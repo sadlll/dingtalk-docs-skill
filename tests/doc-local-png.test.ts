@@ -219,6 +219,7 @@ describe("local PNG inline image (/tp) upload, write & read-back (#27)", () => {
       {
         uuid: "blk-opaque-card",
         cardType: "hetu",
+        height: 402,
         metadata: { id: "part-flowchart-1", type: "application/x-alidocs-plugin-flowchart" },
       },
       ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],

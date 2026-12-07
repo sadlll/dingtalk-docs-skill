@@ -29,6 +29,7 @@ import { describeOpaqueBlock } from "./opaque-summary.js";
 import {
   FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
+  WHITEBOARD_PLUGIN_TYPE,
 } from "./plugin-parts.js";
 import { tryNormalizeSimpleTable } from "./table.js";
 import { tryNormalizeTextDiagramCard } from "./text-diagram.js";
@@ -43,6 +44,7 @@ export {
   ADOC_RAW_CONTENT_TYPE,
   FORMULA_PLUGIN_TYPE,
   TEXT_DIAGRAM_PLUGIN_TYPE,
+  WHITEBOARD_PLUGIN_TYPE,
   formatOpaquePlaceholder,
   getElementAttrs,
   getElementChildren,

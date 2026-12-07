@@ -15,6 +15,7 @@ import {
 export const TEXT_DIAGRAM_PLUGIN_TYPE =
   "application/x-alidocs-plugin-text-diagram";
 export const FORMULA_PLUGIN_TYPE = "application/x-alidocs-plugin-formula";
+export const WHITEBOARD_PLUGIN_TYPE = "application/x-alidocs-plugin-draw";
 
 export interface ResolveHetuPluginPartOptions {
   attrs: Record<string, unknown>;

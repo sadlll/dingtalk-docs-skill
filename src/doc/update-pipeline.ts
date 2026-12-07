@@ -53,9 +53,12 @@ export interface BlockPreview {
   blockId: string;
   type: string;
   opaque?: boolean;
+  opaqueSubtype?: string;
+  opaqueSummary?: string;
   text: string;
   markdown: string;
   image?: ImageBlockPreviewMeta;
+  whiteboard?: Record<string, unknown>;
 }
 
 export interface UpdateRiskSummary {
@@ -170,6 +173,8 @@ export function toBlockPreview(
     blockId: block.blockId,
     type: block.type,
     opaque: block.opaque,
+    ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
+    ...(block.opaqueSummary ? { opaqueSummary: block.opaqueSummary } : {}),
     text: block.text,
     markdown: block.markdown,
   };

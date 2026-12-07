@@ -1,6 +1,7 @@
 import { isPlainObject } from "../../utils/guards.js";
 import type { AlidocsPackagePart, JsonMlElement, NormalizedBlock } from "../types.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
+import { extractWhiteboardSummaryLabels } from "./whiteboard.js";
 
 interface OpaqueMetadata {
   opaqueSubtype?: string;
@@ -86,6 +87,7 @@ const CARD_SUBTYPES: Readonly<Record<string, string>> = {
   mxgraph: "flowchart",
   whiteboard: "whiteboard",
   board: "whiteboard",
+  draw: "whiteboard",
   mindmap: "mindmap",
   roadmap: "roadmap",
   embeddedsheet: "embedded_sheet",
@@ -382,7 +384,11 @@ function describeOpaqueCard(
     return summarize(subtype, mediaSummary(attrs, metadata, data) ?? text);
   }
   if (subtype) {
-    const labels = new Set([title, ...collectDiagramLabels(data)].filter(Boolean));
+    const whiteboardLabels =
+      subtype === "whiteboard" ? extractWhiteboardSummaryLabels(data) : [];
+    const extracted =
+      whiteboardLabels.length > 0 ? whiteboardLabels : collectDiagramLabels(data);
+    const labels = new Set([title, ...extracted].filter(Boolean));
     return summarize(subtype, [...labels].join(" · ") || text);
   }
 
