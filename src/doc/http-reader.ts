@@ -367,7 +367,7 @@ const EXPLICIT_NON_ADOC_TYPE_PATTERN =
   /^(?:application\/x-alidocs-(?!word$|package$).+|axls|able|amind|adraw|appt|aslide|aform|spreadsheet|sheet|mindmap|mind|whiteboard|board|bitable|slide|slides|ppt|pptx|xls|xlsx|pdf|draw)$/i;
 
 const KNOWN_ADOC_HINT_PATTERN =
-  /^(?:adoc|doc|word|application\/x-alidocs-word)$/i;
+  /^(?:adoc|alidoc|doc|word|application\/x-alidocs-word)$/i;
 
 function isExplicitNonAdocType(
   rawType: string | undefined,

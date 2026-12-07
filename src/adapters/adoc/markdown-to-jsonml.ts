@@ -85,9 +85,33 @@ function buildLeafNode(text: string, marks: TextMarks): JsonMlElement {
   return ["span", attrs, text];
 }
 
+function createEmptyTextSpan(): JsonMlElement {
+  return [
+    "span",
+    { "data-type": "text" },
+    ["span", { "data-type": "leaf" }, ""],
+  ];
+}
+
+function isTextSpanElement(element: JsonMlElement): boolean {
+  if (element[0] !== "span") {
+    return false;
+  }
+  const attrs = element[1];
+  return (
+    Boolean(attrs) &&
+    typeof attrs === "object" &&
+    !Array.isArray(attrs) &&
+    (attrs as Record<string, unknown>)["data-type"] === "text"
+  );
+}
+
 function tokensToJsonMlInlines(
   tokens: InlineToken[],
   buildContext?: AdocBuildContext,
+  generateUuid: () => string = buildContext?.generateUuid ??
+    (() => crypto.randomUUID()),
+  flankInlineElements = true,
 ): JsonMlElement[] {
   const result: JsonMlElement[] = [];
   let pendingLeaves: Array<{ text: string; marks: TextMarks }> = [];
@@ -118,6 +142,16 @@ function tokensToJsonMlInlines(
     }
   };
 
+  const ensureLeadingTextSpan = (): void => {
+    if (!flankInlineElements) {
+      return;
+    }
+    const last = result[result.length - 1];
+    if (!last || !isTextSpanElement(last)) {
+      result.push(createEmptyTextSpan());
+    }
+  };
+
   for (const token of tokens) {
     if (token.kind === "leaf") {
       pendingLeaves.push({ text: token.text, marks: token.marks });
@@ -127,12 +161,22 @@ function tokensToJsonMlInlines(
     flushLeaves();
 
     if (token.kind === "inlineCode") {
-      result.push(["inlineCode", {}, token.code]);
+      ensureLeadingTextSpan();
+      result.push([
+        "inlineCode",
+        { uuid: generateUuid() },
+        [
+          "span",
+          { "data-type": "text" },
+          ["span", { "data-type": "leaf" }, token.code],
+        ],
+      ]);
       continue;
     }
 
     if (token.kind === "formula") {
       if (buildContext) {
+        ensureLeadingTextSpan();
         result.push(createFormulaTagNode(token.formula, buildContext));
       } else {
         pendingLeaves.push({ text: `$${token.formula}$`, marks: {} });
@@ -141,38 +185,52 @@ function tokensToJsonMlInlines(
     }
 
     if (token.kind === "link") {
+      ensureLeadingTextSpan();
       const labelTokens = tokenizeInline(
         token.label,
         token.marks,
         Boolean(buildContext),
       );
-      const isPlainLabel =
-        labelTokens.length === 1 &&
-        labelTokens[0]?.kind === "leaf" &&
-        !hasAnyMark(labelTokens[0].marks);
-      if (isPlainLabel && labelTokens[0]?.kind === "leaf") {
-        result.push(["a", { href: token.href }, labelTokens[0].text]);
-      } else if (labelTokens.length === 0) {
-        result.push(["a", { href: token.href }, token.href]);
-      } else {
-        result.push([
-          "a",
-          { href: token.href },
-          ...tokensToJsonMlInlines(labelTokens, buildContext),
-        ]);
-      }
+      const linkChildren: JsonMlElement[] =
+        labelTokens.length === 0
+          ? [
+              [
+                "span",
+                { "data-type": "text" },
+                ["span", { "data-type": "leaf" }, token.href],
+              ],
+            ]
+          : tokensToJsonMlInlines(
+              labelTokens,
+              buildContext,
+              generateUuid,
+              false,
+            );
+      result.push([
+        "a",
+        { href: token.href, uuid: generateUuid() },
+        ...linkChildren,
+      ]);
       continue;
     }
 
     if (token.kind === "br") {
-      result.push(["br", {}]);
+      ensureLeadingTextSpan();
+      result.push([
+        "br",
+        { type: "textWrapping" },
+        createEmptyTextSpan(),
+      ]);
     }
   }
 
   flushLeaves();
 
   if (result.length === 0) {
-    return [["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]];
+    return [createEmptyTextSpan()];
+  }
+  if (flankInlineElements && !isTextSpanElement(result[result.length - 1]!)) {
+    result.push(createEmptyTextSpan());
   }
   return result;
 }
@@ -491,7 +549,11 @@ export function parseMarkdownInlines(
     }
     allTokens.push(...tokenizeInline(lines[idx] ?? "", defaultMarks, enableFormula));
   }
-  return tokensToJsonMlInlines(allTokens, buildContext);
+  const generateUuid =
+    buildContext?.generateUuid ??
+    options.generateUuid ??
+    (() => crypto.randomUUID());
+  return tokensToJsonMlInlines(allTokens, buildContext, generateUuid, true);
 }
 
 function computeIndentLevel(rawIndent: string): number {

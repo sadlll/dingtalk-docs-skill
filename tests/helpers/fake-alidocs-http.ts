@@ -67,6 +67,8 @@ export interface FakeDocumentConfig {
     | { kind: "ok" }
     | { kind: "unauthorized"; status?: 401 | 403 }
     | { kind: "error"; status: number; body: string };
+  /** 可选钩子：在 GET /api/collab/v2/getDeltasWithVersion 返回响应后触发（用于模拟服务端延迟快照压缩） */
+  onCollabDeltasRead?: () => void;
   collabDeltasBehavior?:
     | { kind: "ok" }
     | { kind: "unauthorized"; status?: 401 | 403 }
@@ -462,6 +464,7 @@ export async function startFakeAlidocsHttpServer(
           },
         }),
       );
+      doc.onCollabDeltasRead?.();
       return;
     }
 

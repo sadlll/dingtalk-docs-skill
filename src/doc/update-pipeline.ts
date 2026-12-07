@@ -167,6 +167,10 @@ export interface ExecuteDocumentUpdateOptions {
   wsTimeoutMs?: number;
   WebSocketImpl?: typeof WebSocket;
   generateUuid?: () => string;
+  /** 写后回读若仍存在未压缩增量（appliedDeltaCount > 0），短暂等待服务端快照压缩的间隔毫秒数（默认 500ms） */
+  readBackSettleMs?: number;
+  /** 写后等待服务端快照压缩的最大复读次数（默认 2 次；若首次已压缩则 0 次额外等待） */
+  readBackMaxSettleRetries?: number;
 }
 
 export interface ExecuteDocumentUpdateResult {
@@ -194,6 +198,8 @@ export async function executeDocumentUpdate(
     wsTimeoutMs,
     WebSocketImpl,
     generateUuid,
+    readBackSettleMs = 500,
+    readBackMaxSettleRetries = 2,
   } = options;
 
   // 0. 若显式传入自定义 modeRegistry，先校验模式处理器是否存在（尽早暴露无效 --mode）
@@ -316,12 +322,28 @@ export async function executeDocumentUpdate(
     WebSocketImpl,
   });
 
-  // 8. 写后自动纯 HTTP 回读校验
-  const readBack = await readDocumentNode({
+  // 8. 写后自动纯 HTTP 回读校验（若首次回读仍处于未压缩增量态，短暂等待并复读以命中服务端快照压缩结果）
+  let readBack = await readDocumentNode({
     nodeId,
     httpClient,
     registry: adapterRegistry,
   });
+
+  if (readBack.appliedDeltaCount > 0 && readBackMaxSettleRetries > 0) {
+    for (let retry = 0; retry < readBackMaxSettleRetries; retry += 1) {
+      if (readBackSettleMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, readBackSettleMs));
+      }
+      readBack = await readDocumentNode({
+        nodeId,
+        httpClient,
+        registry: adapterRegistry,
+      });
+      if (readBack.appliedDeltaCount === 0) {
+        break;
+      }
+    }
+  }
 
   const verificationReasons: string[] = [];
   if (readBack.revision <= current.revision) {
@@ -351,6 +373,9 @@ export async function executeDocumentUpdate(
         baseRevision: current.revision,
         ackVersion: wsResult.ackVersion,
         readBackRevision: readBack.revision,
+        readBackBaseVersion: readBack.baseVersion,
+        readBackAppliedDeltaCount: readBack.appliedDeltaCount,
+        snapshotCompacted: readBack.appliedDeltaCount === 0,
         checkedBlockIds: modeVerification.checkedBlockIds,
         matchedBlockCount: modeVerification.matchedBlockCount,
         reasons: verificationReasons,
@@ -373,6 +398,9 @@ export async function executeDocumentUpdate(
       verified: true,
       verification: {
         readBackRevision: readBack.revision,
+        readBackBaseVersion: readBack.baseVersion,
+        readBackAppliedDeltaCount: readBack.appliedDeltaCount,
+        snapshotCompacted: readBack.appliedDeltaCount === 0,
         readBackTransport: "http",
         checkedBlockIds: modeVerification.checkedBlockIds,
         matchedBlockCount: modeVerification.matchedBlockCount,
