@@ -4,7 +4,7 @@
 
 在企业未开放钉钉开放平台应用授权（无法使用官方 `dws` CLI 与服务端 OpenAPI）的场景下，本项目通过用户本机钉钉网页版扫码产生的**网页会话（Web Session）**，以**纯 HTTP 读取 + Node.js 原生 WebSocket 增量写入**完成单篇文字文档的亚秒级原地更新，并内置乐观锁、保留块防误覆盖与写后回读校验等安全护栏。
 
-> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）与 [`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）。
+> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）、[`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）与 [`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)（受控写入视觉/媒体块与纯协议底线）。
 
 ---
 
@@ -16,6 +16,7 @@
   - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）和整篇覆写（`overwrite`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
+- **两类视觉/媒体块受控写入（`ADR-0005`）**：在统一 `dtdoc doc update` 安全管线下支持**本地 PNG 内联图片（`/tp`）**（纯 HTTP 两步 STS + Aliyun OSS V1 上传）与**声明式内嵌白板（`/bb`）**（`swimlane` 泳道图与 `flow` 流程图自动布局、磁吸箭头及只读摘要提取）；写入后仍按**保留块（Opaque Block）**受防误删保护。
 - **明确的产品边界（`ADR-0002`）**：
   - 仅支持通过已知 URL（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）或 `nodeId` 操作单篇**已有**文字文档（`adoc`）。
   - 不包含知识库空间枚举、目录树浏览/新建/移动/删除、协作者权限与分享管理，也不包含电子表格（`axls`）、多维表（`able`）、脑图（`amind`）、白板（`adraw`）等非 `adoc` 内容类型（已通过**内容适配器（Content Adapter）**预留后续扩展边界）。
@@ -290,13 +291,96 @@ dtdoc doc update "<nodeId>" \
 
 ---
 
+## 受控写入视觉与媒体块：本地 PNG（`/tp`）与内嵌白板（`/bb`）（`ADR-0005`）
+
+遵循 [`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)，`dtdoc` 通过统一的 `dtdoc doc update`（`insert` / `append` / `replace`，可与标题、段落及上述四类无损富文本块在同一次更新中原子混合提交）支持以下两类高频视觉块。由于图片与可协作拖拽编辑的白板均无法与标准 Markdown 100% 双向无损往返，它们在写入后**继续归类为受保护的保留块（Opaque Block）**：
+
+- 以它们作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**；
+- 后续 `replace` / `delete` 命中它们会返回 `OPAQUE_BLOCK_PROTECTED`（退出码 `4`），`overwrite` 命中含它们的文档会返回 `UNSUPPORTED_OVERWRITE_RISK`（退出码 `4`），须展示受影响保留块并经用户确认后传 `--force --yes` 才放行。
+
+### 1. 本地 PNG 内联图片（`/tp`）
+
+在 Markdown 中以**独立段落**书写标准图片语法 `![alt](./path.png)`（支持 `<path with spaces>` 包裹含空格路径与可选标题）：
+
+```bash
+# 示例文件 ./docs/update-with-png.md（相对路径相对该 Markdown 文件所在目录解析）：
+#   ## 系统架构
+#
+#   ![系统架构总览](./assets/architecture.png)
+#
+#   ![带空格路径示例](<./assets/data flow.png> "数据流")
+
+# 1. --dry-run 仅执行本地文件预检并输出文件名、像素宽高与体积预览（零 STS 申请、零 OSS 上传、零 WS）
+dtdoc doc update "<nodeId>" --mode insert --block-id "<headingBlockId>" --position after \
+  --revision 17 --content-file ./docs/update-with-png.md --dry-run
+
+# 2. 确认后带 --yes 执行：按顺序完成纯 HTTP 两步上传（sts_access_info + Aliyun OSS V1 签名 PUT 回调）并原子落盘
+dtdoc doc update "<nodeId>" --mode insert --block-id "<headingBlockId>" --position after \
+  --revision 17 --content-file ./docs/update-with-png.md --yes
+```
+
+**限制边界与写后校验**：
+
+- **路径解析规则**：通过 `--content-file <path>` 传入时，相对路径相对该 Markdown 文件所在目录解析；通过 `--content` 或 `stdin` 传入时，相对进程当前工作目录（`cwd`）解析。
+- **写前 Fail-Fast 预检**：仅接受本机已存在的非空 PNG 文件，校验前 8 字节 PNG 魔数、`IHDR` 像素宽高与体积上限（默认 **20 MiB**）；**禁止远程 `http://` / `https://` / `data:` URL**、非 PNG 格式及图文同段混排，违背时在任何网络请求前直接返回 `INVALID_ARGUMENT`。
+- **防泄漏与写后回读校验**：上传全程自动脱敏网页会话 Cookie、`doc_atoken`、STS 临时凭据与 OSS 上传 URL；WS 提交后等待服务端快照压缩并纯 HTTP 回读核验每个图片块的 `src` 与 `extraData.resourceId` 已真实落盘（`snapshotCompacted: true`），失配时返回 `WRITE_VERIFICATION_FAILED` 且绝不自动重传。
+
+### 2. 内嵌白板泳道图与流程图（`/bb`）
+
+在 Markdown 顶层使用 `` ```dingtalk-whiteboard ``（或别名 `` ```whiteboard ``）围栏块输入面向业务语义的高层声明式 JSON（**零手算像素坐标**），由 `dtdoc` 确定性自动布局并原子提交 `card[application/x-alidocs-plugin-draw]` 及同包 `init_we_plugin` 载荷：
+
+````bash
+# 示例：在指定标题下方插入跨角色泳道图（layout: "swimlane"）
+cat <<'EOF' | dtdoc doc update "<nodeId>" --mode insert --block-id "<sectionBlockId>" --position after --revision 18 --dry-run
+```dingtalk-whiteboard
+{
+  "schemaVersion": "1.0",
+  "layout": "swimlane",
+  "title": "迭代研发与发布泳道图",
+  "height": 640,
+  "lanes": [
+    { "id": "pm", "title": "产品", "color": "#1677FF" },
+    { "id": "dev", "title": "开发", "color": "#00B42A" },
+    { "id": "qa", "title": "测试", "color": "#FF7D00" }
+  ],
+  "stages": [
+    { "id": "design", "title": "需求设计" },
+    { "id": "delivery", "title": "研发交付" }
+  ],
+  "nodes": [
+    { "id": "prd", "label": "输出 PRD", "laneId": "pm", "stageId": "design", "kind": "start" },
+    { "id": "code", "label": "编码自测", "laneId": "dev", "stageId": "delivery", "kind": "action" },
+    { "id": "qa_check", "label": "回归验收", "laneId": "qa", "stageId": "delivery", "kind": "decision" },
+    { "id": "ship", "label": "灰度发布", "laneId": "pm", "stageId": "delivery", "kind": "end" }
+  ],
+  "edges": [
+    { "from": "prd", "to": "code", "label": "评审通过" },
+    { "from": "code", "to": "qa_check", "label": "提测" },
+    { "from": "qa_check", "to": "ship", "label": "通过" }
+  ]
+}
+```
+EOF
+````
+
+- **两种自动布局**：
+  - `layout: "swimlane"`（默认）：必填非空 `lanes`（顶部角色列，支持可选 `#RRGGBB` 主题色）与 `stages`（左侧阶段行），自动生成底层泳道 `frame` 与顶部常驻可见列头标题条，同格多节点自动纵向无重叠排布。
+  - `layout: "flow"`（也可用 `` ```whiteboard `` 围栏别名）：无需 `lanes` / `stages`，按有向图拓扑分层自动从左至右排布 `start` / `action` / `decision` / `end` 节点。
+- **严格校验与预览**：可选 `title` 与 `height`（`300..1200`，默认 `600`）；对非法 JSON、未知字段、空 `nodes`、重复 ID、悬空 `laneId`/`stageId`/`from`/`to` 引用或自环在写前直接返回 `INVALID_ARGUMENT`。`--dry-run` 零 WS 建连，并在 `addedBlocks[].whiteboard` 返回布局模式、泳道、阶段、节点数与连线数摘要。
+- **只读摘要与写后回读校验**：
+  - `dtdoc doc read --with-ids` / `--format json` 会将 `application/x-alidocs-plugin-draw` 卡片规范化为 `opaqueSubtype: "whiteboard"`，并自动从画布图元提取标题与节点文案生成可读 `opaqueSummary`（截断至约 100 字符）。
+  - 正式 `--yes` 提交后自动执行写后纯 HTTP 回读校验（含等待服务端快照压缩 `snapshotCompacted`），同时核验卡片位置、插件 `part` 类型（`application/x-alidocs-plugin-draw`）、全部预期节点文本、连接线锚点绑定及 `ArrowMarker` 箭头均完整落盘。
+- **能力边界**：高亮块内不可嵌套白板；不支持画布内节点级局部增量编辑子命令（修订请先读回并经确认后整块 `replace` 或 `delete`）；内嵌脑图（`/nt`）、路线图（`/lxt`）与 Draw.io 画布型流程图（`/lct`）暂不在本期写入范围内。
+
+---
+
 ## 内置安全护栏
 
 1. **修订版本校验（`--revision`）**：CLI 在规划前比对传入的修订版本与最新 HTTP 读取结果。`--force` 会跳过这一步，WebSocket 仍基于本次读取的 `contextVersion` 检测提交期间的并发冲突。使用 `--force` 前应重新读取并核对目标和修订版本。
 2. **保留块护栏**：`replace` 或 `delete` 会移除保留块时，实际提交默认返回 `OPAQUE_BLOCK_PROTECTED`。`overwrite` 保留原错误码 `UNSUPPORTED_OVERWRITE_RISK`。两类错误的 `details.affectedOpaqueBlocks` 均提供受影响的块 ID、类型及可用的子类型与摘要。确认移除后需带 `--force --yes`。
-3. **预览与确认（`--dry-run` / `--yes`）**：`--dry-run` 走纯 HTTP，零 WebSocket 建连、零写入。它会执行修订版本和目标校验，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划，即使该计划须用 `--force` 才能提交。正式提交通过写前检查后仍须带 `--yes`。
-4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增及新增、移除、插件内容和非目标块的完整性，具体检查随模式而定。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
-5. **全局凭据脱敏**：`stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor`，保护 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 与 WS `token` 等凭据。
+3. **预览与确认（`--dry-run` / `--yes`）**：`--dry-run` 走纯 HTTP，零 STS/OSS 上传、零 WebSocket 建连、零写入。它会执行修订版本、本地 PNG 与白板规格及目标校验，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划，即使该计划须用 `--force` 才能提交。正式提交通过写前检查后仍须带 `--yes`。
+4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增、服务端快照压缩状态（`verification.snapshotCompacted`）以及新增块（含 PNG `src`/`resourceId` 与白板插件 `part` 节点/连线）、移除块、插件内容和非目标块的完整性。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
+5. **全局凭据脱敏**：`stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor`，保护 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken`、STS 临时凭据与 WS `token` 等凭据。
 
 ### 错误码与退出码
 
@@ -391,4 +475,4 @@ npm run smoke:live:write -- --allow-write
 - **Cursor**：
   - 将仓库目录链接或复制到 `~/.cursor/skills/dingtalk-docs-skill`（或当前工作区的 `.cursor/skills/dingtalk-docs-skill`），确保目录内包含 `SKILL.md`。
 
-挂载完成后，直接向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图，Agent 将自动遵循 `SKILL.md` 中的安全读写、四类富文本块语法与防魔改契约调用 `dtdoc`。
+挂载完成后，直接向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图，Agent 将自动遵循 `SKILL.md` 中的安全读写、四类无损富文本块、受控写入视觉块（本地 PNG `/tp` 与声明式内嵌白板 `/bb`）及防魔改契约调用 `dtdoc`。

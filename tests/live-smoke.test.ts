@@ -613,4 +613,58 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(liveSmokeSection).toContain("requiresForce");
     expect(liveSmokeSection).toContain("UNSUPPORTED_OVERWRITE_RISK");
   });
+
+  it("SKILL.md 与 README.md 同步覆盖本地 PNG（/tp）与声明式内嵌白板（/bb）契约、限制边界与保留块门禁 (#29)", () => {
+    const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+
+    // SKILL.md：本地 PNG 契约（独立段落、路径解析、--dry-run 零上传、禁止远程 URL、保留块门禁）
+    for (const token of [
+      "![",
+      ".png",
+      "--content-file",
+      "20 MiB",
+      "http://",
+      "https://",
+      "零上传",
+      "```dingtalk-whiteboard",
+      "```whiteboard",
+      "swimlane",
+      "flow",
+      'opaqueSubtype: "whiteboard"',
+      "opaqueSummary",
+      "OPAQUE_BLOCK_PROTECTED",
+      "UNSUPPORTED_OVERWRITE_RISK",
+      "ADR-0005",
+    ]) {
+      expect(skillContent, `SKILL.md 缺少关键契约项: ${token}`).toContain(token);
+    }
+    // SKILL.md 不再把图片或内嵌白板笼统归为“不支持写入”
+    expect(skillContent).not.toContain("评论/图片与附件上传");
+    expect(skillContent).not.toContain("尚未支持的块类型（如图片、画布型流程图 `/lct`、复杂合并/着色表格、白板、脑图等）");
+
+    // README.md：引用 ADR-0005，覆盖本地 PNG 与声明式白板完整示例、限制边界、写后回读校验与保留块保护
+    for (const token of [
+      "ADR-0005",
+      "0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md",
+      "![",
+      ".png",
+      "20 MiB",
+      "resourceId",
+      "sts_access_info",
+      "```dingtalk-whiteboard",
+      "```whiteboard",
+      "swimlane",
+      "flow",
+      "application/x-alidocs-plugin-draw",
+      "ArrowMarker",
+      "opaqueSubtype",
+      "opaqueSummary",
+      "snapshotCompacted",
+      "OPAQUE_BLOCK_PROTECTED",
+      "UNSUPPORTED_OVERWRITE_RISK",
+    ]) {
+      expect(readmeContent, `README.md 缺少关键说明项: ${token}`).toContain(token);
+    }
+  });
 });
