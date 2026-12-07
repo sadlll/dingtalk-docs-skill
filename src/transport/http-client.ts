@@ -27,6 +27,12 @@ export interface HttpRequestOptions {
   includeXsrf?: boolean;
 }
 
+export interface RawHttpRequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer | Uint8Array;
+}
+
 export interface AuthProbeResult {
   authenticated: true;
   httpStatus: number;
@@ -73,6 +79,48 @@ export class DingTalkHttpClient {
       throw new CliError(
         "PROTOCOL_ERROR",
         `请求钉钉远端服务失败：${reason}`,
+        {
+          target: this.redactor.sanitizeUrlForDisplay(url),
+        },
+      );
+    }
+  }
+
+  /**
+   * 发起不附带钉钉网页会话 Cookie / XSRF 头的原始 HTTP 请求（用于 Aliyun OSS 二进制直传等外部端点），
+   * 保持统一 fetchImpl 注入与 SecretRedactor 错误脱敏。
+   */
+  public async requestRaw(
+    url: string,
+    options: RawHttpRequestOptions = {},
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      "user-agent": CHROME_USER_AGENT,
+      ...(options.headers ?? {}),
+    };
+    const body =
+      options.body instanceof Uint8Array
+        ? new Uint8Array(
+            options.body.buffer,
+            options.body.byteOffset,
+            options.body.byteLength,
+          )
+        : options.body;
+
+    try {
+      return await this.fetchImpl(url, {
+        method: options.method ?? "GET",
+        headers,
+        body,
+        redirect: "manual",
+      });
+    } catch (err) {
+      const reason = this.redactor.redactString(
+        err instanceof Error ? err.message : String(err),
+      );
+      throw new CliError(
+        "PROTOCOL_ERROR",
+        `请求远端媒体上传服务失败：${reason}`,
         {
           target: this.redactor.sanitizeUrlForDisplay(url),
         },

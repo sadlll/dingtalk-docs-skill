@@ -1,3 +1,4 @@
+import { preflightLocalImagesInMarkdown } from "../adapters/adoc/local-image.js";
 import type { ContentAdapterRegistry } from "../adapters/registry.js";
 import type { NormalizedBlock } from "../adapters/types.js";
 import { CliError, type TransportKind } from "../cli/errors.js";
@@ -37,6 +38,16 @@ export function isUpdateMode(value: string): value is UpdateMode {
   return (VALID_UPDATE_MODES as readonly string[]).includes(value);
 }
 
+export interface ImageBlockPreviewMeta {
+  name: string;
+  width: number;
+  height: number;
+  size: number;
+  alt?: string;
+  resourceId?: string;
+  src?: string;
+}
+
 export interface BlockPreview {
   index?: number;
   blockId: string;
@@ -46,6 +57,7 @@ export interface BlockPreview {
   opaqueSummary?: string;
   text: string;
   markdown: string;
+  image?: ImageBlockPreviewMeta;
   whiteboard?: Record<string, unknown>;
 }
 
@@ -70,6 +82,11 @@ export interface UpdateVerificationResult {
   reasons: string[];
 }
 
+export interface UpdatePrepareBeforeWriteContext {
+  httpClient: DingTalkHttpClient;
+  current: ReadDocumentNodeResult;
+}
+
 export interface UpdatePlan {
   mode: UpdateMode;
   operations: CollabOperationEnvelope[];
@@ -79,6 +96,10 @@ export interface UpdatePlan {
   riskSummary: UpdateRiskSummary;
   /** 模式级写前阻断错误（例如 overwrite 在未传 --force 时命中保留块），允许 --dry-run 先预览风险，真正提交时阻断 */
   preWriteError?: CliError;
+  /** 全部写前门禁（revision / --dry-run / preWriteError / --yes）通过后、WS 提交前的异步准备钩子（如本地 PNG 纯 HTTP 上传） */
+  prepareBeforeWrite?: (
+    context: UpdatePrepareBeforeWriteContext,
+  ) => Promise<void>;
   /** 写后纯 HTTP 回读校验钩子 */
   verifyReadBack(
     readBack: ReadDocumentNodeResult,
@@ -92,6 +113,7 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
   nodeId: string;
   current: ReadDocumentNodeResult;
   markdownContent: string;
+  contentBaseDir?: string;
   dryRun: boolean;
   force: boolean;
   position?: InsertPosition;
@@ -162,6 +184,7 @@ export interface ExecuteDocumentUpdateOptions extends BlockLocatorOptions {
   nodeId: string;
   mode: UpdateMode;
   markdownContent: string;
+  contentBaseDir?: string;
   expectedRevision?: number;
   dryRun: boolean;
   yes: boolean;
@@ -193,6 +216,7 @@ export async function executeDocumentUpdate(
     nodeId,
     mode,
     markdownContent,
+    contentBaseDir,
     expectedRevision,
     dryRun,
     yes,
@@ -216,6 +240,11 @@ export async function executeDocumentUpdate(
   // 0. 若显式传入自定义 modeRegistry，先校验模式处理器是否存在（尽早暴露无效 --mode）
   if (modeRegistry) {
     modeRegistry.getOrThrow(mode);
+  }
+
+  // 0.5 在发起任何网络请求前同步 Fail-Fast 预检本地 PNG 引用（远程 URL、图文混排、非法文件头/体积等）
+  if (mode !== "delete") {
+    preflightLocalImagesInMarkdown(markdownContent, { contentBaseDir });
   }
 
   // 1. 纯 HTTP 读取最新文档节点与权威修订版本（Revision），并解析对应内容适配器
@@ -248,6 +277,7 @@ export async function executeDocumentUpdate(
     nodeId,
     current,
     markdownContent,
+    contentBaseDir,
     dryRun,
     force,
     blockId,
@@ -329,6 +359,11 @@ export async function executeDocumentUpdate(
         riskSummary: plan.riskSummary,
       },
     );
+  }
+
+  // 6.5 门禁全部通过后执行写前异步准备（例如串行纯 HTTP 上传本地 PNG 并回填真实媒体字段）
+  if (plan.prepareBeforeWrite) {
+    await plan.prepareBeforeWrite({ httpClient, current });
   }
 
   // 7. 原生 WebSocket 提交增量操作序列

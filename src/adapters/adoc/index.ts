@@ -40,6 +40,16 @@ export {
   type NormalizeAdocOptions,
 } from "./normalize.js";
 export {
+  DEFAULT_MAX_LOCAL_PNG_BYTES,
+  applyUploadedImageResult,
+  inspectLocalPngFile,
+  preflightLocalImagesInMarkdown,
+  verifyUploadedImagesInReadBack,
+  type InspectedLocalPng,
+  type ParsedMarkdownImage,
+  type PendingLocalImage,
+} from "./local-image.js";
+export {
   WHITEBOARD_FENCE_LANGUAGES,
   createWhiteboardCardNode,
   extractWhiteboardSummaryLabels,

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -15,7 +16,41 @@ export interface CapturedRequest {
   url: string;
   headers: http.IncomingHttpHeaders;
   body?: string;
+  rawBody?: Buffer;
 }
+
+export interface CapturedOssUpload {
+  bucketName: string;
+  objectKey: string;
+  contentType: string;
+  authorization: string;
+  ossDate: string;
+  securityToken: string;
+  callbackRaw: string;
+  callbackVars: Record<string, unknown>;
+  body: Buffer;
+  resourceId: string;
+  resourceUrl: string;
+  headers: http.IncomingHttpHeaders;
+}
+
+export type FakeStsBehavior =
+  | {
+      kind: "ok";
+      accessKeyId?: string;
+      accessKeySecret?: string;
+      securityToken?: string;
+      bucketName?: string;
+      uploadPathPrefix?: string;
+      callback?: Record<string, unknown> | string;
+    }
+  | { kind: "unauthorized"; status?: 401 | 403 }
+  | { kind: "error"; status: number; body: string };
+
+export type FakeOssUploadBehavior =
+  | { kind: "ok" }
+  | { kind: "error"; status: number; body: string }
+  | { kind: "echo_error"; status?: number };
 
 export type LoginStatusBehavior =
   | { kind: "valid" }
@@ -79,10 +114,14 @@ export interface FakeAlidocsHttpServer {
   baseUrl: string;
   server: http.Server;
   requests: CapturedRequest[];
+  ossUploads: CapturedOssUpload[];
   setLoginStatusBehavior(behavior: LoginStatusBehavior): void;
+  setStsBehavior(behavior: FakeStsBehavior): void;
+  setOssUploadBehavior(behavior: FakeOssUploadBehavior): void;
   setDocument(doc: FakeDocumentConfig): void;
   getDocument(nodeId: string): FakeDocumentConfig | undefined;
   clearRequests(): void;
+  clearOssUploads(): void;
   close(): Promise<void>;
 }
 
@@ -114,22 +153,72 @@ export function buildAdocPackage(
   };
 }
 
-function readRequestBody(req: http.IncomingMessage): Promise<string> {
+const PNG_MAGIC_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function readRequestBodyBuffer(req: http.IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+}
+
+function computeExpectedOssV1Signature(
+  method: string,
+  headers: http.IncomingHttpHeaders,
+  canonicalResource: string,
+  accessKeySecret: string,
+): string {
+  const contentMd5 = typeof headers["content-md5"] === "string" ? headers["content-md5"] : "";
+  const contentType = typeof headers["content-type"] === "string" ? headers["content-type"] : "";
+  const dateHeader =
+    (typeof headers["x-oss-date"] === "string" ? headers["x-oss-date"] : "") ||
+    (typeof headers.date === "string" ? headers.date : "");
+  const canonicalOssHeaders = Object.entries(headers)
+    .filter(([key]) => key.toLowerCase().startsWith("x-oss-"))
+    .map(([key, value]) => [
+      key.toLowerCase(),
+      Array.isArray(value) ? value.join(",") : String(value ?? "").trim(),
+    ] as const)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}:${value}\n`)
+    .join("");
+  const stringToSign = [
+    method.toUpperCase(),
+    contentMd5,
+    contentType,
+    dateHeader,
+    `${canonicalOssHeaders}${canonicalResource}`,
+  ].join("\n");
+  return crypto
+    .createHmac("sha1", accessKeySecret)
+    .update(stringToSign, "utf8")
+    .digest("base64");
 }
 
 export async function startFakeAlidocsHttpServer(
   initialBehavior: LoginStatusBehavior = { kind: "valid" },
 ): Promise<FakeAlidocsHttpServer> {
   let behavior = initialBehavior;
+  let stsBehavior: FakeStsBehavior = { kind: "ok" };
+  let ossUploadBehavior: FakeOssUploadBehavior = { kind: "ok" };
+  let uploadSeq = 0;
+  let serverBaseUrl = "";
   const requests: CapturedRequest[] = [];
+  const ossUploads: CapturedOssUpload[] = [];
+  const issuedStsSessions = new Map<
+    string,
+    {
+      accessKeyId: string;
+      accessKeySecret: string;
+      securityToken: string;
+      bucketName: string;
+      uploadPathPrefix: string;
+    }
+  >();
   const documentsByNodeId = new Map<string, FakeDocumentConfig>();
   const documentsByDentryKey = new Map<string, FakeDocumentConfig>();
   const documentsByDocKey = new Map<string, FakeDocumentConfig>();
@@ -157,16 +246,18 @@ export async function startFakeAlidocsHttpServer(
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
     const rawUrl = req.url ?? "/";
-    const body =
+    const rawBody =
       method === "POST" || method === "PUT" || method === "PATCH"
-        ? await readRequestBody(req)
+        ? await readRequestBodyBuffer(req)
         : undefined;
+    const body = rawBody !== undefined ? rawBody.toString("utf8") : undefined;
 
     requests.push({
       method,
       url: rawUrl,
       headers: req.headers,
       ...(body !== undefined ? { body } : {}),
+      ...(rawBody !== undefined ? { rawBody } : {}),
     });
 
     const parsedUrl = new URL(rawUrl, "http://127.0.0.1");
@@ -468,6 +559,239 @@ export async function startFakeAlidocsHttpServer(
       return;
     }
 
+    // 5. 本地 PNG STS 凭据签发：GET /core/api/resources/1/sts_access_info
+    if (
+      method === "GET" &&
+      parsedUrl.pathname === "/core/api/resources/1/sts_access_info"
+    ) {
+      if (stsBehavior.kind === "unauthorized") {
+        const status = stsBehavior.status ?? 401;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status,
+            isSuccess: false,
+            message: "sts unauthorized",
+          }),
+        );
+        return;
+      }
+      if (stsBehavior.kind === "error") {
+        res.writeHead(stsBehavior.status, { "content-type": "text/plain" });
+        res.end(stsBehavior.body);
+        return;
+      }
+
+      const docKeyHeader = String(req.headers["a-doc-key"] ?? "");
+      const aTokenHeader = String(req.headers["a-token"] ?? "");
+      if (!docKeyHeader || !documentsByDocKey.has(docKeyHeader)) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: 404, isSuccess: false, message: "unknown a-doc-key" }));
+        return;
+      }
+      if (!aTokenHeader) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: 401, isSuccess: false, message: "missing a-token" }));
+        return;
+      }
+
+      const accessKeyId = stsBehavior.accessKeyId ?? "STS.FAKE_ACCESS_KEY_ID_27";
+      const accessKeySecret = stsBehavior.accessKeySecret ?? "FAKE_STS_SECRET_KEY_27_ABCDEF";
+      const securityToken = stsBehavior.securityToken ?? "FAKE_STS_SECURITY_TOKEN_27_XYZ";
+      const bucketName = stsBehavior.bucketName ?? "fake-alidocs-bucket";
+      const uploadPathPrefix = stsBehavior.uploadPathPrefix ?? "res/img/";
+      const callback =
+        stsBehavior.callback ?? {
+          callbackUrl: "https://alidocs.example.invalid/core/api/resources/oss/callback",
+          callbackBody: "resource_type=${x:resource_type}&res_name=${x:res_name}",
+        };
+
+      issuedStsSessions.set(accessKeyId, {
+        accessKeyId,
+        accessKeySecret,
+        securityToken,
+        bucketName,
+        uploadPathPrefix,
+      });
+
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: 200,
+          isSuccess: true,
+          data: {
+            accessKeyId,
+            accessKeySecret,
+            securityToken,
+            callback: typeof callback === "string" ? callback : JSON.stringify(callback),
+            resTypeToOssInfoMap: {
+              "0": {
+                bucketName,
+                endpoint: `${serverBaseUrl}/oss-upload`,
+                uploadPathPrefix,
+              },
+            },
+          },
+        }),
+      );
+      return;
+    }
+
+    // 6. 本地 OSS V1 签名直传与钉钉回调仿真：PUT /oss-upload/<bucketName>/<objectKey>
+    if (method === "PUT" && parsedUrl.pathname.startsWith("/oss-upload/")) {
+      if (ossUploadBehavior.kind === "error") {
+        res.writeHead(ossUploadBehavior.status, { "content-type": "text/plain" });
+        res.end(ossUploadBehavior.body);
+        return;
+      }
+      if (ossUploadBehavior.kind === "echo_error") {
+        const status = ossUploadBehavior.status ?? 500;
+        const actualUploadUrl = `${serverBaseUrl}${rawUrl}`;
+        res.writeHead(status, { "content-type": "text/plain" });
+        res.end(
+          `upload rejected at ${actualUploadUrl} token ${String(req.headers["x-oss-security-token"] ?? "")} cb ${String(req.headers["x-oss-callback-var"] ?? "")} auth ${String(req.headers.authorization ?? "")}`,
+        );
+        return;
+      }
+
+      const relPath = parsedUrl.pathname.slice("/oss-upload/".length);
+      const slashIdx = relPath.indexOf("/");
+      if (slashIdx <= 0) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidBucketName", message: "invalid upload path" }));
+        return;
+      }
+      const bucketName = relPath.slice(0, slashIdx);
+      const objectKey = relPath.slice(slashIdx + 1);
+      const authHeader = String(req.headers.authorization ?? "");
+      const authMatch = /^OSS\s+([^:]+):(.+)$/.exec(authHeader);
+      if (!authMatch?.[1] || !authMatch[2]) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "AccessDenied", message: "missing OSS V1 authorization header" }));
+        return;
+      }
+
+      const accessKeyId = authMatch[1];
+      const providedSignature = authMatch[2];
+      const sts = issuedStsSessions.get(accessKeyId);
+      if (!sts || sts.bucketName !== bucketName) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidAccessKeyId", message: "unknown STS accessKeyId or bucket" }));
+        return;
+      }
+
+      const securityToken = String(req.headers["x-oss-security-token"] ?? "");
+      if (securityToken !== sts.securityToken) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "SecurityTokenExpired", message: "mismatched x-oss-security-token" }));
+        return;
+      }
+
+      const ossDate = String(req.headers["x-oss-date"] ?? "");
+      if (!ossDate || Number.isNaN(Date.parse(ossDate))) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidDate", message: "missing or invalid x-oss-date" }));
+        return;
+      }
+
+      const contentType = String(req.headers["content-type"] ?? "");
+      if (contentType !== "image/png") {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidContentType", message: `expected image/png, got ${contentType}` }));
+        return;
+      }
+
+      const canonicalResource = `/${bucketName}/${objectKey}`;
+      const expectedSignature = computeExpectedOssV1Signature(
+        method,
+        req.headers,
+        canonicalResource,
+        sts.accessKeySecret,
+      );
+      if (providedSignature !== expectedSignature) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "SignatureDoesNotMatch", message: "OSS V1 HMAC-SHA1 signature mismatch" }));
+        return;
+      }
+
+      const callbackHeader = String(req.headers["x-oss-callback"] ?? "");
+      const callbackVarHeader = String(req.headers["x-oss-callback-var"] ?? "");
+      if (!callbackHeader || !callbackVarHeader) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidCallback", message: "missing x-oss-callback or x-oss-callback-var" }));
+        return;
+      }
+
+      let callbackRaw: string;
+      let callbackVars: Record<string, unknown>;
+      try {
+        callbackRaw = Buffer.from(callbackHeader, "base64").toString("utf8");
+        callbackVars = JSON.parse(
+          Buffer.from(callbackVarHeader, "base64").toString("utf8"),
+        ) as Record<string, unknown>;
+      } catch {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidCallback", message: "malformed base64 callback headers" }));
+        return;
+      }
+
+      if (
+        callbackVars["x:resource_type"] !== "12" ||
+        callbackVars["x:sub_resource_type"] !== "png" ||
+        typeof callbackVars["x:a_token"] !== "string" ||
+        !callbackVars["x:a_token"] ||
+        typeof callbackVars["x:doc_key"] !== "string" ||
+        !callbackVars["x:doc_key"] ||
+        typeof callbackVars["x:res_name"] !== "string" ||
+        !callbackVars["x:res_name"]
+      ) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidCallbackVar", message: "incomplete x-oss-callback-var fields" }));
+        return;
+      }
+
+      const pngBuffer = rawBody ?? Buffer.alloc(0);
+      if (
+        pngBuffer.length < PNG_MAGIC_BYTES.length ||
+        !pngBuffer.subarray(0, PNG_MAGIC_BYTES.length).equals(PNG_MAGIC_BYTES)
+      ) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "InvalidImage", message: "uploaded body is not a valid PNG" }));
+        return;
+      }
+
+      uploadSeq += 1;
+      const resourceId = `res_png_${String(uploadSeq).padStart(4, "0")}`;
+      const resourceUrl = `/core/api/resources/img/opaque_img_token_${String(uploadSeq).padStart(4, "0")}`;
+      ossUploads.push({
+        bucketName,
+        objectKey,
+        contentType,
+        authorization: authHeader,
+        ossDate,
+        securityToken,
+        callbackRaw,
+        callbackVars,
+        body: Buffer.from(pngBuffer),
+        resourceId,
+        resourceUrl,
+        headers: req.headers,
+      });
+
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: 200,
+          isSuccess: true,
+          data: {
+            resourceId,
+            resourceUrl,
+          },
+        }),
+      );
+      return;
+    }
+
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ status: 404, message: "not found" }));
   });
@@ -479,13 +803,21 @@ export async function startFakeAlidocsHttpServer(
 
   const address = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${address.port}`;
+  serverBaseUrl = baseUrl;
 
   return {
     baseUrl,
     server,
     requests,
+    ossUploads,
     setLoginStatusBehavior(next) {
       behavior = next;
+    },
+    setStsBehavior(next) {
+      stsBehavior = next;
+    },
+    setOssUploadBehavior(next) {
+      ossUploadBehavior = next;
     },
     setDocument(doc) {
       registerDocument(doc);
@@ -495,6 +827,9 @@ export async function startFakeAlidocsHttpServer(
     },
     clearRequests() {
       requests.length = 0;
+    },
+    clearOssUploads() {
+      ossUploads.length = 0;
     },
     close() {
       return new Promise<void>((resolve, reject) => {

@@ -6,16 +6,16 @@
 const REDACTED = "<REDACTED>";
 
 const SENSITIVE_KEY_PATTERN =
-  /^(?:cookie|cookies|cookieheader|set-cookie|xsrf|xsrf-token|xsrftoken|x-xsrf-token|csrf|csrf-token|csrftoken|csrf_token|x-csrf-token|accesstoken|access_token|token|a-token|atoken|authorization|proxy-authorization|secret|password|doc_atoken|dingtalk_cookie)$/i;
+  /^(?:cookie|cookies|cookieheader|set-cookie|xsrf|xsrf-token|xsrftoken|x-xsrf-token|csrf|csrf-token|csrftoken|csrf_token|x-csrf-token|accesstoken|access_token|token|a-token|atoken|x:a_token|authorization|proxy-authorization|secret|password|doc_atoken|dingtalk_cookie|accesskeyid|access_key_id|accesskeysecret|access_key_secret|securitytoken|security_token|x-oss-security-token|x-oss-callback|x-oss-callback-var|uploadurl|upload_url)$/i;
 
 const QUERY_TOKEN_PATTERN =
   /([?&](?:token|access_token|accessToken|cookie|xsrf|csrf|doc_atoken|auth|code|ticket)=)[^&\s"'<>]+/gi;
 
 const JSON_SECRET_VALUE_PATTERN =
-  /(\\?["'](?:doc_atoken|XSRF-TOKEN|x-xsrf-token|csrf_token|csrfToken|x-csrf-token|a-token|accessToken|access_token|cookie|set-cookie|authorization|DINGTALK_COOKIE)\\?["']\s*:\s*\\?["'])([^"'\\]+)(\\?["'])/gi;
+  /(\\?["'](?:doc_atoken|XSRF-TOKEN|x-xsrf-token|csrf_token|csrfToken|x-csrf-token|a-token|x:a_token|accessToken|access_token|accessKeyId|accessKeySecret|securityToken|x-oss-security-token|x-oss-callback|x-oss-callback-var|uploadUrl|cookie|set-cookie|authorization|DINGTALK_COOKIE)\\?["']\s*:\s*\\?["'])([^"'\\]+)(\\?["'])/gi;
 
 const HEADER_OR_ASSIGNMENT_PATTERN =
-  /\b(doc_atoken|XSRF-TOKEN|x-xsrf-token|csrf_token|csrfToken|x-csrf-token|a-token|accessToken|access_token|DINGTALK_COOKIE)\s*([:=])\s*([^\s;,"'{}<>]+)/gi;
+  /\b(doc_atoken|XSRF-TOKEN|x-xsrf-token|csrf_token|csrfToken|x-csrf-token|a-token|x:a_token|accessToken|access_token|accessKeyId|accessKeySecret|securityToken|x-oss-security-token|x-oss-callback|x-oss-callback-var|uploadUrl|DINGTALK_COOKIE)\s*([:=])\s*([^\s;,"'{}<>]+)/gi;
 
 const COOKIE_HEADER_LINE_PATTERN =
   /(\b(?:cookie|set-cookie|authorization)\s*:\s*)([^\r\n]+)/gi;

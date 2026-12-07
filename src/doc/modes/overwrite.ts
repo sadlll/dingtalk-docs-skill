@@ -35,10 +35,11 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
   mode: "overwrite",
 
   plan(context: UpdatePlanContext): UpdatePlan {
-    const { nodeId, current, markdownContent, force, generateUuid } = context;
+    const { nodeId, current, markdownContent, contentBaseDir, force, generateUuid } = context;
 
-    const { newNodes, pluginParts, addedBlocks } = parseNonEmptyAdocMarkdown({
+    const { newNodes, pluginParts, pendingImages, addedBlocks } = parseNonEmptyAdocMarkdown({
       markdownContent,
+      contentBaseDir,
       mainPartId: current.document.mainPartId,
       rawContentType: current.document.rawContentType,
       startIndex: 0,
@@ -121,6 +122,7 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
       mode: "overwrite",
       bodyOperations: [...deleteOps, ...insertOps],
       pluginParts,
+      pendingImages,
       targetBlocks: existingPreviews,
       removedBlocks: existingPreviews,
       addedBlocks,

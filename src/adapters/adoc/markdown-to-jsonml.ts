@@ -11,6 +11,13 @@ import {
 } from "./formula.js";
 import type { AdocBuildContext } from "./jsonml.js";
 import {
+  createInlineImageRejectedError,
+  createPendingImageParagraphNode,
+  parseMarkdownImageAt,
+  tryParseStandaloneMarkdownImage,
+  type PendingLocalImage,
+} from "./local-image.js";
+import {
   buildSimpleTableBlock,
   hasUnescapedPipe,
   isTableStartAt,
@@ -37,6 +44,7 @@ import {
 
 export interface MarkdownToAdocOptions {
   generateUuid?: () => string;
+  contentBaseDir?: string;
 }
 
 export interface ParseMarkdownInlinesOptions {
@@ -49,6 +57,7 @@ export interface ParseMarkdownInlinesOptions {
 export interface MarkdownToAdocResult {
   blocks: JsonMlElement[];
   pluginParts: PluginPartInit[];
+  pendingImages: PendingLocalImage[];
 }
 
 export interface TextMarks {
@@ -398,6 +407,13 @@ function tokenizeInline(
         });
         i = closeIdx + 1;
         continue;
+      }
+    }
+
+    // 3.5 行内图片语法 ![alt](path)（不允许图文混排，必须置于顶层独立段落）
+    if (ch === "!" && input[i + 1] === "[") {
+      if (parseMarkdownImageAt(input, i)) {
+        throw createInlineImageRejectedError();
       }
     }
 
@@ -877,6 +893,28 @@ function convertMarkdownBlocks(
       continue;
     }
 
+    // 8.5 独立本地 PNG 图片段落 ![alt](path)（仅顶层允许，不支持高亮块内或图文混排）
+    const standaloneImage = tryParseStandaloneMarkdownImage(line);
+    if (standaloneImage) {
+      if (inCallout) {
+        throw createInlineImageRejectedError();
+      }
+      const nextLine = i + 1 < lines.length ? (lines[i + 1] ?? "") : undefined;
+      if (
+        nextLine !== undefined &&
+        !isBlockBoundaryLine(nextLine, inCallout) &&
+        !isTableStartAt(lines, i + 1) &&
+        !tryParseBlockFormula(lines, i + 1) &&
+        !tryParseStandaloneMarkdownImage(nextLine)
+      ) {
+        throw createInlineImageRejectedError();
+      }
+      resetListContext();
+      blocks.push(createPendingImageParagraphNode(standaloneImage, buildContext));
+      i += 1;
+      continue;
+    }
+
     // 9. 普通段落（合并连续非边界行）
     resetListContext();
     const paraLines: string[] = [line];
@@ -911,9 +949,15 @@ export function markdownToAdoc(
   const buildContext: AdocBuildContext = {
     generateUuid: options.generateUuid ?? (() => crypto.randomUUID()),
     pluginParts: [],
+    contentBaseDir: options.contentBaseDir,
+    pendingImages: [],
   };
   const blocks = convertMarkdownBlocks(markdown, buildContext, false);
-  return { blocks, pluginParts: buildContext.pluginParts };
+  return {
+    blocks,
+    pluginParts: buildContext.pluginParts,
+    pendingImages: buildContext.pendingImages ?? [],
+  };
 }
 
 export function markdownToAdocBlocks(

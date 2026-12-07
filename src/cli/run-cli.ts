@@ -683,12 +683,18 @@ async function handleDocCommand(
       );
     }
 
+    const contentBaseDir =
+      parsedArgs.contentFile !== undefined
+        ? path.dirname(path.resolve(parsedArgs.contentFile))
+        : process.cwd();
+
     const { httpClient } = createAuthenticatedHttpClient(context);
 
     const result = await executeDocumentUpdate({
       nodeId: nodeRef.nodeId,
       mode: parsedArgs.mode,
       markdownContent,
+      contentBaseDir,
       expectedRevision: parsedArgs.revision,
       dryRun: parsedArgs.dryRun,
       yes: parsedArgs.yes,
