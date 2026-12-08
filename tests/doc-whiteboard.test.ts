@@ -54,10 +54,17 @@ interface ShapeBox {
 interface PolyLineShape {
   id: string;
   type: "polyLine";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
   from: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
   to: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
+  throughPoints: unknown[];
+  fromMarker: unknown;
   stroke?: string;
   toMarker?: unknown;
+  textOffset: { x: number; y: number };
   text?: ShapeBox["text"];
 }
 
@@ -287,7 +294,10 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
             version: number;
             type: string;
             main: string;
-            parts: Record<string, { id: string; type?: string; version?: string; data: Record<string, unknown> }>;
+            parts: Record<
+              string,
+              { id: string; type?: string; version?: string | number; data: Record<string, unknown> }
+            >;
           };
         };
       };
@@ -302,17 +312,30 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     expect(innerPkg.type).toBe("application/x-alidocs-package");
     expect(innerPkg.main).toBe("stage");
     for (const metaPart of EXPECTED_METADATA_PARTS) {
-      expect(innerPkg.parts[metaPart]).toEqual({ id: metaPart, data: {} });
+      expect(innerPkg.parts[metaPart]).toEqual({
+        id: metaPart,
+        type: "application/x-alidocs-metadata",
+        version: 1,
+        data: {},
+      });
     }
 
     const stagePart = innerPkg.parts.stage!;
     expect(stagePart.type).toBe("application/x-alidocs-draw");
-    expect(stagePart.version).toBe("2.0.0");
-    expect(stagePart.data.themes).toBeTruthy();
+    expect(stagePart.version).toBe(1);
+    expect(stagePart.data.version).toBe("2.0.0");
+    expect(Array.isArray(stagePart.data.themes)).toBe(true);
+    expect((stagePart.data.themes as Array<{ id: string }>)[0]?.id).toBe("default");
 
-    const pages = stagePart.data.pages as Array<{ id: string; type: string; shapes: Array<ShapeBox | PolyLineShape> }>;
+    const pages = stagePart.data.pages as Array<{
+      id: string;
+      type: string;
+      themeId?: string;
+      shapes: Array<ShapeBox | PolyLineShape>;
+    }>;
     expect(pages).toHaveLength(1);
     expect(pages[0]!.id).toBe("page");
+    expect(pages[0]!.themeId).toBe("default");
     const shapes = pages[0]!.shapes;
 
     // 1) 三列泳道 frame 容器 + 顶部常驻可见 DMLPreset(rect) 列头标题条
@@ -370,10 +393,25 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
       expect([0, 1, 2, 3]).toContain(line.to.index);
       expect(line.from.edgeRatio).toBe(0.5);
       expect(line.to.edgeRatio).toBe(0.5);
+      expect(typeof line.x).toBe("number");
+      expect(typeof line.y).toBe("number");
+      expect(typeof line.width).toBe("number");
+      expect(typeof line.height).toBe("number");
+      expect(line.throughPoints).toEqual([]);
+      expect(line.fromMarker).toBeNull();
+      expect(line.textOffset).toEqual({ x: 0, y: 0 });
       expect(typeof line.from.fallback.x).toBe("number");
       expect(typeof line.from.fallback.y).toBe("number");
       expect(typeof line.to.fallback.x).toBe("number");
       expect(typeof line.to.fallback.y).toBe("number");
+      expect(line.from.fallback.x).toBeGreaterThanOrEqual(0);
+      expect(line.from.fallback.x).toBeLessThanOrEqual(line.width);
+      expect(line.from.fallback.y).toBeGreaterThanOrEqual(0);
+      expect(line.from.fallback.y).toBeLessThanOrEqual(line.height);
+      expect(line.to.fallback.x).toBeGreaterThanOrEqual(0);
+      expect(line.to.fallback.x).toBeLessThanOrEqual(line.width);
+      expect(line.to.fallback.y).toBeGreaterThanOrEqual(0);
+      expect(line.to.fallback.y).toBeLessThanOrEqual(line.height);
       expect(line.toMarker).toMatchObject({
         type: "ArrowMarker",
         content: { size: 5 },
@@ -1283,6 +1321,88 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     });
     expect(placeholderBlock.opaqueSummary).toBeUndefined();
     expect(placeholderRead.stdout).not.toContain("双击输入文本");
+  });
+
+  it("多行节点标签按换行拆分为多个 rich-text paragraph，且通过写后回读校验与 opaqueSummary 提取", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardMultiline08";
+    server.setDocument({
+      nodeId,
+      title: "多行节点白板测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+    const spec = {
+      layout: "swimlane",
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+      ],
+      stages: [{ id: "s1", title: "澄清" }],
+      nodes: [
+        { id: "n1", label: "主标题\n副说明", laneId: "pm", stageId: "s1", kind: "start" },
+        { id: "n2", label: "开发评审", laneId: "dev", stageId: "s1" },
+      ],
+      edges: [{ from: "n1", to: "n2" }],
+    };
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n"),
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    expect(writeParsed.data.verified).toBe(true);
+
+    const ops = readDeltaOperations(server);
+    const pluginOp = ops[1]!;
+    const stagePart = (
+      pluginOp.value as {
+        payload: {
+          data: {
+            data: {
+              parts: {
+                stage: { data: { pages: Array<{ shapes: ShapeBox[] }> } };
+              };
+            };
+          };
+        };
+      }
+    ).payload.data.data.parts.stage;
+    const multilineShape = stagePart.data.pages[0]!.shapes.find(
+      (s) => s.type === "DMLPreset" && getShapeText(s) === "主标题 副说明",
+    );
+    expect(multilineShape).toBeDefined();
+    expect(multilineShape!.text?.default?.children).toHaveLength(2);
+    expect(
+      multilineShape!.text?.default?.children?.map((p) =>
+        (p.children ?? []).map((span) => span.text ?? "").join(""),
+      ),
+    ).toEqual(["主标题", "副说明"]);
+
+    const readRes = await runCli(["doc", "read", nodeId, "--format", "json", "--omit-raw"], {
+      env,
+    });
+    expect(readRes.exitCode, readRes.stdout).toBe(0);
+    const wbBlock = JSON.parse(readRes.stdout).data.blocks[1];
+    expect(wbBlock.opaqueSubtype).toBe("whiteboard");
+    expect(wbBlock.opaqueSummary).toContain("主标题 副说明");
   });
 
   it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {

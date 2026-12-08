@@ -125,17 +125,224 @@ const NODE_STYLE_BY_KIND: Readonly<
   action: { geom: "roundRect", fill: "#FFFFFF", stroke: "#1677FF", textColor: "#1F2329", width: 180, height: 56 },
 };
 
-const DEFAULT_WHITEBOARD_THEMES = {
-  default: {
+const WHITEBOARD_METADATA_PART_TYPE = "application/x-alidocs-metadata";
+
+const DEFAULT_TEXT_SOLID_COLOR = {
+  id: "lFbLZwdH8kID",
+  type: "SolidColor",
+  content: {
+    value: "tx1",
+    lumMod: 80,
+  },
+} as const;
+
+const DEFAULT_WHITEBOARD_THEMES = [
+  {
     id: "default",
     colors: {
-      primary: "#1677FF",
-      background: "#FFFFFF",
-      border: "#D0D7DE",
-      text: "#1F2329",
+      lt1: "#FFFFFF",
+      dk1: "#000000",
+      lt2: "#E7E6E6",
+      dk2: "#44546A",
+      ac1: "#4472C4",
+      ac2: "#5DBEAC",
+      ac3: "#0089FF",
+      ac4: "#6C3BCF",
+      ac5: "#FB8C00",
+      ac6: "#E53935",
+      hlk: "#0563C1",
+      flk: "#954F72",
+    },
+    fonts: {},
+    formats: {
+      stage: {},
+      scene: {
+        colors: {
+          tx1: "dk1",
+          sk1: "dk1",
+          fl1: "lt1",
+        },
+        background: "transparent",
+      },
+      shape: {
+        stroke: {
+          id: "GELvW2hAgY1A",
+          type: "SolidColor",
+          content: {
+            value: "sk1",
+            lumMod: 80,
+            lumOff: 20,
+          },
+        },
+        fill: {
+          id: "hAsJeiF6D0pB",
+          type: "SolidColor",
+          content: {
+            value: "fl1",
+            lumMod: 20,
+            lumOff: 80,
+          },
+        },
+        text: {
+          color: {
+            id: "lFbLZwdH8kID",
+            type: "SolidColor",
+            content: {
+              value: "tx1",
+              lumMod: 80,
+            },
+          },
+          link: {
+            color: {
+              id: "Q0jt1H-eWOVU",
+              type: "SolidColor",
+              content: {
+                value: "hlk",
+                lumMod: 80,
+              },
+            },
+          },
+          placeholder: {
+            color: {
+              id: "fx51drEZpnX5",
+              type: "SolidColor",
+              content: {
+                value: "lt1",
+                lumMod: 50,
+              },
+            },
+          },
+        },
+      },
+      extras: {
+        renderer: "default",
+        thumb: ["rgba(242, 242, 242, 0.8)", "#222"],
+        colorPicker: [
+          {
+            id: "lt1",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 95 },
+              { lumMod: 85 },
+              { lumMod: 75 },
+              { lumMod: 65 },
+              { lumMod: 50 },
+            ],
+          },
+          {
+            id: "dk1",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 50, lumOff: 50 },
+              { lumMod: 65, lumOff: 35 },
+              { lumMod: 75, lumOff: 25 },
+              { lumMod: 85, lumOff: 15 },
+              { lumMod: 95, lumOff: 5 },
+            ],
+          },
+          {
+            id: "lt2",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 90 },
+              { lumMod: 75 },
+              { lumMod: 60 },
+              { lumMod: 40 },
+              { lumMod: 25 },
+            ],
+          },
+          {
+            id: "dk2",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 50, lumOff: 50 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75, lumOff: 25 },
+            ],
+          },
+          {
+            id: "ac1",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75 },
+              { lumMod: 50 },
+            ],
+          },
+          {
+            id: "ac2",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75 },
+              { lumMod: 50 },
+            ],
+          },
+          {
+            id: "ac3",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75 },
+              { lumMod: 50 },
+            ],
+          },
+          {
+            id: "ac4",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75 },
+              { lumMod: 50 },
+            ],
+          },
+          {
+            id: "ac5",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75 },
+              { lumMod: 50 },
+            ],
+          },
+          {
+            id: "ac6",
+            type: "ColorPickerValue",
+            content: [
+              { lumMod: 100 },
+              { lumMod: 20, lumOff: 80 },
+              { lumMod: 40, lumOff: 60 },
+              { lumMod: 60, lumOff: 40 },
+              { lumMod: 75 },
+              { lumMod: 50 },
+            ],
+          },
+        ],
+      },
     },
   },
-};
+];
 
 const WHITEBOARD_METADATA_PART_IDS = [
   "preferences",
@@ -412,30 +619,62 @@ interface LayoutBox {
   height: number;
 }
 
+function createBaseShapeProps(options: {
+  strokeWidth: number;
+  sticky: number;
+}): Record<string, unknown> {
+  return {
+    angle: 0,
+    fillRule: "nonzero",
+    strokeWidth: options.strokeWidth,
+    strokeDash: [] as number[],
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    opacity: 1,
+    filter: "",
+    extras: {},
+    adjustValues: [] as unknown[],
+    sticky: options.sticky,
+    role: null,
+    placeholderId: null,
+    ability: null,
+    hidden: false,
+  };
+}
+
 function createShapeRichText(
   text: string,
-  options: { fontSize: number; bold?: boolean; color: string; padding?: [number, number] },
+  options: {
+    fontSize: number;
+    bold?: boolean;
+    color?: string;
+    padding?: [number, number];
+    horizontalAlign?: "left" | "center" | "right";
+    verticalAlign?: "top" | "center" | "bottom";
+  },
 ): Record<string, unknown> {
+  const lines = text.split(/\r?\n/);
   return {
     default: {
       type: "rich-text",
-      children: [
-        {
-          type: "paragraph",
-          horizontalAlign: "center",
-          children: [
-            {
-              text,
-              fontSize: options.fontSize,
-              ...(options.bold ? { bold: true } : {}),
-              color: options.color,
-            },
-          ],
-        },
-      ],
+      children: lines.map((line) => ({
+        type: "paragraph",
+        horizontalAlign: options.horizontalAlign ?? "center",
+        children: [
+          {
+            text: line,
+            fontSize: options.fontSize,
+            ...(options.bold ? { bold: true } : {}),
+            color: structuredClone(DEFAULT_TEXT_SOLID_COLOR),
+          },
+        ],
+      })),
+      placeholder: {
+        text: "双击输入内容",
+      },
       style: {
         padding: options.padding ?? [4, 6],
-        verticalAlign: "center",
+        verticalAlign: options.verticalAlign ?? "center",
       },
     },
     $schema: "1",
@@ -455,6 +694,7 @@ function createDmlPresetShape(params: {
 }): Record<string, unknown> {
   const { id, geom, box, fill, stroke, text, fontSize, bold, textColor } = params;
   return {
+    ...createBaseShapeProps({ strokeWidth: 1, sticky: 0 }),
     id,
     type: "DMLPreset",
     geom,
@@ -590,27 +830,42 @@ function buildConnectorShapes(
     const source = nodePlacement.get(edge.from)!;
     const target = nodePlacement.get(edge.to)!;
     const { fromIndex, toIndex } = selectAnchorSides(source.box, target.box);
+    const fromPt = getAnchorFallback(source.box, fromIndex);
+    const toPt = getAnchorFallback(target.box, toIndex);
+    const x = Math.min(fromPt.x, toPt.x);
+    const y = Math.min(fromPt.y, toPt.y);
+    const width = Math.abs(toPt.x - fromPt.x);
+    const height = Math.abs(toPt.y - fromPt.y);
     return {
+      ...createBaseShapeProps({ strokeWidth: 2, sticky: 0 }),
       id: `edge_${idx}`,
       type: "polyLine",
+      x,
+      y,
+      width,
+      height,
+      fill: "",
+      stroke: "#646A73",
       from: {
         id: source.shapeId,
         index: fromIndex,
         edgeRatio: 0.5,
-        fallback: getAnchorFallback(source.box, fromIndex),
+        fallback: { x: fromPt.x - x, y: fromPt.y - y },
       },
       to: {
         id: target.shapeId,
         index: toIndex,
         edgeRatio: 0.5,
-        fallback: getAnchorFallback(target.box, toIndex),
+        fallback: { x: toPt.x - x, y: toPt.y - y },
       },
-      stroke: "#646A73",
+      throughPoints: [] as unknown[],
+      fromMarker: null,
       toMarker: {
         type: "ArrowMarker",
         id: `arrow_${idx}`,
         content: { size: 5 },
       },
+      textOffset: { x: 0, y: 0 },
       ...(edge.label
         ? {
             text: createShapeRichText(edge.label, {
@@ -703,10 +958,12 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
     const stroke = lane.color ?? palette.stroke;
     const frameFill = lane.color ? "#FAFBFC" : palette.frameFill;
     shapes.push({
+      ...createBaseShapeProps({ strokeWidth: 1, sticky: -1 }),
       id: `lane_frame_${colIdx}`,
       type: "frame",
-      sticky: -1,
       playOrder: colIdx + 1,
+      titleHeight: 24,
+      titleWidth: 60,
       x: laneXs[colIdx]!,
       y: tableTopY,
       width: LANE_COL_WIDTH,
@@ -717,6 +974,8 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
         fontSize: 15,
         bold: true,
         color: stroke,
+        horizontalAlign: "left",
+        verticalAlign: "top",
       }),
     });
   });
@@ -995,26 +1254,70 @@ export function createWhiteboardCardNode(
     spec.layout === "swimlane"
       ? layoutSwimlaneShapes(spec)
       : layoutFlowShapes(spec);
+  const stageWidth = Math.max(
+    800,
+    ...shapes.map(
+      (s) =>
+        (typeof s.x === "number" ? s.x : 0) +
+        (typeof s.width === "number" ? s.width : 0) +
+        40,
+    ),
+  );
+  const stageHeight = Math.max(
+    600,
+    ...shapes.map(
+      (s) =>
+        (typeof s.y === "number" ? s.y : 0) +
+        (typeof s.height === "number" ? s.height : 0) +
+        40,
+    ),
+  );
 
   const innerParts: Record<string, Record<string, unknown>> = {
     stage: {
       id: "stage",
       type: "application/x-alidocs-draw",
-      version: "2.0.0",
+      version: 1,
+      refs: {},
       data: {
+        id: "stage",
+        version: "2.0.0",
+        title: spec.title ?? "",
+        description: "",
+        background: null,
+        dpi: 96,
+        width: stageWidth,
+        height: stageHeight,
         themes: structuredClone(DEFAULT_WHITEBOARD_THEMES),
+        masters: [],
         pages: [
           {
             id: "page",
             type: "page",
+            masterId: "",
+            description: "",
+            background: null,
+            themeId: "default",
+            colors: null,
+            transition: {},
+            animations: [],
+            skip: false,
             shapes,
+            role: null,
+            extras: {},
           },
         ],
+        extras: {},
       },
     },
   };
   for (const metaPartId of WHITEBOARD_METADATA_PART_IDS) {
-    innerParts[metaPartId] = { id: metaPartId, data: {} };
+    innerParts[metaPartId] = {
+      id: metaPartId,
+      type: WHITEBOARD_METADATA_PART_TYPE,
+      version: 1,
+      data: {},
+    };
   }
 
   const previewSummary: WhiteboardPreviewSummary = {
@@ -1181,6 +1484,47 @@ export function verifyWhiteboardPluginPart(
     return [
       `回读白板插件 part（id=${expected.partId}）stage 类型不匹配（预期 application/x-alidocs-draw，实际 ${String(stagePart.type)}）`,
     ];
+  }
+  if (stagePart.version !== 1) {
+    reasons.push(
+      `回读白板插件 part（id=${expected.partId}）stage.version 必须为整数 1（实际 ${String(stagePart.version ?? "")}）`,
+    );
+  }
+  const stageData = isPlainObject(stagePart.data) ? stagePart.data : undefined;
+  if (!stageData || stageData.version !== "2.0.0") {
+    reasons.push(
+      `回读白板插件 part（id=${expected.partId}）stage.data.version 必须为 "2.0.0"（实际 ${String(stageData?.version ?? "")}）`,
+    );
+  }
+  if (!Array.isArray(stageData?.themes) || stageData.themes.length === 0) {
+    reasons.push(
+      `回读白板插件 part（id=${expected.partId}）stage.data.themes 必须为非空数组`,
+    );
+  }
+  const stagePages = Array.isArray(stageData?.pages) ? stageData.pages : [];
+  const firstPage = isPlainObject(stagePages[0]) ? stagePages[0] : undefined;
+  if (
+    !firstPage ||
+    typeof firstPage.themeId !== "string" ||
+    firstPage.themeId.trim().length === 0
+  ) {
+    reasons.push(
+      `回读白板插件 part（id=${expected.partId}）pages[0] 缺少合法的 themeId`,
+    );
+  }
+  for (const metaPartId of WHITEBOARD_METADATA_PART_IDS) {
+    const metaPart = isPlainObject(innerPkg.parts[metaPartId])
+      ? innerPkg.parts[metaPartId]
+      : undefined;
+    if (
+      !metaPart ||
+      metaPart.type !== WHITEBOARD_METADATA_PART_TYPE ||
+      metaPart.version !== 1
+    ) {
+      reasons.push(
+        `回读白板插件 part（id=${expected.partId}）元数据子包 "${metaPartId}" 缺少 type=${WHITEBOARD_METADATA_PART_TYPE} 或 version=1`,
+      );
+    }
   }
 
   const actualShapes = extractStageShapesFromPartData(actualData);
