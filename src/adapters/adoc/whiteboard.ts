@@ -117,9 +117,9 @@ const LANE_PALETTE: ReadonlyArray<{
   stroke: string;
   headerText: string;
 }> = [
-  { headerFill: "#DBEAFE", frameFill: "#F8FAFF", stroke: "#CBD5E1", headerText: "#1E293B" },
-  { headerFill: "#D6E6FD", frameFill: "#F2F6FE", stroke: "#CBD5E1", headerText: "#1E293B" },
-  { headerFill: "#DCFCE7", frameFill: "#F4FBF7", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#DCE7F7", frameFill: "#F8FAFD", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#D5E3F7", frameFill: "#F3F7FC", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#DDECE6", frameFill: "#F4F9F6", stroke: "#CBD5E1", headerText: "#1E293B" },
   { headerFill: "#EDE9FE", frameFill: "#FAF5FF", stroke: "#CBD5E1", headerText: "#1E293B" },
   { headerFill: "#CCFBF1", frameFill: "#F0FDFA", stroke: "#CBD5E1", headerText: "#1E293B" },
   { headerFill: "#FFE4E6", frameFill: "#FFF1F2", stroke: "#CBD5E1", headerText: "#1E293B" },
@@ -128,10 +128,10 @@ const LANE_PALETTE: ReadonlyArray<{
 const NODE_STYLE_BY_KIND: Readonly<
   Record<WhiteboardNodeKind, { geom: "roundRect" | "diamond"; fill: string; stroke: string; textColor: string; width: number; height: number }>
 > = {
-  start: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 176, height: 50 },
-  end: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 176, height: 50 },
-  decision: { geom: "diamond", fill: "#FEF7EC", stroke: "#D97706", textColor: "#1E293B", width: 168, height: 68 },
-  action: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 176, height: 50 },
+  start: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 192, height: 46 },
+  end: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 192, height: 46 },
+  decision: { geom: "diamond", fill: "#FEF7EC", stroke: "#D97706", textColor: "#1E293B", width: 172, height: 62 },
+  action: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 192, height: 46 },
 };
 
 const WHITEBOARD_METADATA_PART_TYPE = "application/x-alidocs-metadata";
@@ -694,6 +694,7 @@ function createShapeRichText(
     padding?: [number, number];
     horizontalAlign?: "left" | "center" | "right";
     verticalAlign?: "top" | "center" | "bottom";
+    placeholderText?: string;
   },
 ): Record<string, unknown> {
   const lines = text.split(/\r?\n/);
@@ -721,7 +722,7 @@ function createShapeRichText(
         };
       }),
       placeholder: {
-        text: "双击输入内容",
+        text: options.placeholderText ?? "双击输入内容",
       },
       style: {
         padding: options.padding ?? [4, 6],
@@ -842,7 +843,7 @@ function createBoardFooterShape(
 function getNodeBoxHeight(node: NormalizedWhiteboardSpec["nodes"][number]): number {
   const base = NODE_STYLE_BY_KIND[node.kind].height;
   if (node.kind !== "decision" && /\r?\n/.test(node.label)) {
-    return Math.max(base, 56);
+    return Math.max(base, 54);
   }
   return base;
 }
@@ -1000,6 +1001,25 @@ function routeSwimlaneEdge(
   // 1. 同行相邻泳道
   if (sr === dr && Math.abs(sc - dc) === 1) {
     if (Math.abs(srcCy - dstCy) <= 4) {
+      const hasOpposite = edges.some(
+        (other) => other.from === edge.to && other.to === edge.from,
+      );
+      if (hasOpposite && dc < sc) {
+        const loopY = Math.round(
+          Math.max(
+            source.box.y + source.box.height,
+            target.box.y + target.box.height,
+          ) + 12,
+        );
+        return {
+          fromIndex: 2,
+          toIndex: 2,
+          absWaypoints: [
+            { x: srcCx, y: loopY },
+            { x: dstCx, y: loopY },
+          ],
+        };
+      }
       return dc > sc
         ? { fromIndex: 1, toIndex: 3, absWaypoints: [] }
         : { fromIndex: 3, toIndex: 1, absWaypoints: [] };
@@ -1120,6 +1140,7 @@ function routeSwimlaneEdge(
 function buildConnectorShapes(
   edges: readonly WhiteboardEdgeSpec[],
   nodePlacement: ReadonlyMap<string, { shapeId: string; box: LayoutBox }>,
+  markerPrefix: string,
   swimlaneCtx?: SwimlaneConnectorContext,
 ): Array<Record<string, unknown>> {
   return edges.map((edge, idx) => {
@@ -1168,7 +1189,7 @@ function buildConnectorShapes(
     const strokeDash = edge.style === "dashed" ? [6, 4] : [];
 
     return {
-      ...createBaseShapeProps({ strokeWidth: 1.5, sticky: 0, strokeDash }),
+      ...createBaseShapeProps({ strokeWidth: 1.8, sticky: 0, strokeDash }),
       id: `edge_${idx}`,
       type: "polyLine",
       x,
@@ -1193,8 +1214,8 @@ function buildConnectorShapes(
       fromMarker: null,
       toMarker: {
         type: "ArrowMarker",
-        id: `arrow_${idx}`,
-        content: { size: 5 },
+        id: `${markerPrefix}_arrow_${idx}`,
+        content: { size: 6 },
       },
       textOffset: { x: 0, y: 0 },
       ...(edge.label
@@ -1210,20 +1231,23 @@ function buildConnectorShapes(
   });
 }
 
-function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, unknown>> {
-  const ORIGIN_X = 16;
-  const ORIGIN_Y = 12;
-  const TITLE_HEIGHT = spec.subtitle ? 48 : 32;
-  const TITLE_GAP = 8;
-  const STAGE_COL_WIDTH = 104;
+function layoutSwimlaneShapes(
+  spec: NormalizedWhiteboardSpec,
+  markerPrefix: string,
+): Array<Record<string, unknown>> {
+  const ORIGIN_X = 12;
+  const ORIGIN_Y = 8;
+  const TITLE_HEIGHT = spec.subtitle ? 44 : 30;
+  const TITLE_GAP = 12;
+  const STAGE_COL_WIDTH = 116;
   const COL_GAP = 0;
-  const LANE_COL_WIDTH = 228;
+  const LANE_COL_WIDTH = 276;
   const LANE_GAP = 0;
-  const LANE_HEADER_HEIGHT = 38;
+  const LANE_HEADER_HEIGHT = 36;
   const HEADER_BODY_GAP = 0;
   const ROW_GAP = 0;
-  const ROW_PADDING_Y = 20;
-  const NODE_GAP_Y = 20;
+  const ROW_PADDING_Y = 18;
+  const NODE_GAP_Y = 14;
   const MIN_ROW_HEIGHT = 96;
   const FRAME_BOTTOM_PADDING = 0;
 
@@ -1283,7 +1307,7 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
 
   const shapes: Array<Record<string, unknown>> = [];
 
-  // 1. 底层泳道 frame 容器
+  // 1. 底层泳道 frame 容器（清空 frame 自身文案，防止编辑态在标题区浮现重复列名）
   spec.lanes.forEach((lane, colIdx) => {
     const palette = LANE_PALETTE[colIdx % LANE_PALETTE.length]!;
     const stroke = lane.color ?? palette.stroke;
@@ -1293,20 +1317,19 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
       id: `lane_frame_${colIdx}`,
       type: "frame",
       playOrder: colIdx + 1,
-      titleHeight: 24,
-      titleWidth: 60,
+      titleHeight: 0,
+      titleWidth: 0,
       x: laneXs[colIdx]!,
       y: tableTopY,
       width: LANE_COL_WIDTH,
       height: totalTableHeight,
       fill: frameFill,
       stroke,
-      text: createShapeRichText(lane.title, {
-        fontSize: 15,
-        bold: true,
-        color: stroke,
+      text: createShapeRichText("", {
+        fontSize: 12,
         horizontalAlign: "left",
         verticalAlign: "top",
+        placeholderText: "",
       }),
     });
   });
@@ -1333,7 +1356,7 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
       id: "stage_header",
       geom: "rect",
       box: { x: stageColX, y: tableTopY, width: STAGE_COL_WIDTH, height: LANE_HEADER_HEIGHT },
-      fill: "#E5ECF6",
+      fill: "#E4ECF5",
       stroke: "#CBD5E1",
       text: SWIMLANE_STAGE_CORNER_TEXT,
       fontSize: 14,
@@ -1380,7 +1403,7 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
           width: STAGE_COL_WIDTH,
           height: rowHeights[rowIdx]!,
         },
-        fill: "#F4F7FB",
+        fill: "#F3F6FA",
         stroke: "#CBD5E1",
         text: stage.title,
         fontSize: 14,
@@ -1441,7 +1464,7 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
 
   // 8. 跨泳道正交避障磁吸箭头连线
   shapes.push(
-    ...buildConnectorShapes(spec.edges, nodePlacement, {
+    ...buildConnectorShapes(spec.edges, nodePlacement, markerPrefix, {
       nodeCell,
       nodeKind,
       laneXs,
@@ -1537,7 +1560,10 @@ function assignFlowLayers(
   return layerByNode;
 }
 
-function layoutFlowShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, unknown>> {
+function layoutFlowShapes(
+  spec: NormalizedWhiteboardSpec,
+  markerPrefix: string,
+): Array<Record<string, unknown>> {
   const ORIGIN_X = 40;
   const ORIGIN_Y = 40;
   const TITLE_HEIGHT = 48;
@@ -1610,7 +1636,7 @@ function layoutFlowShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, 
     });
   }
 
-  shapes.push(...buildConnectorShapes(spec.edges, nodePlacement));
+  shapes.push(...buildConnectorShapes(spec.edges, nodePlacement, markerPrefix));
   return shapes;
 }
 
@@ -1620,17 +1646,18 @@ export function createWhiteboardCardNode(
 ): JsonMlElement {
   const blockUuid = buildContext.generateUuid();
   const partUuid = buildContext.generateUuid();
+  const markerPrefix = partUuid.slice(0, 8);
   const shapes =
     spec.layout === "swimlane"
-      ? layoutSwimlaneShapes(spec)
-      : layoutFlowShapes(spec);
+      ? layoutSwimlaneShapes(spec, markerPrefix)
+      : layoutFlowShapes(spec, markerPrefix);
   const stageWidth = Math.max(
     400,
     ...shapes.map(
       (s) =>
         (typeof s.x === "number" ? s.x : 0) +
         (typeof s.width === "number" ? s.width : 0) +
-        16,
+        12,
     ),
   );
   const stageHeight = Math.max(
@@ -1639,7 +1666,7 @@ export function createWhiteboardCardNode(
       (s) =>
         (typeof s.y === "number" ? s.y : 0) +
         (typeof s.height === "number" ? s.height : 0) +
-        12,
+        10,
     ),
   );
 

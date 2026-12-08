@@ -339,12 +339,12 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     expect(pages[0]!.themeId).toBe("default");
     const shapes = pages[0]!.shapes;
 
-    // 1) 三列泳道 frame 容器 + 顶部常驻可见 DMLPreset(rect) 列头标题条
+    // 1) 三列泳道 frame 容器（空标签避免编辑态浮现重复标题）+ 顶部常驻可见 DMLPreset(rect) 列头标题条
     const frames = shapes.filter((s): s is ShapeBox => s.type === "frame");
     expect(frames).toHaveLength(3);
     expect(frames.map((f) => f.sticky)).toEqual([-1, -1, -1]);
     expect(frames.map((f) => f.playOrder)).toEqual([1, 2, 3]);
-    expect(frames.map((f) => getShapeText(f))).toEqual(["产品", "开发", "测试"]);
+    expect(frames.map((f) => getShapeText(f))).toEqual(["", "", ""]);
 
     const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
     for (const laneTitle of ["产品", "开发", "测试"]) {
@@ -423,7 +423,7 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
       expect(line.to.fallback.y).toBeLessThanOrEqual(line.height);
       expect(line.toMarker).toMatchObject({
         type: "ArrowMarker",
-        content: { size: 5 },
+        content: { size: 6 },
       });
       expect(typeof (line.toMarker as { id: string }).id).toBe("string");
     }
@@ -1537,6 +1537,105 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
         l.to.id === idByLabel.get("分支 CI 发布"),
     );
     expect(dashedEdge?.strokeDash).toEqual([6, 4]);
+  });
+
+  it("同行双向回退边走节点下方回环路径，且多白板生成全局唯一的 ArrowMarker ID", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardBidiMarkers10";
+    server.setDocument({
+      nodeId,
+      title: "同行回环与全局唯一箭头测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+
+    const spec = {
+      layout: "swimlane",
+      lanes: [
+        { id: "dev", title: "开发" },
+        { id: "qa", title: "测试" },
+      ],
+      stages: [{ id: "dev_test", title: "开发与提测" }],
+      nodes: [
+        { id: "dev_ci", label: "开发并提测", laneId: "dev", stageId: "dev_test" },
+        { id: "qa_pass", label: "提测通过？", laneId: "qa", stageId: "dev_test", kind: "decision" },
+      ],
+      edges: [
+        { from: "dev_ci", to: "qa_pass" },
+        { from: "qa_pass", to: "dev_ci", label: "退回修正", color: "#B45309" },
+      ],
+    };
+
+    const md = [
+      "```dingtalk-whiteboard",
+      JSON.stringify(spec),
+      "```",
+      "",
+      "```dingtalk-whiteboard",
+      JSON.stringify(spec),
+      "```",
+    ].join("\n");
+
+    const writeRes = await runCli(
+      ["doc", "update", nodeId, "--mode", "append", "--content", md, "--yes"],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    expect(JSON.parse(writeRes.stdout).data.verified).toBe(true);
+
+    const ops = readDeltaOperations(server);
+    const pluginOps = ops.filter(
+      (op) => (op.value as { type?: string })?.type === "init_we_plugin",
+    );
+    expect(pluginOps).toHaveLength(2);
+
+    const getShapes = (op: Record<string, unknown>) =>
+      (
+        op.value as {
+          payload: {
+            data: {
+              data: {
+                parts: {
+                  stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } };
+                };
+              };
+            };
+          };
+        }
+      ).payload.data.data.parts.stage.data.pages[0]!.shapes;
+
+    const shapes1 = getShapes(pluginOps[0]!);
+    const shapes2 = getShapes(pluginOps[1]!);
+
+    const lines1 = shapes1.filter((s): s is PolyLineShape => s.type === "polyLine");
+    const lines2 = shapes2.filter((s): s is PolyLineShape => s.type === "polyLine");
+    const markerIds1 = lines1.map((l) => (l.toMarker as { id: string }).id);
+    const markerIds2 = lines2.map((l) => (l.toMarker as { id: string }).id);
+    expect(new Set([...markerIds1, ...markerIds2]).size).toBe(4);
+
+    const presets1 = shapes1.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const devBox = presets1.find((p) => getShapeText(p) === "开发并提测")!;
+    const qaBox = presets1.find((p) => getShapeText(p) === "提测通过？")!;
+
+    const forwardLine = lines1.find((l) => l.from.id === devBox.id && l.to.id === qaBox.id)!;
+    expect(forwardLine.from.index).toBe(1);
+    expect(forwardLine.to.index).toBe(3);
+    expect(forwardLine.throughPoints).toEqual([]);
+
+    const returnLine = lines1.find((l) => l.from.id === qaBox.id && l.to.id === devBox.id)!;
+    expect(returnLine.from.index).toBe(2);
+    expect(returnLine.to.index).toBe(2);
+    expect(returnLine.throughPoints).toHaveLength(2);
+    expect(returnLine.stroke).toBe("#B45309");
+    const absLoopY = returnLine.y + returnLine.throughPoints[0]!.y;
+    expect(absLoopY).toBeGreaterThan(Math.max(devBox.y + devBox.height, qaBox.y + qaBox.height));
   });
 
   it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {

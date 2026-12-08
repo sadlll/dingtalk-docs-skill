@@ -740,7 +740,7 @@ describe("图文与全量富文本混合原子更新全链路回归（PNG + 白�
       for (const line of polyLines) {
         expect(line.toMarker).toMatchObject({
           type: "ArrowMarker",
-          content: { size: 5 },
+          content: { size: 6 },
         });
       }
     }
