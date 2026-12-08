@@ -60,9 +60,10 @@ interface PolyLineShape {
   height: number;
   from: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
   to: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
-  throughPoints: unknown[];
+  throughPoints: Array<{ x: number; y: number }>;
   fromMarker: unknown;
   stroke?: string;
+  strokeDash?: number[];
   toMarker?: unknown;
   textOffset: { x: number; y: number };
   text?: ShapeBox["text"];
@@ -397,7 +398,15 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
       expect(typeof line.y).toBe("number");
       expect(typeof line.width).toBe("number");
       expect(typeof line.height).toBe("number");
-      expect(line.throughPoints).toEqual([]);
+      expect(Array.isArray(line.throughPoints)).toBe(true);
+      for (const wp of line.throughPoints) {
+        expect(typeof wp.x).toBe("number");
+        expect(typeof wp.y).toBe("number");
+        expect(wp.x).toBeGreaterThanOrEqual(0);
+        expect(wp.x).toBeLessThanOrEqual(line.width);
+        expect(wp.y).toBeGreaterThanOrEqual(0);
+        expect(wp.y).toBeLessThanOrEqual(line.height);
+      }
       expect(line.fromMarker).toBeNull();
       expect(line.textOffset).toEqual({ x: 0, y: 0 });
       expect(typeof line.from.fallback.x).toBe("number");
@@ -1403,6 +1412,131 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     const wbBlock = JSON.parse(readRes.stdout).data.blocks[1];
     expect(wbBlock.opaqueSubtype).toBe("whiteboard");
     expect(wbBlock.opaqueSummary).toContain("主标题 副说明");
+  });
+
+  it("支持 subtitle、footer、虚线/自定义色连线及跨行跨列正交避障路由", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardOrthogonal09";
+    server.setDocument({
+      nodeId,
+      title: "正交避障与装饰测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+    const spec = {
+      layout: "swimlane",
+      title: "实施中新增需求如何处理",
+      subtitle: "评估追加范围，决定留在原 Issue 还是单独排期",
+      footer: "独立交付或延期时另开关联 Issue。",
+      height: 440,
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+        { id: "qa", title: "测试" },
+      ],
+      stages: [
+        { id: "eval", title: "登记与评估" },
+        { id: "scope", title: "决定交付范围" },
+        { id: "impl", title: "实施与复验" },
+      ],
+      nodes: [
+        { id: "n_pm", label: "登记到原 Issue", laneId: "pm", stageId: "eval" },
+        { id: "n_qa", label: "评估回归范围", laneId: "qa", stageId: "eval" },
+        { id: "d_scope", label: "本期纳入？", laneId: "pm", stageId: "scope", kind: "decision" },
+        { id: "n_dev_top", label: "更新原单", laneId: "dev", stageId: "scope" },
+        { id: "n_dev_bot", label: "建关联 Issue", laneId: "dev", stageId: "scope" },
+        { id: "n_impl", label: "分支 CI 发布", laneId: "dev", stageId: "impl" },
+      ],
+      edges: [
+        { from: "n_qa", to: "d_scope" },
+        { from: "d_scope", to: "n_dev_top", label: "是" },
+        { from: "d_scope", to: "n_dev_bot", label: "否", color: "#B45309" },
+        { from: "n_dev_top", to: "n_impl" },
+        { from: "n_dev_bot", to: "n_impl", style: "dashed" },
+      ],
+    };
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n"),
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    expect(writeParsed.data.verified).toBe(true);
+
+    const ops = readDeltaOperations(server);
+    const stageData = (
+      ops[1]!.value as {
+        payload: {
+          data: {
+            data: {
+              parts: {
+                stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } };
+              };
+            };
+          };
+        };
+      }
+    ).payload.data.data.parts.stage.data;
+    const shapes = stageData.pages[0]!.shapes;
+    const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const lines = shapes.filter((s): s is PolyLineShape => s.type === "polyLine");
+
+    const titleShape = presets.find((p) => p.id === "board_title");
+    expect(titleShape).toBeDefined();
+    expect(getShapeText(titleShape!)).toBe(
+      "实施中新增需求如何处理 评估追加范围，决定留在原 Issue 还是单独排期",
+    );
+    const footerShape = presets.find((p) => p.id === "board_footer");
+    expect(footerShape).toBeDefined();
+    expect(getShapeText(footerShape!)).toBe("独立交付或延期时另开关联 Issue。");
+
+    const idByLabel = new Map(presets.map((p) => [getShapeText(p), p.id]));
+    const crossEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("评估回归范围") &&
+        l.to.id === idByLabel.get("本期纳入？"),
+    );
+    expect(crossEdge?.throughPoints.length).toBeGreaterThanOrEqual(2);
+
+    const obstacleAvoidEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("更新原单") &&
+        l.to.id === idByLabel.get("分支 CI 发布"),
+    );
+    expect(obstacleAvoidEdge?.from.index).toBe(1);
+    expect(obstacleAvoidEdge?.to.index).toBe(0);
+    expect(obstacleAvoidEdge?.throughPoints.length).toBe(3);
+
+    const colorEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("本期纳入？") &&
+        l.to.id === idByLabel.get("建关联 Issue"),
+    );
+    expect(colorEdge?.stroke).toBe("#B45309");
+
+    const dashedEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("建关联 Issue") &&
+        l.to.id === idByLabel.get("分支 CI 发布"),
+    );
+    expect(dashedEdge?.strokeDash).toEqual([6, 4]);
   });
 
   it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {

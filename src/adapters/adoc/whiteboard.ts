@@ -47,12 +47,16 @@ export interface WhiteboardEdgeSpec {
   from: string;
   to: string;
   label?: string;
+  style?: "solid" | "dashed";
+  color?: string;
 }
 
 export interface WhiteboardSpec {
   schemaVersion?: "1.0";
   layout?: WhiteboardLayout;
   title?: string;
+  subtitle?: string;
+  footer?: string;
   height?: number;
   lanes?: WhiteboardLaneSpec[];
   stages?: WhiteboardStageSpec[];
@@ -64,6 +68,8 @@ export interface NormalizedWhiteboardSpec {
   schemaVersion: "1.0";
   layout: WhiteboardLayout;
   title?: string;
+  subtitle?: string;
+  footer?: string;
   height: number;
   lanes: WhiteboardLaneSpec[];
   stages: WhiteboardStageSpec[];
@@ -83,6 +89,8 @@ const TOP_LEVEL_KEYS = new Set([
   "schemaVersion",
   "layout",
   "title",
+  "subtitle",
+  "footer",
   "height",
   "lanes",
   "stages",
@@ -92,7 +100,7 @@ const TOP_LEVEL_KEYS = new Set([
 const LANE_KEYS = new Set(["id", "title", "color"]);
 const STAGE_KEYS = new Set(["id", "title"]);
 const NODE_KEYS = new Set(["id", "label", "laneId", "stageId", "kind"]);
-const EDGE_KEYS = new Set(["from", "to", "label"]);
+const EDGE_KEYS = new Set(["from", "to", "label", "style", "color"]);
 
 const VALID_LAYOUTS = new Set<WhiteboardLayout>(["swimlane", "flow"]);
 const VALID_NODE_KINDS = new Set<WhiteboardNodeKind>([
@@ -101,6 +109,7 @@ const VALID_NODE_KINDS = new Set<WhiteboardNodeKind>([
   "start",
   "end",
 ]);
+const VALID_EDGE_STYLES = new Set(["solid", "dashed"]);
 
 const LANE_PALETTE: ReadonlyArray<{
   headerFill: string;
@@ -108,21 +117,21 @@ const LANE_PALETTE: ReadonlyArray<{
   stroke: string;
   headerText: string;
 }> = [
-  { headerFill: "#E8F3FF", frameFill: "#F7FAFF", stroke: "#1677FF", headerText: "#1D39C4" },
-  { headerFill: "#E8FFEA", frameFill: "#F6FFED", stroke: "#00B42A", headerText: "#006622" },
-  { headerFill: "#FFF7E8", frameFill: "#FFFBF0", stroke: "#FF7D00", headerText: "#AD4E00" },
-  { headerFill: "#F5E8FF", frameFill: "#FAF5FF", stroke: "#722ED1", headerText: "#531DAB" },
-  { headerFill: "#E8FFFB", frameFill: "#F2FFFD", stroke: "#0FC6C2", headerText: "#006D75" },
-  { headerFill: "#FFECE8", frameFill: "#FFF5F3", stroke: "#F53F3F", headerText: "#A8071A" },
+  { headerFill: "#DBEAFE", frameFill: "#F8FAFF", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#D6E6FD", frameFill: "#F2F6FE", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#DCFCE7", frameFill: "#F4FBF7", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#EDE9FE", frameFill: "#FAF5FF", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#CCFBF1", frameFill: "#F0FDFA", stroke: "#CBD5E1", headerText: "#1E293B" },
+  { headerFill: "#FFE4E6", frameFill: "#FFF1F2", stroke: "#CBD5E1", headerText: "#1E293B" },
 ];
 
 const NODE_STYLE_BY_KIND: Readonly<
   Record<WhiteboardNodeKind, { geom: "roundRect" | "diamond"; fill: string; stroke: string; textColor: string; width: number; height: number }>
 > = {
-  start: { geom: "roundRect", fill: "#E8FFEA", stroke: "#00B42A", textColor: "#1F2329", width: 180, height: 56 },
-  end: { geom: "roundRect", fill: "#FFECE8", stroke: "#F53F3F", textColor: "#1F2329", width: 180, height: 56 },
-  decision: { geom: "diamond", fill: "#FFF7E8", stroke: "#FF7D00", textColor: "#1F2329", width: 180, height: 76 },
-  action: { geom: "roundRect", fill: "#FFFFFF", stroke: "#1677FF", textColor: "#1F2329", width: 180, height: 56 },
+  start: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 176, height: 50 },
+  end: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 176, height: 50 },
+  decision: { geom: "diamond", fill: "#FEF7EC", stroke: "#D97706", textColor: "#1E293B", width: 168, height: 68 },
+  action: { geom: "roundRect", fill: "#FFFFFF", stroke: "#94A3B8", textColor: "#1E293B", width: 176, height: 50 },
 };
 
 const WHITEBOARD_METADATA_PART_TYPE = "application/x-alidocs-metadata";
@@ -363,7 +372,7 @@ const PLACEHOLDER_TEXTS = new Set([
   "type here",
 ]);
 
-const SWIMLANE_STAGE_CORNER_TEXT = "阶段";
+const SWIMLANE_STAGE_CORNER_TEXT = "流程环节";
 
 export function isWhiteboardFenceLanguage(rawSyntax: string): boolean {
   const normalized = rawSyntax.trim().toLowerCase();
@@ -430,6 +439,16 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
   let title: string | undefined;
   if (parsed.title !== undefined) {
     title = requireNonEmptyString(parsed.title, "title");
+  }
+
+  let subtitle: string | undefined;
+  if (parsed.subtitle !== undefined) {
+    subtitle = requireNonEmptyString(parsed.subtitle, "subtitle");
+  }
+
+  let footer: string | undefined;
+  if (parsed.footer !== undefined) {
+    footer = requireNonEmptyString(parsed.footer, "footer");
   }
 
   let height = DEFAULT_CARD_HEIGHT;
@@ -596,7 +615,27 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
       if (item.label !== undefined) {
         label = requireNonEmptyString(item.label, `${path}.label`);
       }
-      edges.push({ from, to, ...(label ? { label } : {}) });
+      let style: "solid" | "dashed" | undefined;
+      if (item.style !== undefined) {
+        if (typeof item.style !== "string" || !VALID_EDGE_STYLES.has(item.style)) {
+          invalidSpec(`"${path}.style" 必须为 "solid" 或 "dashed"。`, `${path}.style`);
+        }
+        style = item.style as "solid" | "dashed";
+      }
+      let color: string | undefined;
+      if (item.color !== undefined) {
+        if (typeof item.color !== "string" || !HEX_COLOR_RE.test(item.color.trim())) {
+          invalidSpec(`"${path}.color" 必须为合法的 #RRGGBB 十六进制色值。`, `${path}.color`);
+        }
+        color = item.color.trim();
+      }
+      edges.push({
+        from,
+        to,
+        ...(label ? { label } : {}),
+        ...(style ? { style } : {}),
+        ...(color ? { color } : {}),
+      });
     }
   }
 
@@ -604,6 +643,8 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
     schemaVersion: "1.0",
     layout,
     ...(title ? { title } : {}),
+    ...(subtitle ? { subtitle } : {}),
+    ...(footer ? { footer } : {}),
     height,
     lanes,
     stages,
@@ -622,12 +663,13 @@ interface LayoutBox {
 function createBaseShapeProps(options: {
   strokeWidth: number;
   sticky: number;
+  strokeDash?: number[];
 }): Record<string, unknown> {
   return {
     angle: 0,
     fillRule: "nonzero",
     strokeWidth: options.strokeWidth,
-    strokeDash: [] as number[],
+    strokeDash: options.strokeDash ?? ([] as number[]),
     strokeLinecap: "round",
     strokeLinejoin: "round",
     opacity: 1,
@@ -646,6 +688,7 @@ function createShapeRichText(
   text: string,
   options: {
     fontSize: number;
+    subtitleFontSize?: number;
     bold?: boolean;
     color?: string;
     padding?: [number, number];
@@ -657,18 +700,26 @@ function createShapeRichText(
   return {
     default: {
       type: "rich-text",
-      children: lines.map((line) => ({
-        type: "paragraph",
-        horizontalAlign: options.horizontalAlign ?? "center",
-        children: [
-          {
-            text: line,
-            fontSize: options.fontSize,
-            ...(options.bold ? { bold: true } : {}),
-            color: structuredClone(DEFAULT_TEXT_SOLID_COLOR),
-          },
-        ],
-      })),
+      children: lines.map((line, lineIdx) => {
+        const useSubtitleSize =
+          options.subtitleFontSize !== undefined && lineIdx > 0;
+        const lineFontSize = useSubtitleSize
+          ? options.subtitleFontSize!
+          : options.fontSize;
+        const lineBold = useSubtitleSize ? false : options.bold;
+        return {
+          type: "paragraph",
+          horizontalAlign: options.horizontalAlign ?? "center",
+          children: [
+            {
+              text: line,
+              fontSize: lineFontSize,
+              ...(lineBold ? { bold: true } : {}),
+              color: structuredClone(DEFAULT_TEXT_SOLID_COLOR),
+            },
+          ],
+        };
+      }),
       placeholder: {
         text: "双击输入内容",
       },
@@ -687,14 +738,34 @@ function createDmlPresetShape(params: {
   box: LayoutBox;
   fill: string;
   stroke: string;
+  strokeWidth?: number;
   text: string;
   fontSize: number;
+  subtitleFontSize?: number;
   bold?: boolean;
   textColor: string;
+  horizontalAlign?: "left" | "center" | "right";
+  verticalAlign?: "top" | "center" | "bottom";
+  padding?: [number, number];
 }): Record<string, unknown> {
-  const { id, geom, box, fill, stroke, text, fontSize, bold, textColor } = params;
+  const {
+    id,
+    geom,
+    box,
+    fill,
+    stroke,
+    strokeWidth = 1,
+    text,
+    fontSize,
+    subtitleFontSize,
+    bold,
+    textColor,
+    horizontalAlign,
+    verticalAlign,
+    padding,
+  } = params;
   return {
-    ...createBaseShapeProps({ strokeWidth: 1, sticky: 0 }),
+    ...createBaseShapeProps({ strokeWidth, sticky: 0 }),
     id,
     type: "DMLPreset",
     geom,
@@ -711,25 +782,69 @@ function createDmlPresetShape(params: {
     },
     fill,
     stroke,
-    text: createShapeRichText(text, { fontSize, bold, color: textColor }),
+    text: createShapeRichText(text, {
+      fontSize,
+      subtitleFontSize,
+      bold,
+      color: textColor,
+      horizontalAlign,
+      verticalAlign,
+      padding,
+    }),
   };
 }
 
 function createBoardTitleShape(
   title: string,
   box: LayoutBox,
+  subtitle?: string,
 ): Record<string, unknown> {
+  const fullText = subtitle ? `${title}\n${subtitle}` : title;
   return createDmlPresetShape({
     id: "board_title",
     geom: "rect",
     box,
-    fill: "#F2F3F5",
-    stroke: "#C9CDD4",
-    text: title,
+    fill: "transparent",
+    stroke: "transparent",
+    strokeWidth: 0,
+    text: fullText,
     fontSize: 18,
+    ...(subtitle ? { subtitleFontSize: 12 } : {}),
     bold: true,
-    textColor: "#1F2329",
+    textColor: "#1E293B",
+    horizontalAlign: "left",
+    verticalAlign: "center",
+    padding: [2, 2],
   });
+}
+
+function createBoardFooterShape(
+  footer: string,
+  box: LayoutBox,
+): Record<string, unknown> {
+  return createDmlPresetShape({
+    id: "board_footer",
+    geom: "rect",
+    box,
+    fill: "transparent",
+    stroke: "transparent",
+    strokeWidth: 0,
+    text: footer,
+    fontSize: 11,
+    bold: false,
+    textColor: "#64748B",
+    horizontalAlign: "left",
+    verticalAlign: "center",
+    padding: [2, 2],
+  });
+}
+
+function getNodeBoxHeight(node: NormalizedWhiteboardSpec["nodes"][number]): number {
+  const base = NODE_STYLE_BY_KIND[node.kind].height;
+  if (node.kind !== "decision" && /\r?\n/.test(node.label)) {
+    return Math.max(base, 56);
+  }
+  return base;
 }
 
 function createNodeShape(params: {
@@ -741,12 +856,13 @@ function createNodeShape(params: {
 }): { shapeId: string; box: LayoutBox; shape: Record<string, unknown> } {
   const { node, index, columnX, columnWidth, y } = params;
   const style = NODE_STYLE_BY_KIND[node.kind];
+  const nodeHeight = getNodeBoxHeight(node);
   const shapeId = `node_${index}`;
   const box: LayoutBox = {
     x: Math.round(columnX + (columnWidth - style.width) / 2),
     y,
     width: style.width,
-    height: style.height,
+    height: nodeHeight,
   };
   return {
     shapeId,
@@ -758,7 +874,9 @@ function createNodeShape(params: {
       fill: style.fill,
       stroke: style.stroke,
       text: node.label,
-      fontSize: 13,
+      fontSize: 14,
+      subtitleFontSize: 12,
+      bold: true,
       textColor: style.textColor,
     }),
   };
@@ -822,22 +940,235 @@ function getAnchorFallback(
   }
 }
 
+interface SwimlaneConnectorContext {
+  nodeCell: ReadonlyMap<string, { rowIdx: number; colIdx: number }>;
+  nodeKind: ReadonlyMap<string, WhiteboardNodeKind>;
+  laneXs: readonly number[];
+  laneWidth: number;
+  rowYs: readonly number[];
+  rowHeights: readonly number[];
+  stageCount: number;
+  allNodeBoxes: ReadonlyArray<{ id: string; box: LayoutBox }>;
+}
+
+interface Point2D {
+  x: number;
+  y: number;
+}
+
+function hasVerticalObstacleBetween(
+  srcId: string,
+  dstId: string,
+  srcBox: LayoutBox,
+  dstBox: LayoutBox,
+  allNodeBoxes: ReadonlyArray<{ id: string; box: LayoutBox }>,
+): boolean {
+  const minY = Math.min(srcBox.y + srcBox.height, dstBox.y + dstBox.height);
+  const maxY = Math.max(srcBox.y, dstBox.y);
+  const cx = srcBox.x + srcBox.width / 2;
+  return allNodeBoxes.some(({ id, box }) => {
+    if (id === srcId || id === dstId) return false;
+    const overlapsX = box.x < cx + 10 && box.x + box.width > cx - 10;
+    const strictlyBetweenY = box.y >= minY - 2 && box.y + box.height <= maxY + 2;
+    return overlapsX && strictlyBetweenY;
+  });
+}
+
+function routeSwimlaneEdge(
+  edge: WhiteboardEdgeSpec,
+  edges: readonly WhiteboardEdgeSpec[],
+  source: { shapeId: string; box: LayoutBox },
+  target: { shapeId: string; box: LayoutBox },
+  ctx: SwimlaneConnectorContext,
+): { fromIndex: AnchorSideIndex; toIndex: AnchorSideIndex; absWaypoints: Point2D[] } {
+  const srcCell = ctx.nodeCell.get(edge.from);
+  const dstCell = ctx.nodeCell.get(edge.to);
+  if (!srcCell || !dstCell) {
+    const { fromIndex, toIndex } = selectAnchorSides(source.box, target.box);
+    return { fromIndex, toIndex, absWaypoints: [] };
+  }
+
+  const { rowIdx: sr, colIdx: sc } = srcCell;
+  const { rowIdx: dr, colIdx: dc } = dstCell;
+  const srcCx = Math.round(source.box.x + source.box.width / 2);
+  const srcCy = Math.round(source.box.y + source.box.height / 2);
+  const dstCx = Math.round(target.box.x + target.box.width / 2);
+  const dstCy = Math.round(target.box.y + target.box.height / 2);
+  const srcKind = ctx.nodeKind.get(edge.from) ?? "action";
+  const dstKind = ctx.nodeKind.get(edge.to) ?? "action";
+
+  // 1. 同行相邻泳道
+  if (sr === dr && Math.abs(sc - dc) === 1) {
+    if (Math.abs(srcCy - dstCy) <= 4) {
+      return dc > sc
+        ? { fromIndex: 1, toIndex: 3, absWaypoints: [] }
+        : { fromIndex: 3, toIndex: 1, absWaypoints: [] };
+    }
+    if (dstCy < srcCy && srcKind === "decision" && dc < sc) {
+      return { fromIndex: 0, toIndex: 1, absWaypoints: [{ x: srcCx, y: dstCy }] };
+    }
+    if (dstCy > srcCy && srcKind === "decision") {
+      return dc > sc
+        ? { fromIndex: 2, toIndex: 3, absWaypoints: [{ x: srcCx, y: dstCy }] }
+        : { fromIndex: 2, toIndex: 1, absWaypoints: [{ x: srcCx, y: dstCy }] };
+    }
+    const fromIndex: AnchorSideIndex = dc > sc ? 1 : 3;
+    const toIndex: AnchorSideIndex = dc > sc ? 3 : 1;
+    const fromPt = getAnchorFallback(source.box, fromIndex);
+    const toPt = getAnchorFallback(target.box, toIndex);
+    const midX = Math.round((fromPt.x + toPt.x) / 2);
+    return {
+      fromIndex,
+      toIndex,
+      absWaypoints: [
+        { x: midX, y: srcCy },
+        { x: midX, y: dstCy },
+      ],
+    };
+  }
+
+  // 2. 同列泳道
+  if (sc === dc) {
+    const blocked = hasVerticalObstacleBetween(
+      edge.from,
+      edge.to,
+      source.box,
+      target.box,
+      ctx.allNodeBoxes,
+    );
+    if (!blocked) {
+      return dstCy >= srcCy
+        ? { fromIndex: 2, toIndex: 0, absWaypoints: [] }
+        : { fromIndex: 0, toIndex: 2, absWaypoints: [] };
+    }
+    const channelX = Math.round((ctx.laneXs[sc] ?? source.box.x) + ctx.laneWidth - 10);
+    const gutterY = Math.round((ctx.rowYs[dr] ?? target.box.y) + 8);
+    return {
+      fromIndex: 1,
+      toIndex: 0,
+      absWaypoints: [
+        { x: channelX, y: srcCy },
+        { x: channelX, y: gutterY },
+        { x: dstCx, y: gutterY },
+      ],
+    };
+  }
+
+  // 3. 跨行跨列
+  if (dr < sr) {
+    // 向上回退流转（如复验退回修复）
+    const toIndex: AnchorSideIndex = dc < sc ? 1 : 3;
+    return {
+      fromIndex: 0,
+      toIndex,
+      absWaypoints: [{ x: srcCx, y: dstCy }],
+    };
+  }
+
+  // 向下流转（dr > sr）
+  const gutterY = Math.round((ctx.rowYs[dr] ?? target.box.y) + 8);
+  if (srcKind === "decision") {
+    if (dc > sc) {
+      return {
+        fromIndex: 1,
+        toIndex: 0,
+        absWaypoints: [{ x: dstCx, y: srcCy }],
+      };
+    }
+    const channelX = Math.round((ctx.laneXs[sc] ?? source.box.x) + ctx.laneWidth - 10);
+    return {
+      fromIndex: 1,
+      toIndex: 0,
+      absWaypoints: [
+        { x: channelX, y: srcCy },
+        { x: channelX, y: gutterY },
+        { x: dstCx, y: gutterY },
+      ],
+    };
+  }
+
+  // 末行汇总 L 型折线（如测试复验 -> 开发登记归并）
+  const hasSameRowIncomingFromRight = edges.some((other) => {
+    if (other.to !== edge.to || other.from === edge.from) return false;
+    const otherCell = ctx.nodeCell.get(other.from);
+    return otherCell !== undefined && otherCell.rowIdx === dr && otherCell.colIdx > dc;
+  });
+  if (
+    dr === ctx.stageCount - 1 &&
+    Math.abs(sc - dc) === 1 &&
+    dstKind !== "decision" &&
+    !hasSameRowIncomingFromRight
+  ) {
+    return {
+      fromIndex: 2,
+      toIndex: dc < sc ? 1 : 3,
+      absWaypoints: [{ x: srcCx, y: dstCy }],
+    };
+  }
+
+  // 非末行跨列下行（经目标行上方走廊 Z 型正交入顶）
+  return {
+    fromIndex: 2,
+    toIndex: 0,
+    absWaypoints: [
+      { x: srcCx, y: gutterY },
+      { x: dstCx, y: gutterY },
+    ],
+  };
+}
+
 function buildConnectorShapes(
   edges: readonly WhiteboardEdgeSpec[],
   nodePlacement: ReadonlyMap<string, { shapeId: string; box: LayoutBox }>,
+  swimlaneCtx?: SwimlaneConnectorContext,
 ): Array<Record<string, unknown>> {
   return edges.map((edge, idx) => {
     const source = nodePlacement.get(edge.from)!;
     const target = nodePlacement.get(edge.to)!;
-    const { fromIndex, toIndex } = selectAnchorSides(source.box, target.box);
+
+    let fromIndex: AnchorSideIndex;
+    let toIndex: AnchorSideIndex;
+    let absWaypoints: Point2D[] = [];
+
+    if (swimlaneCtx) {
+      const routed = routeSwimlaneEdge(edge, edges, source, target, swimlaneCtx);
+      fromIndex = routed.fromIndex;
+      toIndex = routed.toIndex;
+      absWaypoints = routed.absWaypoints;
+    } else {
+      const selected = selectAnchorSides(source.box, target.box);
+      fromIndex = selected.fromIndex;
+      toIndex = selected.toIndex;
+      const fp = getAnchorFallback(source.box, fromIndex);
+      const tp = getAnchorFallback(target.box, toIndex);
+      if (fp.x !== tp.x && fp.y !== tp.y) {
+        if (fromIndex === 1 || fromIndex === 3) {
+          const midX = Math.round((fp.x + tp.x) / 2);
+          absWaypoints = [
+            { x: midX, y: fp.y },
+            { x: midX, y: tp.y },
+          ];
+        } else {
+          const midY = Math.round((fp.y + tp.y) / 2);
+          absWaypoints = [
+            { x: fp.x, y: midY },
+            { x: tp.x, y: midY },
+          ];
+        }
+      }
+    }
+
     const fromPt = getAnchorFallback(source.box, fromIndex);
     const toPt = getAnchorFallback(target.box, toIndex);
-    const x = Math.min(fromPt.x, toPt.x);
-    const y = Math.min(fromPt.y, toPt.y);
-    const width = Math.abs(toPt.x - fromPt.x);
-    const height = Math.abs(toPt.y - fromPt.y);
+    const allPts = [fromPt, ...absWaypoints, toPt];
+    const x = Math.min(...allPts.map((p) => p.x));
+    const y = Math.min(...allPts.map((p) => p.y));
+    const width = Math.max(...allPts.map((p) => p.x)) - x;
+    const height = Math.max(...allPts.map((p) => p.y)) - y;
+    const strokeDash = edge.style === "dashed" ? [6, 4] : [];
+
     return {
-      ...createBaseShapeProps({ strokeWidth: 2, sticky: 0 }),
+      ...createBaseShapeProps({ strokeWidth: 1.5, sticky: 0, strokeDash }),
       id: `edge_${idx}`,
       type: "polyLine",
       x,
@@ -845,7 +1176,7 @@ function buildConnectorShapes(
       width,
       height,
       fill: "",
-      stroke: "#646A73",
+      stroke: edge.color ?? "#334155",
       from: {
         id: source.shapeId,
         index: fromIndex,
@@ -858,7 +1189,7 @@ function buildConnectorShapes(
         edgeRatio: 0.5,
         fallback: { x: toPt.x - x, y: toPt.y - y },
       },
-      throughPoints: [] as unknown[],
+      throughPoints: absWaypoints.map((p) => ({ x: p.x - x, y: p.y - y })),
       fromMarker: null,
       toMarker: {
         type: "ArrowMarker",
@@ -870,7 +1201,7 @@ function buildConnectorShapes(
         ? {
             text: createShapeRichText(edge.label, {
               fontSize: 12,
-              color: "#4E5969",
+              color: edge.color ?? "#4E5969",
               padding: [2, 4],
             }),
           }
@@ -880,21 +1211,21 @@ function buildConnectorShapes(
 }
 
 function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, unknown>> {
-  const ORIGIN_X = 40;
-  const ORIGIN_Y = 40;
-  const TITLE_HEIGHT = 48;
-  const TITLE_GAP = 16;
-  const STAGE_COL_WIDTH = 140;
-  const COL_GAP = 16;
-  const LANE_COL_WIDTH = 240;
-  const LANE_GAP = 16;
-  const LANE_HEADER_HEIGHT = 44;
-  const HEADER_BODY_GAP = 12;
-  const ROW_GAP = 12;
+  const ORIGIN_X = 16;
+  const ORIGIN_Y = 12;
+  const TITLE_HEIGHT = spec.subtitle ? 48 : 32;
+  const TITLE_GAP = 8;
+  const STAGE_COL_WIDTH = 104;
+  const COL_GAP = 0;
+  const LANE_COL_WIDTH = 228;
+  const LANE_GAP = 0;
+  const LANE_HEADER_HEIGHT = 38;
+  const HEADER_BODY_GAP = 0;
+  const ROW_GAP = 0;
   const ROW_PADDING_Y = 20;
   const NODE_GAP_Y = 20;
-  const MIN_ROW_HEIGHT = 108;
-  const FRAME_BOTTOM_PADDING = 16;
+  const MIN_ROW_HEIGHT = 96;
+  const FRAME_BOTTOM_PADDING = 0;
 
   const tableTopY = spec.title ? ORIGIN_Y + TITLE_HEIGHT + TITLE_GAP : ORIGIN_Y;
   const stageColX = ORIGIN_X;
@@ -927,7 +1258,7 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
       const items = cellNodes.get(`${stage.id}::${lane.id}`) ?? [];
       if (items.length === 0) continue;
       const stackHeight =
-        items.reduce((sum, item) => sum + NODE_STYLE_BY_KIND[item.node.kind].height, 0) +
+        items.reduce((sum, item) => sum + getNodeBoxHeight(item.node), 0) +
         (items.length - 1) * NODE_GAP_Y;
       if (stackHeight > maxStackHeight) {
         maxStackHeight = stackHeight;
@@ -980,30 +1311,34 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
     });
   });
 
-  // 2. 可选顶置标题条
+  // 2. 可选顶置标题条（无边框，支持可选副标题）
   if (spec.title) {
     shapes.push(
-      createBoardTitleShape(spec.title, {
-        x: ORIGIN_X,
-        y: ORIGIN_Y,
-        width: totalWidth,
-        height: TITLE_HEIGHT,
-      }),
+      createBoardTitleShape(
+        spec.title,
+        {
+          x: ORIGIN_X,
+          y: ORIGIN_Y,
+          width: totalWidth,
+          height: TITLE_HEIGHT,
+        },
+        spec.subtitle,
+      ),
     );
   }
 
-  // 3. 左上角阶段列头
+  // 3. 左上角流程环节列头
   shapes.push(
     createDmlPresetShape({
       id: "stage_header",
       geom: "rect",
       box: { x: stageColX, y: tableTopY, width: STAGE_COL_WIDTH, height: LANE_HEADER_HEIGHT },
-      fill: "#F2F3F5",
-      stroke: "#C9CDD4",
+      fill: "#E5ECF6",
+      stroke: "#CBD5E1",
       text: SWIMLANE_STAGE_CORNER_TEXT,
       fontSize: 14,
       bold: true,
-      textColor: "#4E5969",
+      textColor: "#1E293B",
     }),
   );
 
@@ -1033,7 +1368,7 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
     );
   });
 
-  // 5. 左侧流程阶段单元格
+  // 5. 左侧流程环节单元格
   spec.stages.forEach((stage, rowIdx) => {
     shapes.push(
       createDmlPresetShape({
@@ -1045,25 +1380,29 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
           width: STAGE_COL_WIDTH,
           height: rowHeights[rowIdx]!,
         },
-        fill: "#F7F8FA",
-        stroke: "#C9CDD4",
+        fill: "#F4F7FB",
+        stroke: "#CBD5E1",
         text: stage.title,
         fontSize: 14,
         bold: true,
-        textColor: "#1F2329",
+        textColor: "#1E293B",
       }),
     );
   });
 
   // 6. 动作与判断节点（同格多节点纵向等距无重叠排布）
   const nodePlacement = new Map<string, { shapeId: string; box: LayoutBox }>();
+  const nodeCell = new Map<string, { rowIdx: number; colIdx: number }>();
+  const nodeKind = new Map<string, WhiteboardNodeKind>();
+  const allNodeBoxes: Array<{ id: string; box: LayoutBox }> = [];
+
   spec.stages.forEach((stage, rowIdx) => {
     spec.lanes.forEach((lane, colIdx) => {
       const items = cellNodes.get(`${stage.id}::${lane.id}`) ?? [];
       if (items.length === 0) return;
 
       const totalStackHeight =
-        items.reduce((sum, item) => sum + NODE_STYLE_BY_KIND[item.node.kind].height, 0) +
+        items.reduce((sum, item) => sum + getNodeBoxHeight(item.node), 0) +
         (items.length - 1) * NODE_GAP_Y;
       const startY = Math.round(
         rowYs[rowIdx]! + (rowHeights[rowIdx]! - totalStackHeight) / 2,
@@ -1077,11 +1416,42 @@ function layoutSwimlaneShapes(spec: NormalizedWhiteboardSpec): Array<Record<stri
         shapes,
         nodePlacement,
       });
+      for (const item of items) {
+        nodeCell.set(item.node.id, { rowIdx, colIdx });
+        nodeKind.set(item.node.id, item.node.kind);
+        const placed = nodePlacement.get(item.node.id);
+        if (placed) {
+          allNodeBoxes.push({ id: item.node.id, box: placed.box });
+        }
+      }
     });
   });
 
-  // 7. 跨泳道磁吸箭头连线
-  shapes.push(...buildConnectorShapes(spec.edges, nodePlacement));
+  // 7. 可选底部说明脚注
+  if (spec.footer) {
+    shapes.push(
+      createBoardFooterShape(spec.footer, {
+        x: ORIGIN_X,
+        y: tableTopY + totalTableHeight + 8,
+        width: totalWidth,
+        height: 24,
+      }),
+    );
+  }
+
+  // 8. 跨泳道正交避障磁吸箭头连线
+  shapes.push(
+    ...buildConnectorShapes(spec.edges, nodePlacement, {
+      nodeCell,
+      nodeKind,
+      laneXs,
+      laneWidth: LANE_COL_WIDTH,
+      rowYs,
+      rowHeights,
+      stageCount: spec.stages.length,
+      allNodeBoxes,
+    }),
+  );
   return shapes;
 }
 
@@ -1204,7 +1574,7 @@ function layoutFlowShapes(spec: NormalizedWhiteboardSpec): Array<Record<string, 
     const h =
       items.length === 0
         ? 0
-        : items.reduce((sum, item) => sum + NODE_STYLE_BY_KIND[item.node.kind].height, 0) +
+        : items.reduce((sum, item) => sum + getNodeBoxHeight(item.node), 0) +
           (items.length - 1) * ROW_GAP;
     colHeights.push(h);
   }
@@ -1255,21 +1625,21 @@ export function createWhiteboardCardNode(
       ? layoutSwimlaneShapes(spec)
       : layoutFlowShapes(spec);
   const stageWidth = Math.max(
-    800,
+    400,
     ...shapes.map(
       (s) =>
         (typeof s.x === "number" ? s.x : 0) +
         (typeof s.width === "number" ? s.width : 0) +
-        40,
+        16,
     ),
   );
   const stageHeight = Math.max(
-    600,
+    240,
     ...shapes.map(
       (s) =>
         (typeof s.y === "number" ? s.y : 0) +
         (typeof s.height === "number" ? s.height : 0) +
-        40,
+        12,
     ),
   );
 
@@ -1437,7 +1807,14 @@ export function extractWhiteboardSummaryLabels(partData: unknown): string[] | un
     }
     const shapeId = typeof shape.id === "string" ? shape.id : "";
     const isCornerHeader = shapeId === "stage_header" && text === SWIMLANE_STAGE_CORNER_TEXT;
-    const priority = shapeId === "board_title" ? 0 : type === "DMLPreset" ? 1 : 2;
+    const priority =
+      shapeId === "board_title"
+        ? 0
+        : shapeId === "board_footer"
+          ? 3
+          : type === "DMLPreset"
+            ? 1
+            : 2;
     ordered.push({ text, isCornerHeader, priority });
   }
 
