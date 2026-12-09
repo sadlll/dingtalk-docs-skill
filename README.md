@@ -438,10 +438,11 @@ EOF
 - **两种自动布局**：
   - `layout: "swimlane"`（默认）：必填非空 `lanes`（顶部角色列，支持可选 `#RRGGBB` 主题色）与 `stages`（左侧阶段行），自动生成底层泳道 `frame` 与顶部常驻可见列头标题条，同格多节点自动纵向无重叠排布。
   - `layout: "flow"`（也可用 `` ```whiteboard `` 围栏别名）：无需 `lanes` / `stages`，按有向图拓扑分层自动从左至右排布 `start` / `action` / `decision` / `end` 节点。
+- **泳道区域框**通过 `groups` 声明，每项提供 `{ id, title, startLaneId, endLaneId, startStageId, endStageId }`。按列和行的声明顺序计算范围，包含首尾。同一个节点必须只落在一个区域框内。`showGridLines: false` 隐藏泳道表格框线和分隔线，默认值为 `true`。这两个选项仅用于 `swimlane`。可用 [脱敏拓扑配置](./tests/fixtures/whiteboard-topology.json) 运行 `dtdoc whiteboard preview --content-file tests/fixtures/whiteboard-topology.json --svg-out ./topology.svg`。
 - **严格校验与预览**：可选 `title` 与 `height`（`300..1200`，默认 `600`）；对非法 JSON、未知字段、空 `nodes`、重复 ID、悬空 `laneId`/`stageId`/`from`/`to` 引用或自环在写前直接返回 `INVALID_ARGUMENT`。`--dry-run` 零 WS 建连，并在 `addedBlocks[].whiteboard` 返回布局模式、泳道、阶段、节点数与连线数摘要。
 - **只读摘要与写后回读校验**：
   - `dtdoc doc read --with-ids` / `--format json` 会将 `application/x-alidocs-plugin-draw` 卡片规范化为 `opaqueSubtype: "whiteboard"`，并自动从画布图元提取标题与节点文案生成可读 `opaqueSummary`（截断至约 100 字符）。
-  - 正式 `--yes` 提交后自动执行写后纯 HTTP 回读校验（含等待服务端快照压缩 `snapshotCompacted`），同时核验卡片位置、插件 `part` 类型（`application/x-alidocs-plugin-draw`）、全部预期节点文本、连接线锚点绑定及 `ArrowMarker` 箭头均完整落盘。
+  - 正式 `--yes` 提交后自动执行写后纯 HTTP 回读校验（含等待服务端快照压缩 `snapshotCompacted`），核验卡片位置、插件 `part` 类型、区域框与标题的位置、预期节点文本、连接线锚点及 `ArrowMarker` 箭头。
 - **能力边界**：高亮块内不可嵌套白板；不支持画布内节点级局部增量编辑子命令（修订请先读回并经确认后整块 `replace` 或 `delete`）；内嵌脑图（`/nt`）、路线图（`/lxt`）与 Draw.io 画布型流程图（`/lct`）暂不在本期写入范围内。
 
 ---

@@ -35,6 +35,15 @@ export interface WhiteboardStageSpec {
   title: string;
 }
 
+export interface WhiteboardGroupSpec {
+  id: string;
+  title: string;
+  startLaneId: string;
+  endLaneId: string;
+  startStageId: string;
+  endStageId: string;
+}
+
 export interface WhiteboardNodeSpec {
   id: string;
   label: string;
@@ -60,6 +69,8 @@ export interface WhiteboardSpec {
   height?: number;
   lanes?: WhiteboardLaneSpec[];
   stages?: WhiteboardStageSpec[];
+  groups?: WhiteboardGroupSpec[];
+  showGridLines?: boolean;
   nodes: WhiteboardNodeSpec[];
   edges?: WhiteboardEdgeSpec[];
 }
@@ -73,6 +84,8 @@ export interface NormalizedWhiteboardSpec {
   height: number;
   lanes: WhiteboardLaneSpec[];
   stages: WhiteboardStageSpec[];
+  groups?: WhiteboardGroupSpec[];
+  showGridLines?: boolean;
   nodes: Array<WhiteboardNodeSpec & { kind: WhiteboardNodeKind }>;
   edges: WhiteboardEdgeSpec[];
 }
@@ -94,11 +107,14 @@ const TOP_LEVEL_KEYS = new Set([
   "height",
   "lanes",
   "stages",
+  "groups",
+  "showGridLines",
   "nodes",
   "edges",
 ]);
 const LANE_KEYS = new Set(["id", "title", "color"]);
 const STAGE_KEYS = new Set(["id", "title"]);
+const GROUP_KEYS = new Set(["id", "title", "startLaneId", "endLaneId", "startStageId", "endStageId"]);
 const NODE_KEYS = new Set(["id", "label", "laneId", "stageId", "kind"]);
 const EDGE_KEYS = new Set(["from", "to", "label", "style", "color"]);
 
@@ -406,6 +422,68 @@ function requireNonEmptyString(value: unknown, fieldPath: string): string {
   return value.trim();
 }
 
+function readGroupRangeId(value: unknown, field: string, indexes: ReadonlyMap<string, number>): string {
+  const id = requireNonEmptyString(value, field);
+  if (!indexes.has(id)) {
+    invalidSpec(`"${field}" 引用了不存在的行列 id "${id}"。`, field);
+  }
+  return id;
+}
+
+function parseWhiteboardGroups(
+  input: unknown,
+  lanes: readonly WhiteboardLaneSpec[],
+  stages: readonly WhiteboardStageSpec[],
+  nodes: readonly WhiteboardNodeSpec[],
+): WhiteboardGroupSpec[] {
+  if (!Array.isArray(input)) {
+    invalidSpec(`字段 "groups" 必须为数组。`, "groups");
+  }
+  const laneIndexes = new Map(lanes.map(({ id }, index) => [id, index]));
+  const stageIndexes = new Map(stages.map(({ id }, index) => [id, index]));
+  const ids = new Set<string>();
+  const groupedNodes = new Map<string, string>();
+
+  return input.map((item, index) => {
+    const path = `groups[${index}]`;
+    if (!isPlainObject(item)) {
+      invalidSpec(`"${path}" 必须为对象。`, path);
+    }
+    rejectUnknownKeys(item, GROUP_KEYS, path);
+    const id = requireNonEmptyString(item.id, `${path}.id`);
+    if (ids.has(id)) {
+      invalidSpec(`分组 id "${id}" 重复。`, `${path}.id`);
+    }
+    ids.add(id);
+    const title = requireNonEmptyString(item.title, `${path}.title`);
+    const startLaneId = readGroupRangeId(item.startLaneId, `${path}.startLaneId`, laneIndexes);
+    const endLaneId = readGroupRangeId(item.endLaneId, `${path}.endLaneId`, laneIndexes);
+    const startStageId = readGroupRangeId(item.startStageId, `${path}.startStageId`, stageIndexes);
+    const endStageId = readGroupRangeId(item.endStageId, `${path}.endStageId`, stageIndexes);
+    const startLane = laneIndexes.get(startLaneId)!;
+    const endLane = laneIndexes.get(endLaneId)!;
+    const startStage = stageIndexes.get(startStageId)!;
+    const endStage = stageIndexes.get(endStageId)!;
+    if (endLane < startLane) {
+      invalidSpec(`"${path}.endLaneId" 在起始泳道之前。`, `${path}.endLaneId`);
+    }
+    if (endStage < startStage) {
+      invalidSpec(`"${path}.endStageId" 在起始阶段之前。`, `${path}.endStageId`);
+    }
+    for (const node of nodes) {
+      const lane = laneIndexes.get(node.laneId!)!;
+      const stage = stageIndexes.get(node.stageId!)!;
+      if (lane < startLane || lane > endLane || stage < startStage || stage > endStage) continue;
+      const previousGroup = groupedNodes.get(node.id);
+      if (previousGroup !== undefined) {
+        invalidSpec(`节点 "${node.id}" 同时属于分组 "${previousGroup}" 和 "${id}"。`, path);
+      }
+      groupedNodes.set(node.id, id);
+    }
+    return { id, title, startLaneId, endLaneId, startStageId, endStageId };
+  });
+}
+
 export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhiteboardSpec {
   const trimmed = rawJson.trim();
   if (trimmed.length === 0) {
@@ -435,6 +513,17 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
     invalidSpec(`字段 "layout" 必须为 "swimlane" 或 "flow"。`, "layout");
   }
   const layout = rawLayout as WhiteboardLayout;
+  if (layout === "flow") {
+    for (const field of ["groups", "showGridLines"] as const) {
+      if (parsed[field] !== undefined) {
+        invalidSpec(`字段 "${field}" 仅支持 swimlane 布局。`, field);
+      }
+    }
+  }
+  const showGridLines = parsed.showGridLines;
+  if (showGridLines !== undefined && typeof showGridLines !== "boolean") {
+    invalidSpec(`字段 "showGridLines" 必须为布尔值。`, "showGridLines");
+  }
 
   let title: string | undefined;
   if (parsed.title !== undefined) {
@@ -587,6 +676,10 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
     });
   }
 
+  const groups = parsed.groups === undefined
+    ? undefined
+    : parseWhiteboardGroups(parsed.groups, lanes, stages, nodes);
+
   // 校验 edges
   const edges: WhiteboardEdgeSpec[] = [];
   if (parsed.edges !== undefined) {
@@ -648,6 +741,8 @@ export function parseAndValidateWhiteboardSpec(rawJson: string): NormalizedWhite
     height,
     lanes,
     stages,
+    ...(groups === undefined ? {} : { groups }),
+    ...(showGridLines === undefined ? {} : { showGridLines }),
     nodes,
     edges,
   };
@@ -1237,6 +1332,48 @@ function buildConnectorShapes(
   });
 }
 
+function createGroupShapes(
+  index: number,
+  playOrder: number,
+  title: string,
+  box: LayoutBox,
+): Array<Record<string, unknown>> {
+  const titleWidth = Math.min(box.width - 16, Array.from(title).length * 12 + 4);
+  return [
+    {
+      ...createBaseShapeProps({ strokeWidth: 1.5, sticky: -1 }),
+      id: `group_frame_${index}`,
+      type: "frame",
+      playOrder,
+      titleHeight: 18,
+      titleWidth,
+      ...box,
+      fill: "transparent",
+      stroke: "#334155",
+      text: createShapeRichText(title, {
+        fontSize: 12,
+        horizontalAlign: "left",
+        verticalAlign: "top",
+        placeholderText: "",
+      }),
+    },
+    // 原生框架标题在阅读态隐藏，框内的可见标题图元会随框一起移动。
+    createDmlPresetShape({
+      id: `group_title_${index}`,
+      geom: "rect",
+      box: { x: box.x + 8, y: box.y + 2, width: titleWidth, height: 17 },
+      fill: "transparent",
+      stroke: "transparent",
+      strokeWidth: 0,
+      text: title,
+      fontSize: 12,
+      bold: true,
+      horizontalAlign: "left",
+      padding: [0, 0],
+    }),
+  ];
+}
+
 function layoutSwimlaneShapes(
   spec: NormalizedWhiteboardSpec,
   markerPrefix: string,
@@ -1256,6 +1393,8 @@ function layoutSwimlaneShapes(
   const NODE_GAP_Y = 14;
   const MIN_ROW_HEIGHT = 104;
   const FRAME_BOTTOM_PADDING = 0;
+  const showGridLines = spec.showGridLines !== false;
+  const gridStrokeWidth = showGridLines ? 1 : 0;
 
   const tableTopY = spec.title ? ORIGIN_Y + TITLE_HEIGHT + TITLE_GAP : ORIGIN_Y;
   const stageColX = ORIGIN_X;
@@ -1387,11 +1526,30 @@ function layoutSwimlaneShapes(
 
   const shapes: Array<Record<string, unknown>> = [];
 
-  // 1. 底层泳道 frame 容器（清空 frame 自身文案，防止编辑态在标题区浮现重复列名）
+  // 1. 钉钉给原生 frame 补绘默认边框。无描边的列底色要透出底层的分组框。
   spec.lanes.forEach((lane, colIdx) => {
     const palette = LANE_PALETTE[colIdx % LANE_PALETTE.length]!;
-    const stroke = lane.color ?? palette.stroke;
     const frameFill = lane.color ? "#FAFBFC" : palette.frameFill;
+    const box = { x: laneXs[colIdx]!, y: tableTopY, width: LANE_COL_WIDTH, height: totalTableHeight };
+    if (!showGridLines) {
+      // 将背景在白底上的颜色保持在同一色阶，同时让下方的框线透出。
+      const fill = `#${[1, 3, 5].map((offset) => {
+        const channel = Number.parseInt(frameFill.slice(offset, offset + 2), 16);
+        return Math.max(0, 2 * channel - 255).toString(16).padStart(2, "0");
+      }).join("")}`;
+      shapes.push({
+        ...createDmlPresetShape({
+          id: `lane_background_${colIdx}`,
+          geom: "rect",
+          box,
+          fill,
+          stroke: "transparent",
+          strokeWidth: 0,
+        }),
+        opacity: 0.5,
+      });
+      return;
+    }
     shapes.push({
       ...createBaseShapeProps({ strokeWidth: 1, sticky: -1 }),
       id: `lane_frame_${colIdx}`,
@@ -1399,12 +1557,9 @@ function layoutSwimlaneShapes(
       playOrder: colIdx + 1,
       titleHeight: 0,
       titleWidth: 0,
-      x: laneXs[colIdx]!,
-      y: tableTopY,
-      width: LANE_COL_WIDTH,
-      height: totalTableHeight,
+      ...box,
       fill: frameFill,
-      stroke,
+      stroke: lane.color ?? palette.stroke,
       text: createShapeRichText("", {
         fontSize: 12,
         horizontalAlign: "left",
@@ -1437,7 +1592,8 @@ function layoutSwimlaneShapes(
       geom: "rect",
       box: { x: stageColX, y: tableTopY, width: STAGE_COL_WIDTH, height: LANE_HEADER_HEIGHT },
       fill: "#E4ECF5",
-      stroke: "#CBD5E1",
+      stroke: showGridLines ? "#CBD5E1" : "transparent",
+      strokeWidth: gridStrokeWidth,
       text: SWIMLANE_STAGE_CORNER_TEXT,
       fontSize: 14,
       bold: true,
@@ -1448,7 +1604,7 @@ function layoutSwimlaneShapes(
   // 4. 顶部常驻可见的 DMLPreset(rect) 泳道列头标题条（规避非选中预览态 frame 标题隐藏陷阱）
   spec.lanes.forEach((lane, colIdx) => {
     const palette = LANE_PALETTE[colIdx % LANE_PALETTE.length]!;
-    const stroke = lane.color ?? palette.stroke;
+    const stroke = showGridLines ? (lane.color ?? palette.stroke) : "transparent";
     const headerFill = lane.color ? "#F2F6FF" : palette.headerFill;
     const headerText = lane.color ?? palette.headerText;
     shapes.push(
@@ -1463,6 +1619,7 @@ function layoutSwimlaneShapes(
         },
         fill: headerFill,
         stroke,
+        strokeWidth: gridStrokeWidth,
         text: lane.title,
         fontSize: 15,
         bold: true,
@@ -1495,41 +1652,51 @@ function layoutSwimlaneShapes(
   });
 
   // 5b. 流程环节列外框（左/底实线）与贯穿全表的横向虚线行分隔线
-  shapes.push(
-    createDmlPresetShape({
-      id: "stage_border_left",
-      geom: "line",
-      box: { x: stageColX, y: bodyTopY, width: 0, height: totalBodyHeight },
-      fill: "transparent",
-      stroke: "#CBD5E1",
-      strokeWidth: 1,
-      strokeDash: [],
-    }),
-  );
-  shapes.push(
-    createDmlPresetShape({
-      id: "stage_border_bottom",
-      geom: "line",
-      box: { x: stageColX, y: bodyTopY + totalBodyHeight, width: STAGE_COL_WIDTH, height: 0 },
-      fill: "transparent",
-      stroke: "#CBD5E1",
-      strokeWidth: 1,
-      strokeDash: [],
-    }),
-  );
-  for (let rowIdx = 1; rowIdx < spec.stages.length; rowIdx += 1) {
+  if (showGridLines) {
     shapes.push(
       createDmlPresetShape({
-        id: `row_divider_${rowIdx}`,
+        id: "stage_border_left",
         geom: "line",
-        box: { x: stageColX, y: rowYs[rowIdx]!, width: totalWidth, height: 0 },
+        box: { x: stageColX, y: bodyTopY, width: 0, height: totalBodyHeight },
         fill: "transparent",
         stroke: "#CBD5E1",
-        strokeWidth: 1,
-        strokeDash: [5, 4],
+      }),
+      createDmlPresetShape({
+        id: "stage_border_bottom",
+        geom: "line",
+        box: { x: stageColX, y: bodyTopY + totalBodyHeight, width: STAGE_COL_WIDTH, height: 0 },
+        fill: "transparent",
+        stroke: "#CBD5E1",
       }),
     );
+    for (let rowIdx = 1; rowIdx < spec.stages.length; rowIdx += 1) {
+      shapes.push(
+        createDmlPresetShape({
+          id: `row_divider_${rowIdx}`,
+          geom: "line",
+          box: { x: stageColX, y: rowYs[rowIdx]!, width: totalWidth, height: 0 },
+          fill: "transparent",
+          stroke: "#CBD5E1",
+          strokeDash: [5, 4],
+        }),
+      );
+    }
   }
+
+  spec.groups?.forEach((group, index) => {
+    const firstColumnX = laneXs[laneIdxById.get(group.startLaneId)!]!;
+    const lastColumnX = laneXs[laneIdxById.get(group.endLaneId)!]!;
+    const firstRowY = rowYs[stageIdxById.get(group.startStageId)!]!;
+    const lastRow = stageIdxById.get(group.endStageId)!;
+    const lastRowBottom = rowYs[lastRow]! + rowHeights[lastRow]!;
+    const playOrder = (showGridLines ? spec.lanes.length : 0) + index + 1;
+    shapes.push(...createGroupShapes(index, playOrder, group.title, {
+      x: firstColumnX + 4,
+      y: firstRowY + 2,
+      width: lastColumnX + LANE_COL_WIDTH - firstColumnX - 8,
+      height: lastRowBottom - firstRowY - 4,
+    }));
+  });
 
   // 6. 动作与判断节点（同格多节点纵向等距无重叠排布）
   const nodePlacement = new Map<string, { shapeId: string; box: LayoutBox }>();
@@ -1987,6 +2154,9 @@ export function renderWhiteboardPreviewSvg(
     const fill = fillRaw === "" || fillRaw === "transparent" ? "none" : fillRaw;
     const stroke = strokeRaw === "" || strokeRaw === "transparent" ? "none" : strokeRaw;
     const strokeWidth = typeof shape.strokeWidth === "number" ? shape.strokeWidth : 1;
+    const opacityAttr = typeof shape.opacity === "number" && shape.opacity !== 1
+      ? ` opacity="${shape.opacity}"`
+      : "";
     const strokeDash = Array.isArray(shape.strokeDash)
       ? shape.strokeDash.filter((n): n is number => typeof n === "number")
       : [];
@@ -2016,7 +2186,7 @@ export function renderWhiteboardPreviewSvg(
       } else {
         const rxAttr = geom === "roundRect" ? ' rx="8" ry="8"' : "";
         elements.push(
-          `<rect id="${escapeXml(id)}" x="${x}" y="${y}" width="${width}" height="${height}"${rxAttr} fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"/>`,
+          `<rect id="${escapeXml(id)}" x="${x}" y="${y}" width="${width}" height="${height}"${rxAttr} fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${opacityAttr}/>`,
         );
       }
 
@@ -2362,6 +2532,19 @@ export function verifyWhiteboardPluginPart(
     reasons.push(
       `回读白板插件 part（id=${expected.partId}）泳道 frame 数量不足（预期至少 ${expectedFrames}，实际 ${actualFrames}）`,
     );
+  }
+
+  // 分组依赖页面坐标做几何归属，必须核对框架与可见标题的位置和范围。
+  for (const shape of expectedShapes ?? []) {
+    if (typeof shape.id !== "string" || !/^group_(frame|title)_/.test(shape.id)) continue;
+    const actual = actualShapes.find((candidate) => candidate.id === shape.id);
+    if (
+      !actual || actual.type !== shape.type ||
+      ["x", "y", "width", "height"].some((key) => actual[key] !== shape[key]) ||
+      extractRichTextPlain(actual.text) !== extractRichTextPlain(shape.text)
+    ) {
+      reasons.push(`回读白板插件 part（id=${expected.partId}）分组图元 "${shape.id}" 缺失或范围、标题不匹配`);
+    }
   }
 
   // 3. 核验全部预期连线的 from.id / to.id 绑定、ArrowMarker 对象格式及可选边标签

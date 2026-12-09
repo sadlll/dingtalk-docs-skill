@@ -1,0 +1,37 @@
+{
+  "layout": "swimlane",
+  "title": "脱敏网络拓扑",
+  "footer": "图例：实线箭头表示请求流向，区域框表示网络边界。",
+  "showGridLines": false,
+  "lanes": [
+    { "id": "entry", "title": "入口" },
+    { "id": "relay", "title": "中转" },
+    { "id": "target", "title": "目标" }
+  ],
+  "stages": [
+    { "id": "request", "title": "请求链路" },
+    { "id": "notes", "title": "环境说明" }
+  ],
+  "groups": [
+    {
+      "id": "cloud",
+      "title": "云侧边界",
+      "startLaneId": "relay",
+      "endLaneId": "target",
+      "startStageId": "request",
+      "endStageId": "notes"
+    }
+  ],
+  "nodes": [
+    { "id": "entry", "label": "请求入口", "laneId": "entry", "stageId": "request" },
+    { "id": "relay", "label": "云侧中转", "laneId": "relay", "stageId": "request" },
+    { "id": "target", "label": "目标云服务", "laneId": "target", "stageId": "request" },
+    { "id": "site", "label": "公司现场网", "laneId": "entry", "stageId": "notes" },
+    { "id": "legacy", "label": "联通云存量环境", "laneId": "entry", "stageId": "notes" },
+    { "id": "monitor", "label": "云侧监测", "laneId": "target", "stageId": "notes" }
+  ],
+  "edges": [
+    { "from": "entry", "to": "relay" },
+    { "from": "relay", "to": "target" }
+  ]
+}

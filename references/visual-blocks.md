@@ -28,10 +28,50 @@
   - 顶层字段：`schemaVersion`（`"1.0"`）、`layout`（`"swimlane"` | `"flow"`）、`title`、`subtitle`、`footer`、`height`（300–1200 整数）、`lanes`（`[{ id, title, color? }]`）、`stages`（`[{ id, title }]`）、`nodes`（`[{ id, label, laneId?, stageId?, kind? }]`）、`edges`（`[{ from, to, label?, style?: "solid" | "dashed", color? }]`）。
   - 节点样式：`kind` 为 `start` | `end` | `action` | `decision`；`label` 支持 `\n` 双行排版（首行主标题、次行副说明）。
   - 泳道排版：内嵌表格列头与 `流程环节` 行列自适应、`stage_cell_*` 透明边框配合贯穿全表的横向虚线分隔线及上下通道避障，连线自动正交避障并绑定 `ArrowMarker` 箭头。
+  - `swimlane` 可选 `groups`（`[{ id, title, startLaneId, endLaneId, startStageId, endStageId }]`）。范围按 `lanes` 和 `stages` 的声明顺序计算，包含起止列和行。起止相同表示一列或一行。未知 ID、反转区间、重复分组 ID 或同一节点落在多个框内均返回带字段路径的 `INVALID_ARGUMENT`。
+  - `swimlane` 可选 `showGridLines`（布尔值，默认 `true`）。设为 `false` 后隐藏布局生成的表格框线和分隔线。预览时逐项核对区域框范围、附注、节点所在列、连线方向和图例。
 - **离线预检与画布留白校准**：
   - 写前优先执行 `dtdoc whiteboard preview --content-file <path> --svg-out <preview.svg>`（或 `doc update --dry-run`），零网络校验规格并读取返回的 `stageWidth`、`stageHeight` 与 `recommendedHeight`（`Math.round(762 * stageHeight / stageWidth)`，用于在标准阅读列宽下保持四周留白对称）。
   - 检查导出 SVG 的节点折行、虚线分隔与箭头标签后，再以 `recommendedHeight` 更新规格并提交线上写入。
 - **读取与摘要**：`doc read --with-ids` / `--format json` / `--summary` 自动识别为 `opaqueSubtype: "whiteboard"`，并将标题、泳道、阶段、节点文案提取为 `opaqueSummary`。
+
+#### 脱敏拓扑示例
+
+将以下 JSON 保存为 `topology.json`，运行 `dtdoc whiteboard preview --content-file topology.json --svg-out topology.svg`。用于 `doc update` 时，把同一份 JSON 放进顶层 `dingtalk-whiteboard` 围栏。
+
+```json
+{
+  "layout": "swimlane",
+  "title": "脱敏网络拓扑",
+  "footer": "图例：箭头表示请求流向，区域框表示网络边界。",
+  "showGridLines": false,
+  "lanes": [
+    { "id": "entry", "title": "入口" },
+    { "id": "relay", "title": "中转" },
+    { "id": "target", "title": "目标" }
+  ],
+  "stages": [
+    { "id": "request", "title": "请求链路" },
+    { "id": "notes", "title": "环境说明" }
+  ],
+  "groups": [{
+    "id": "cloud",
+    "title": "云侧边界",
+    "startLaneId": "relay",
+    "endLaneId": "target",
+    "startStageId": "request",
+    "endStageId": "notes"
+  }],
+  "nodes": [
+    { "id": "entry", "label": "请求入口", "laneId": "entry", "stageId": "request" },
+    { "id": "relay", "label": "云侧中转", "laneId": "relay", "stageId": "request" },
+    { "id": "target", "label": "目标云服务", "laneId": "target", "stageId": "request" },
+    { "id": "site", "label": "公司现场网", "laneId": "entry", "stageId": "notes" },
+    { "id": "legacy", "label": "联通云存量环境", "laneId": "entry", "stageId": "notes" }
+  ],
+  "edges": [{ "from": "entry", "to": "relay" }, { "from": "relay", "to": "target" }]
+}
+```
 
 ## 三、块级修订与保留块门禁
 
