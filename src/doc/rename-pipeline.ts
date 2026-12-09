@@ -27,6 +27,7 @@ export const MAX_DOCUMENT_TITLE_LENGTH = 255;
 
 // 禁止 \r / \n / \t 及所有 ASCII 控制字符（0x00–0x1F、0x7F）
 // eslint-disable-next-line no-control-regex
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ASCII control character validation
 export const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
 const AUTH_OR_PERMISSION_ERROR_CODES = new Set(["307", "401", "403"]);
