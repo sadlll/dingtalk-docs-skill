@@ -2,7 +2,7 @@
  * CLI 统一响应契约、标准错误码与退出码映射
  */
 
-export type TransportKind = "http" | "ws" | "playwright";
+export type TransportKind = "http" | "ws" | "playwright" | "local";
 
 export type ErrorCode =
   | "AUTH_MISSING"

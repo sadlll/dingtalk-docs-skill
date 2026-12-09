@@ -1033,7 +1033,7 @@ describe("简单表格（GFM ↔ 原生 table/tr/tc）双向读写与复杂表�
     // 3. 检查落盘的公式插件 part 载荷未被污染为 \|x\| 或 P(A\|B)
     const persistedDoc = server.getDocument(targetNodeId);
     const persistedParts = (
-      persistedDoc?.packageContent as {
+      persistedDoc!.packageContent as {
         parts: Record<string, { type?: string; data?: { formula?: string } }>;
       }
     ).parts;

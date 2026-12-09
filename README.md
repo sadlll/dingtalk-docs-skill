@@ -117,6 +117,13 @@ dtdoc doc read "<nodeId>" --with-ids
 
 # 输出完整结构化 JSON 块模型（保留块可含 opaqueSubtype、opaqueSummary，原始 JSONML 在 raw 字段）
 dtdoc doc read "<nodeId>" --format json
+
+# 省 Token 紧凑摘要模式：不返回 markdown 与 raw，仅输出 revision、统计与每块短摘要
+dtdoc doc read "<nodeId>" --summary
+
+# 查看结构化 JSON 帮助或离线校验/预览白板 SVG
+dtdoc --help
+dtdoc whiteboard preview --content-file ./board.md --svg-out ./board-preview.svg
 ```
 
 有子类型或摘要的保留块会在 Markdown 占位符中显示相应元信息。读不到这两项时沿用原占位符。`--with-ids` 还会显式标出可用于批量清理的空段落。以下是返回的 `data.markdown` 摘录。
@@ -476,7 +483,8 @@ EOF
 默认测试套件全部针对本地内存级 `FakeAlidocsServer`（HTTP + WebSocket）与临时目录会话文件运行，**不会触发任何真实钉钉网络请求**：
 
 ```bash
-npm run check   # 等价于 npm run typecheck && npm test && npm run build
+npm run check   # 等价于 npm run lint && npm run typecheck && npm test && npm run build
+git config core.hooksPath .githooks   # 可选：启用提交前本地 lint/typecheck/安全守门钩子
 ```
 
 ### 手工线上冒烟校验（Live Smoke）

@@ -18,10 +18,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/bin/dtdoc.js', 0o755))\"",
+    "lint": "biome lint src tests",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm test && npm run build",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
     "presmoke:live": "npm run build --silent",
     "smoke:live": "node scripts/live-smoke.mjs",
     "presmoke:live:write": "npm run build --silent",
@@ -31,6 +32,7 @@
     "playwright-core": "^1.52.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^22.15.0",
     "@types/ws": "^8.18.2",
     "typescript": "^5.8.3",

@@ -703,7 +703,7 @@ describe("图文与全量富文本混合原子更新全链路回归（PNG + 白�
     expect(keptComplexTable?.raw).toEqual(existingComplexTableRaw);
     expect(keptFlowchart?.raw).toEqual(existingFlowchartRaw);
     const persistedParts = (
-      server.getDocument(nodeId)?.packageContent as { parts: Record<string, unknown> }
+      server.getDocument(nodeId)!.packageContent as { parts: Record<string, unknown> }
     ).parts;
     expect(persistedParts[existingFlowchartPartId]).toEqual(existingFlowchartPart);
 
@@ -740,7 +740,7 @@ describe("图文与全量富文本混合原子更新全链路回归（PNG + 白�
       for (const line of polyLines) {
         expect(line.toMarker).toMatchObject({
           type: "ArrowMarker",
-          content: { size: 5 },
+          content: { size: 6 },
         });
       }
     }

@@ -411,7 +411,7 @@ describe("四类富文本混合文档端到端回归验收（简单表格/文本
     expect(appendDeltaFrame).toBeDefined();
     const appendOps = JSON.parse(
       String(
-        (appendDeltaFrame?.frame.payload as Record<string, unknown>).operations,
+        (appendDeltaFrame!.frame.payload as Record<string, unknown>).operations,
       ),
     ) as Array<{ targetId: string; targetType: string; groupKey?: string }>;
     expect(appendOps).toHaveLength(8);

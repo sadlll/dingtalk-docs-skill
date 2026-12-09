@@ -1,0 +1,41 @@
+# 富文本块与受控视觉块（`/tp`、`/bb`）参考指南
+
+## 一、四类双向无损富文本块（`ADR-0003`）
+
+标准 Markdown 与钉钉原生块双向无损往返；复杂块自动归为**保留块（Opaque Block）**受防误删保护：
+
+| 富文本块 | 推荐 Markdown 语法 | 边界与降级规则 |
+|---|---|---|
+| 简单表格（`table`） | 标准 GFM 表格：表头 + `\| --- \|` 分隔行 + 数据行；支持行内格式、行内公式、`<br>` 换行与 `\\|` 转义 | 自动估算列宽并加粗表头；含合并单元格、自定义着色、单元格多块/保留元素或分栏（`sr: true`）的表格保持为保留块 |
+| 文本绘图（`text_diagram`） | ```` ```mermaid ```` 围栏代码块（flowchart / sequence / state / class / er / gantt） | 默认写入钉钉原生文本绘图卡片；纯代码展示用 ```` ```text ````；已有画布型流程图（`/lct`）保持为保留块 |
+| 简单高亮块（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | 支持多段落、列表、行内格式与公式，按语义映射底色；普通 `> ...` 为标准引用；嵌套图片/复杂表格等保留元素时整块降级为保留块 |
+| 数学公式 | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$` | 自动跳过普通货币与孤立 `$`（`$100`、`\$`）；可用于段落、简单表格单元格与简单高亮块 |
+
+## 二、两类受控写入视觉块（`ADR-0005`）
+
+经统一 `dtdoc doc update`（`insert` / `append` / `replace`）写入；因不可与纯 Markdown 100% 双向无损往返，落盘后仍归为**受保护的保留块**：
+
+### 1. 本地 PNG 内联图片（`img`，`/tp`）
+
+- **语法**：独立段落仅放置一张本地图片：`![alt](./path.png)`（支持 `<path with spaces>` 与可选标题，禁止与普通文字混排在同一段落）。
+- **路径解析**：`--content-file` 相对 Markdown 文件目录解析；`--content` / `stdin` 相对当前工作目录（`cwd`）解析。
+- **写前校验与门禁**：本地校验 PNG 魔数、`IHDR` 像素宽高与体积上限（`20 MiB`）；**禁止远程 `http://` / `https://` / `data:` URL**（Fail-Fast 返回 `INVALID_ARGUMENT`）。
+- **上传与回读**：`--dry-run` 仅本地预检（**零上传**、零 WS）；`--yes` 后走纯 HTTP 两步直传并回读核验 `src` 与 `resourceId`。
+
+### 2. 声明式内嵌白板（`card`，`/bb`）
+
+- **语法**：顶层围栏代码块 ```` ```dingtalk-whiteboard ```` 或别名 ```` ```whiteboard ````，输入高层声明式 JSON：
+  - 顶层字段：`schemaVersion`（`"1.0"`）、`layout`（`"swimlane"` | `"flow"`）、`title`、`subtitle`、`footer`、`height`（300–1200 整数）、`lanes`（`[{ id, title, color? }]`）、`stages`（`[{ id, title }]`）、`nodes`（`[{ id, label, laneId?, stageId?, kind? }]`）、`edges`（`[{ from, to, label?, style?: "solid" | "dashed", color? }]`）。
+  - 节点样式：`kind` 为 `start` | `end` | `action` | `decision`；`label` 支持 `\n` 双行排版（首行主标题、次行副说明）。
+  - 泳道排版：内嵌表格列头与 `流程环节` 行列自适应、`stage_cell_*` 透明边框配合贯穿全表的横向虚线分隔线及上下通道避障，连线自动正交避障并绑定 `ArrowMarker` 箭头。
+- **离线预检与画布留白校准**：
+  - 写前优先执行 `dtdoc whiteboard preview --content-file <path> --svg-out <preview.svg>`（或 `doc update --dry-run`），零网络校验规格并读取返回的 `stageWidth`、`stageHeight` 与 `recommendedHeight`（`Math.round(762 * stageHeight / stageWidth)`，用于在标准阅读列宽下保持四周留白对称）。
+  - 检查导出 SVG 的节点折行、虚线分隔与箭头标签后，再以 `recommendedHeight` 更新规格并提交线上写入。
+- **读取与摘要**：`doc read --with-ids` / `--format json` / `--summary` 自动识别为 `opaqueSubtype: "whiteboard"`，并将标题、泳道、阶段、节点文案提取为 `opaqueSummary`。
+
+## 三、块级修订与保留块门禁
+
+- **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
+- **锚定与替换保留块（`/tp`、`/bb`）**：
+  - 以保留块作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**。
+  - 对已有保留块执行 `replace` / `delete` 将触发 `OPAQUE_BLOCK_PROTECTED`，对含保留块的文档执行 `overwrite` 将触发 `UNSUPPORTED_OVERWRITE_RISK`；须向用户展示影响摘要并获明确确认后再带 `--force --yes` 提交。
