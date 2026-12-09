@@ -925,18 +925,44 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
   });
 });
 
+function readSkillBundleContent(): string {
+  const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+  const refFiles = [
+    "references/visual-blocks.md",
+    "references/doc-rename.md",
+    "references/error-recovery.md",
+  ];
+  const refContents = refFiles.map((relPath) =>
+    fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8"),
+  );
+  return [skillContent, ...refContents].join("\n\n");
+}
+
 describe("SKILL.md 与 README.md 契约一致性", () => {
-  it("SKILL.md 具备有效 Agent Skill frontmatter，并覆盖全部 dtdoc 命令、参数、更新模式与标准错误码", () => {
+  it("SKILL.md 具备有效 Agent Skill frontmatter、控制核心体积并指向完整 references 包，覆盖全部 dtdoc 命令、参数、更新模式与标准错误码", () => {
     const skillPath = path.join(REPO_ROOT, "SKILL.md");
     expect(fs.existsSync(skillPath)).toBe(true);
 
-    const content = fs.readFileSync(skillPath, "utf8");
-    const frontmatterMatch = /^---\n([\s\S]*?)\n---\n/.exec(content);
+    const skillContent = fs.readFileSync(skillPath, "utf8");
+    expect(Buffer.byteLength(skillContent, "utf8")).toBeLessThanOrEqual(8500);
+
+    for (const refPath of [
+      "references/visual-blocks.md",
+      "references/doc-rename.md",
+      "references/error-recovery.md",
+    ]) {
+      expect(fs.existsSync(path.join(REPO_ROOT, refPath)), `缺少按需参考文件: ${refPath}`).toBe(true);
+      expect(skillContent).toContain(refPath);
+    }
+
+    const frontmatterMatch = /^---\n([\s\S]*?)\n---\n/.exec(skillContent);
     expect(frontmatterMatch).not.toBeNull();
 
     const frontmatter = frontmatterMatch?.[1] ?? "";
     expect(frontmatter).toMatch(/^name:\s*\S+/m);
     expect(frontmatter).toMatch(/^description:\s*\S+/m);
+
+    const bundleContent = readSkillBundleContent();
 
     for (const cmd of [
       "dtdoc auth login",
@@ -945,17 +971,20 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "dtdoc doc read",
       "dtdoc doc rename",
       "dtdoc doc update",
+      "dtdoc whiteboard preview",
+      "dtdoc --help",
     ]) {
-      expect(content).toContain(cmd);
+      expect(bundleContent).toContain(cmd);
     }
 
     for (const mode of createDefaultUpdateModeRegistry().listModes()) {
-      expect(content).toContain(mode);
+      expect(skillContent).toContain(mode);
     }
 
     for (const flag of [
       "--format",
       "--with-ids",
+      "--summary",
       "--title",
       "--expected-title",
       "--block-id",
@@ -966,40 +995,41 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "--dry-run",
       "--yes",
       "--force",
+      "--svg-out",
     ]) {
-      expect(content).toContain(flag);
+      expect(bundleContent).toContain(flag);
     }
 
     for (const errorCode of Object.keys(ERROR_EXIT_CODES)) {
-      expect(content).toContain(errorCode);
+      expect(bundleContent).toContain(errorCode);
     }
   });
 
-  it("SKILL.md 包含防魔改硬性契约、四类无损富文本块推荐语法及块级修订规范", () => {
-    const skillPath = path.join(REPO_ROOT, "SKILL.md");
-    const content = fs.readFileSync(skillPath, "utf8");
+  it("SKILL 包包含防魔改硬性契约、四类无损富文本块推荐语法及块级修订规范", () => {
+    const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+    const bundleContent = readSkillBundleContent();
 
-    // 硬性防魔改契约：严禁复制/临时魔改 dtdoc 源码或绕过 CLI 私自拼接未验证 JSONML 协议
-    expect(content).toMatch(/严禁.*(?:复制|魔改).*dtdoc/);
-    expect(content).toMatch(/JSONML/);
-    expect(content).toMatch(/(?:说明能力边界|说明限制|告知用户)/);
+    // 硬性防魔改契约：保留在主 SKILL.md 顶层
+    expect(skillContent).toMatch(/严禁.*(?:复制|魔改).*dtdoc/);
+    expect(skillContent).toMatch(/JSONML/);
+    expect(skillContent).toMatch(/(?:说明能力边界|说明限制|告知用户)/);
 
     // 四类无损富文本块推荐 Markdown 语法
-    expect(content).toMatch(/\\?\| --- \\?\|/);
-    expect(content).toContain("```mermaid");
+    expect(bundleContent).toMatch(/\\?\| --- \\?\|/);
+    expect(bundleContent).toContain("```mermaid");
     for (const alertType of ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]) {
-      expect(content).toContain(alertType);
+      expect(bundleContent).toContain(alertType);
     }
-    expect(content).toContain("[!NOTE");
-    expect(content).toContain("$...$");
-    expect(content).toContain("$$...$$");
+    expect(bundleContent).toContain("[!NOTE");
+    expect(bundleContent).toContain("$...$");
+    expect(bundleContent).toContain("$$...$$");
 
     // 块级修订工作流：先 read --with-ids 再整块 replace --block-id
-    expect(content).toContain("read");
-    expect(content).toContain("--with-ids");
-    expect(content).toContain("replace");
-    expect(content).toContain("--block-id");
-    expect(content).toMatch(/整块.*replace|replace.*--block-id/);
+    expect(bundleContent).toContain("read");
+    expect(bundleContent).toContain("--with-ids");
+    expect(bundleContent).toContain("replace");
+    expect(bundleContent).toContain("--block-id");
+    expect(bundleContent).toMatch(/整块.*replace|replace.*--block-id/);
   });
 
   it("README.md 包含完整的安装、认证、CLI 用法、手工冒烟与 Agent Skill 挂载说明", () => {
@@ -1063,11 +1093,12 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(liveSmokeSection).toContain("UNSUPPORTED_OVERWRITE_RISK");
   });
 
-  it("SKILL.md 与 README.md 同步覆盖本地 PNG（/tp）与声明式内嵌白板（/bb）契约、限制边界与保留块门禁 (#29)", () => {
+  it("SKILL 包与 README.md 同步覆盖本地 PNG（/tp）与声明式内嵌白板（/bb）契约、限制边界与保留块门禁 (#29)", () => {
     const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+    const bundleContent = readSkillBundleContent();
     const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
 
-    // SKILL.md：本地 PNG 契约（独立段落、路径解析、--dry-run 零上传、禁止远程 URL、保留块门禁）
+    // SKILL 包：本地 PNG 与白板（含 subtitle / footer / edges[].style / edges[].color / whiteboard preview）契约
     for (const token of [
       "![",
       ".png",
@@ -1080,13 +1111,19 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "```whiteboard",
       "swimlane",
       "flow",
+      "subtitle",
+      "footer",
+      'style?: "solid" | "dashed"',
+      "whiteboard preview",
+      "--svg-out",
+      "recommendedHeight",
       'opaqueSubtype: "whiteboard"',
       "opaqueSummary",
       "OPAQUE_BLOCK_PROTECTED",
       "UNSUPPORTED_OVERWRITE_RISK",
       "ADR-0005",
     ]) {
-      expect(skillContent, `SKILL.md 缺少关键契约项: ${token}`).toContain(token);
+      expect(bundleContent, `SKILL 包缺少关键契约项: ${token}`).toContain(token);
     }
     // SKILL.md 不再把图片或内嵌白板笼统归为“不支持写入”
     expect(skillContent).not.toContain("评论/图片与附件上传");
@@ -1117,8 +1154,8 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     }
   });
 
-  it("SKILL.md 与 README.md 同步覆盖 dtdoc doc rename 纯 HTTP 改名契约、ADR-0006、错误码与产品边界 (#34)", () => {
-    const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+  it("SKILL 包与 README.md 同步覆盖 dtdoc doc rename 纯 HTTP 改名契约、ADR-0006、错误码与产品边界 (#34)", () => {
+    const bundleContent = readSkillBundleContent();
     const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
 
     for (const token of [
@@ -1134,7 +1171,7 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "UNSUPPORTED_CONTENT_TYPE",
       "INVALID_ARGUMENT",
     ]) {
-      expect(skillContent, `SKILL.md 缺少 doc rename 关键契约项: ${token}`).toContain(token);
+      expect(bundleContent, `SKILL 包缺少 doc rename 关键契约项: ${token}`).toContain(token);
     }
 
     for (const token of [

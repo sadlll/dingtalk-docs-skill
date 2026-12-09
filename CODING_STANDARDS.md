@@ -5,6 +5,7 @@
 ## 1. 钉钉 `adoc` JSONML 协议变更必须有真机压缩证据
 
 - 凡在 `src/adapters/adoc/` 新增或修改写侧 JSONML 标签、属性或嵌套结构，必须对照 `docs/adoc-jsonml-schema.md` 中已实测通过的规范结构；若引入新结构，PR/提交说明必须给出真实沙盒文档经**服务端快照压缩（`appliedDeltaCount === 0`）**后仍完整存活的验证记录，并同步更新 `docs/adoc-jsonml-schema.md` 与 `tests/helpers/adoc-jsonml-validator.ts`。
+- 凡涉及视觉类插件（如 `/bb` 内嵌白板等 `init_we_plugin` 结构变更），除服务端压缩存活（`appliedDeltaCount === 0`）外，还必须附带**真实钉钉 Web 前端阅读态与编辑态均非空渲染的实测证据**。
 - 禁止仅凭本地 `FakeAlidocsServer` 通过就推定真实钉钉服务端接受未验证的私有 JSONML 形态。
 
 ## 2. 写后校验不得把未压缩增量当成最终落盘
