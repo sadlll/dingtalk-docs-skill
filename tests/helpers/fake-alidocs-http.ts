@@ -65,6 +65,29 @@ export type LoginStatusBehavior =
       padPrefixLength?: number;
     };
 
+export type FakeRenameBehavior =
+  | { kind: "ok" }
+  | {
+      kind: "unauthorized";
+      status?: 401 | 403;
+      errorCode?: string;
+      errorMsg?: string;
+    }
+  | { kind: "redirect_login"; location: string }
+  | {
+      kind: "business_error";
+      status?: number;
+      errorCode: string;
+      errorMsg: string;
+    }
+  | { kind: "http_error"; status: number; body: string }
+  | { kind: "echo_error"; status?: number }
+  | { kind: "ack_without_persist" }
+  | {
+      kind: "ack_silent_rewrite";
+      rewriteTitle: (requestedName: string) => string;
+    };
+
 export interface FakeDeltaRecord {
   version: number;
   operations: string | unknown[];
@@ -91,6 +114,10 @@ export interface FakeDocumentConfig {
   /** 是否省略 documentContent.checkpoint 字段（模拟非 adoc 节点返回无 checkpoint 响应） */
   omitCheckpoint?: boolean;
   gmtModified?: number;
+  abilities?: Record<string, number>;
+  spaceType?: string;
+  belongPersonalOrg?: boolean;
+  portalWorkSpaceType?: 0 | 1;
   /** HTML 中是否以转义 JSON 形式嵌入 dentryKey/docKey */
   escapedHtmlJson?: boolean;
   /** 覆盖特定阶段响应行为（如模拟 302 跳登录、401 或 500 回显凭据） */
@@ -108,6 +135,7 @@ export interface FakeDocumentConfig {
     | { kind: "ok" }
     | { kind: "unauthorized"; status?: 401 | 403 }
     | { kind: "error"; status: number; body: string };
+  renameBehavior?: FakeRenameBehavior;
 }
 
 export type FakeStsBehaviorResolver =
@@ -126,6 +154,7 @@ export interface FakeAlidocsHttpServer {
   setLoginStatusBehavior(behavior: LoginStatusBehavior): void;
   setStsBehavior(behavior: FakeStsBehaviorResolver): void;
   setOssUploadBehavior(behavior: FakeOssUploadBehaviorResolver): void;
+  setRenameBehavior(behavior: FakeRenameBehavior): void;
   setDocument(doc: FakeDocumentConfig): void;
   getDocument(nodeId: string): FakeDocumentConfig | undefined;
   clearRequests(): void;
@@ -215,6 +244,7 @@ export async function startFakeAlidocsHttpServer(
   let stsCallCount = 0;
   let ossUploadBehavior: FakeOssUploadBehaviorResolver = { kind: "ok" };
   let ossUploadCallCount = 0;
+  let renameBehavior: FakeRenameBehavior = { kind: "ok" };
   let uploadSeq = 0;
   let serverBaseUrl = "";
   const requests: CapturedRequest[] = [];
@@ -364,11 +394,23 @@ export async function startFakeAlidocsHttpServer(
 
       const dentryKey = doc.dentryKey ?? nodeId;
       const docKey = doc.docKey ?? `doc_${nodeId}`;
-      const extraHtmlField = doc.htmlContentType
-        ? doc.escapedHtmlJson
-          ? `,\\"contentType\\":\\"${doc.htmlContentType}\\"`
-          : `,"contentType":"${doc.htmlContentType}"`
-        : "";
+      const extraParts: string[] = [];
+      if (doc.htmlContentType) {
+        extraParts.push(
+          doc.escapedHtmlJson
+            ? `\\"contentType\\":\\"${doc.htmlContentType}\\"`
+            : `"contentType":"${doc.htmlContentType}"`,
+        );
+      }
+      if (doc.portalWorkSpaceType !== undefined) {
+        extraParts.push(
+          doc.escapedHtmlJson
+            ? `\\"portalNodeInfo\\":{\\"workSpaceType\\":${doc.portalWorkSpaceType}}`
+            : `"portalNodeInfo":{"workSpaceType":${doc.portalWorkSpaceType}}`,
+        );
+      }
+      const extraHtmlField =
+        extraParts.length > 0 ? `,${extraParts.join(",")}` : "";
       const payloadFragment = doc.escapedHtmlJson
         ? `\\"dentryKey\\":\\"${dentryKey}\\",\\"docKey\\":\\"${docKey}\\"${extraHtmlField}`
         : `"dentryKey":"${dentryKey}","docKey":"${docKey}"${extraHtmlField}`;
@@ -470,10 +512,15 @@ export async function startFakeAlidocsHttpServer(
                 : {}),
               gmtCreate: doc.gmtModified ?? 1796183358000,
               gmtModified: doc.gmtModified ?? 1796183358000,
-              spaceType: "orgBizMeta",
+              ...(doc.abilities ? { abilities: doc.abilities } : {}),
+              spaceType: doc.spaceType ?? "orgBizMeta",
+              belongPersonalOrg: doc.belongPersonalOrg ?? false,
               commentsCount: 0,
               extMeta: {
                 otAlg: "aggregation:1.0",
+                docMeta: {
+                  bizType: "PORTAL",
+                },
               },
             },
             userInfo: {
@@ -810,6 +857,163 @@ export async function startFakeAlidocsHttpServer(
       return;
     }
 
+    // 7. 纯 HTTP 文档重命名：PUT /core/api/document/rename
+    if (method === "PUT" && parsedUrl.pathname === "/core/api/document/rename") {
+      const dentryKeyHeader = String(req.headers["a-dentry-key"] ?? "");
+      const doc = dentryKeyHeader
+        ? documentsByDentryKey.get(dentryKeyHeader)
+        : undefined;
+      const activeRenameBehavior =
+        renameBehavior.kind !== "ok"
+          ? renameBehavior
+          : (doc?.renameBehavior ?? { kind: "ok" });
+
+      if (activeRenameBehavior.kind === "redirect_login") {
+        res.writeHead(302, {
+          location: activeRenameBehavior.location,
+          "content-type": "text/html",
+        });
+        res.end("Found. Redirecting to login...");
+        return;
+      }
+
+      if (activeRenameBehavior.kind === "echo_error") {
+        const status = activeRenameBehavior.status ?? 500;
+        res.writeHead(status, { "content-type": "text/plain" });
+        res.end(
+          `rename failed accessToken=${doc?.accessToken ?? "ACCESS_TOKEN_RENAME_ECHO"} cookie=${String(req.headers.cookie ?? "")} x-xsrf-token=${String(req.headers["x-xsrf-token"] ?? "")}`,
+        );
+        return;
+      }
+
+      if (activeRenameBehavior.kind === "http_error") {
+        res.writeHead(activeRenameBehavior.status, {
+          "content-type": "text/plain",
+        });
+        res.end(activeRenameBehavior.body);
+        return;
+      }
+
+      if (activeRenameBehavior.kind === "unauthorized") {
+        const status = activeRenameBehavior.status ?? 401;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status,
+            errorCode:
+              activeRenameBehavior.errorCode ??
+              (status === 403 ? "403" : "307"),
+            errorMsg:
+              activeRenameBehavior.errorMsg ??
+              (status === 403 ? "P_AUTH_noPermission" : "P_TOKEN_invalidToken"),
+          }),
+        );
+        return;
+      }
+
+      const cookieHeader = String(req.headers.cookie ?? "");
+      if (!cookieHeader || !/doc_atoken=[^;\s]+/i.test(cookieHeader)) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status: 401,
+            errorCode: "307",
+            errorMsg: "P_TOKEN_invalidToken",
+          }),
+        );
+        return;
+      }
+
+      if (!doc) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status: 400,
+            errorCode: "300",
+            errorMsg: "P_ParamsError",
+          }),
+        );
+        return;
+      }
+
+      let parsedBody: { name?: unknown };
+      try {
+        parsedBody = JSON.parse(body ?? "") as { name?: unknown };
+      } catch {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status: 400,
+            errorCode: "300",
+            errorMsg: "P_ParamsError",
+          }),
+        );
+        return;
+      }
+
+      if (typeof parsedBody.name !== "string" || parsedBody.name.trim().length === 0) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status: 200,
+            errorCode: "003",
+            errorMsg: "S_ONEPARTY_RemoteServiceError",
+          }),
+        );
+        return;
+      }
+
+      if (parsedBody.name.length > 255) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status: 200,
+            errorCode: "1311",
+            errorMsg: "B_DOC_NAME_outOfSizeLimit",
+          }),
+        );
+        return;
+      }
+
+      if (activeRenameBehavior.kind === "business_error") {
+        const status = activeRenameBehavior.status ?? 200;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            isSuccess: false,
+            status,
+            errorCode: activeRenameBehavior.errorCode,
+            errorMsg: activeRenameBehavior.errorMsg,
+          }),
+        );
+        return;
+      }
+
+      if (activeRenameBehavior.kind === "ack_without_persist") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ isSuccess: true, status: 200 }));
+        return;
+      }
+
+      if (activeRenameBehavior.kind === "ack_silent_rewrite") {
+        doc.title = activeRenameBehavior.rewriteTitle(parsedBody.name);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ isSuccess: true, status: 200 }));
+        return;
+      }
+
+      doc.title = parsedBody.name;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ isSuccess: true, status: 200 }));
+      return;
+    }
+
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ status: 404, message: "not found" }));
   });
@@ -838,6 +1042,9 @@ export async function startFakeAlidocsHttpServer(
     setOssUploadBehavior(next) {
       ossUploadBehavior = next;
       ossUploadCallCount = 0;
+    },
+    setRenameBehavior(next) {
+      renameBehavior = next;
     },
     setDocument(doc) {
       registerDocument(doc);

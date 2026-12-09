@@ -1,0 +1,1983 @@
+{
+  "card": [
+    "card",
+    {
+      "cardType": "hetu",
+      "height": 416,
+      "metadata": {
+        "id": "golden00-0000-4000-8000-000000000002",
+        "type": "application/x-alidocs-plugin-draw"
+      },
+      "uuid": "golden00-0000-4000-8000-000000000001"
+    },
+    [
+      "span",
+      {
+        "data-type": "text"
+      },
+      [
+        "span",
+        {
+          "data-type": "leaf"
+        },
+        ""
+      ]
+    ]
+  ],
+  "pluginPart": {
+    "partId": "golden00-0000-4000-8000-000000000002",
+    "partType": "application/x-alidocs-plugin-draw",
+    "data": {
+      "data": {
+        "version": 1,
+        "type": "application/x-alidocs-package",
+        "main": "stage",
+        "parts": {
+          "stage": {
+            "id": "stage",
+            "type": "application/x-alidocs-draw",
+            "version": 1,
+            "refs": {},
+            "data": {
+              "id": "stage",
+              "version": "2.0.0",
+              "title": "通用迭代发布泳道示例",
+              "description": "",
+              "background": null,
+              "dpi": 96,
+              "width": 1056,
+              "height": 378,
+              "themes": [
+                {
+                  "id": "default",
+                  "colors": {
+                    "lt1": "#FFFFFF",
+                    "dk1": "#000000",
+                    "lt2": "#E7E6E6",
+                    "dk2": "#44546A",
+                    "ac1": "#4472C4",
+                    "ac2": "#5DBEAC",
+                    "ac3": "#0089FF",
+                    "ac4": "#6C3BCF",
+                    "ac5": "#FB8C00",
+                    "ac6": "#E53935",
+                    "hlk": "#0563C1",
+                    "flk": "#954F72"
+                  },
+                  "fonts": {},
+                  "formats": {
+                    "stage": {},
+                    "scene": {
+                      "colors": {
+                        "tx1": "dk1",
+                        "sk1": "dk1",
+                        "fl1": "lt1"
+                      },
+                      "background": "transparent"
+                    },
+                    "shape": {
+                      "stroke": {
+                        "id": "GELvW2hAgY1A",
+                        "type": "SolidColor",
+                        "content": {
+                          "value": "sk1",
+                          "lumMod": 80,
+                          "lumOff": 20
+                        }
+                      },
+                      "fill": {
+                        "id": "hAsJeiF6D0pB",
+                        "type": "SolidColor",
+                        "content": {
+                          "value": "fl1",
+                          "lumMod": 20,
+                          "lumOff": 80
+                        }
+                      },
+                      "text": {
+                        "color": {
+                          "id": "lFbLZwdH8kID",
+                          "type": "SolidColor",
+                          "content": {
+                            "value": "tx1",
+                            "lumMod": 80
+                          }
+                        },
+                        "link": {
+                          "color": {
+                            "id": "Q0jt1H-eWOVU",
+                            "type": "SolidColor",
+                            "content": {
+                              "value": "hlk",
+                              "lumMod": 80
+                            }
+                          }
+                        },
+                        "placeholder": {
+                          "color": {
+                            "id": "fx51drEZpnX5",
+                            "type": "SolidColor",
+                            "content": {
+                              "value": "lt1",
+                              "lumMod": 50
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "extras": {
+                      "renderer": "default",
+                      "thumb": [
+                        "rgba(242, 242, 242, 0.8)",
+                        "#222"
+                      ],
+                      "colorPicker": [
+                        {
+                          "id": "lt1",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 95
+                            },
+                            {
+                              "lumMod": 85
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 65
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        },
+                        {
+                          "id": "dk1",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 50,
+                              "lumOff": 50
+                            },
+                            {
+                              "lumMod": 65,
+                              "lumOff": 35
+                            },
+                            {
+                              "lumMod": 75,
+                              "lumOff": 25
+                            },
+                            {
+                              "lumMod": 85,
+                              "lumOff": 15
+                            },
+                            {
+                              "lumMod": 95,
+                              "lumOff": 5
+                            }
+                          ]
+                        },
+                        {
+                          "id": "lt2",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 90
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 60
+                            },
+                            {
+                              "lumMod": 40
+                            },
+                            {
+                              "lumMod": 25
+                            }
+                          ]
+                        },
+                        {
+                          "id": "dk2",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 50,
+                              "lumOff": 50
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75,
+                              "lumOff": 25
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ac1",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ac2",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ac3",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ac4",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ac5",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        },
+                        {
+                          "id": "ac6",
+                          "type": "ColorPickerValue",
+                          "content": [
+                            {
+                              "lumMod": 100
+                            },
+                            {
+                              "lumMod": 20,
+                              "lumOff": 80
+                            },
+                            {
+                              "lumMod": 40,
+                              "lumOff": 60
+                            },
+                            {
+                              "lumMod": 60,
+                              "lumOff": 40
+                            },
+                            {
+                              "lumMod": 75
+                            },
+                            {
+                              "lumMod": 50
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "masters": [],
+              "pages": [
+                {
+                  "id": "page",
+                  "type": "page",
+                  "masterId": "",
+                  "description": "",
+                  "background": null,
+                  "themeId": "default",
+                  "colors": null,
+                  "transition": {},
+                  "animations": [],
+                  "skip": false,
+                  "shapes": [
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": -1,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "lane_frame_0",
+                      "type": "frame",
+                      "playOrder": 1,
+                      "titleHeight": 0,
+                      "titleWidth": 0,
+                      "x": 132,
+                      "y": 64,
+                      "width": 304,
+                      "height": 272,
+                      "fill": "#F8FAFD",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "left",
+                              "children": [
+                                {
+                                  "text": "",
+                                  "fontSize": 12,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": ""
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "top"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": -1,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "lane_frame_1",
+                      "type": "frame",
+                      "playOrder": 2,
+                      "titleHeight": 0,
+                      "titleWidth": 0,
+                      "x": 436,
+                      "y": 64,
+                      "width": 304,
+                      "height": 272,
+                      "fill": "#F3F7FC",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "left",
+                              "children": [
+                                {
+                                  "text": "",
+                                  "fontSize": 12,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": ""
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "top"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": -1,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "lane_frame_2",
+                      "type": "frame",
+                      "playOrder": 3,
+                      "titleHeight": 0,
+                      "titleWidth": 0,
+                      "x": 740,
+                      "y": 64,
+                      "width": 304,
+                      "height": 272,
+                      "fill": "#F4F9F6",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "left",
+                              "children": [
+                                {
+                                  "text": "",
+                                  "fontSize": 12,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": ""
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "top"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 0,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "board_title",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 12,
+                      "y": 8,
+                      "width": 1032,
+                      "height": 44,
+                      "rectData": {
+                        "x": 12,
+                        "y": 8,
+                        "width": 1032,
+                        "height": 44,
+                        "angle": 0
+                      },
+                      "fill": "transparent",
+                      "stroke": "transparent",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "left",
+                              "children": [
+                                {
+                                  "text": "通用迭代发布泳道示例",
+                                  "fontSize": 18,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "left",
+                              "children": [
+                                {
+                                  "text": "从需求澄清到发布归并",
+                                  "fontSize": 12,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              2,
+                              2
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "stage_header",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 12,
+                      "y": 64,
+                      "width": 120,
+                      "height": 36,
+                      "rectData": {
+                        "x": 12,
+                        "y": 64,
+                        "width": 120,
+                        "height": 36,
+                        "angle": 0
+                      },
+                      "fill": "#E4ECF5",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "流程环节",
+                                  "fontSize": 14,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "lane_header_0",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 132,
+                      "y": 64,
+                      "width": 304,
+                      "height": 36,
+                      "rectData": {
+                        "x": 132,
+                        "y": 64,
+                        "width": 304,
+                        "height": 36,
+                        "angle": 0
+                      },
+                      "fill": "#DCE7F7",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "产品",
+                                  "fontSize": 15,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "lane_header_1",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 436,
+                      "y": 64,
+                      "width": 304,
+                      "height": 36,
+                      "rectData": {
+                        "x": 436,
+                        "y": 64,
+                        "width": 304,
+                        "height": 36,
+                        "angle": 0
+                      },
+                      "fill": "#D5E3F7",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "开发",
+                                  "fontSize": 15,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "lane_header_2",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 740,
+                      "y": 64,
+                      "width": 304,
+                      "height": 36,
+                      "rectData": {
+                        "x": 740,
+                        "y": 64,
+                        "width": 304,
+                        "height": 36,
+                        "angle": 0
+                      },
+                      "fill": "#DDECE6",
+                      "stroke": "#CBD5E1",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "测试",
+                                  "fontSize": 15,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 0,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "stage_cell_0",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 12,
+                      "y": 100,
+                      "width": 120,
+                      "height": 132,
+                      "rectData": {
+                        "x": 12,
+                        "y": 100,
+                        "width": 120,
+                        "height": 132,
+                        "angle": 0
+                      },
+                      "fill": "#F3F6FA",
+                      "stroke": "transparent",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "需求与开发",
+                                  "fontSize": 14,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 0,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "stage_cell_1",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 12,
+                      "y": 232,
+                      "width": 120,
+                      "height": 104,
+                      "rectData": {
+                        "x": 12,
+                        "y": 232,
+                        "width": 120,
+                        "height": 104,
+                        "angle": 0
+                      },
+                      "fill": "#F3F6FA",
+                      "stroke": "transparent",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "复验与发布",
+                                  "fontSize": 14,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "stage_border_left",
+                      "type": "DMLPreset",
+                      "geom": "line",
+                      "x": 12,
+                      "y": 100,
+                      "width": 0,
+                      "height": 236,
+                      "rectData": {
+                        "x": 12,
+                        "y": 100,
+                        "width": 0,
+                        "height": 236,
+                        "angle": 0
+                      },
+                      "fill": "transparent",
+                      "stroke": "#CBD5E1"
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "stage_border_bottom",
+                      "type": "DMLPreset",
+                      "geom": "line",
+                      "x": 12,
+                      "y": 336,
+                      "width": 120,
+                      "height": 0,
+                      "rectData": {
+                        "x": 12,
+                        "y": 336,
+                        "width": 120,
+                        "height": 0,
+                        "angle": 0
+                      },
+                      "fill": "transparent",
+                      "stroke": "#CBD5E1"
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [
+                        5,
+                        4
+                      ],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "row_divider_1",
+                      "type": "DMLPreset",
+                      "geom": "line",
+                      "x": 12,
+                      "y": 232,
+                      "width": 1032,
+                      "height": 0,
+                      "rectData": {
+                        "x": 12,
+                        "y": 232,
+                        "width": 1032,
+                        "height": 0,
+                        "angle": 0
+                      },
+                      "fill": "transparent",
+                      "stroke": "#CBD5E1"
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "node_0",
+                      "type": "DMLPreset",
+                      "geom": "roundRect",
+                      "x": 182,
+                      "y": 126,
+                      "width": 204,
+                      "height": 54,
+                      "rectData": {
+                        "x": 182,
+                        "y": 126,
+                        "width": 204,
+                        "height": 54,
+                        "angle": 0
+                      },
+                      "fill": "#FFFFFF",
+                      "stroke": "#94A3B8",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "确认需求范围",
+                                  "fontSize": 13,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "补充验收条件",
+                                  "fontSize": 11,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "node_1",
+                      "type": "DMLPreset",
+                      "geom": "roundRect",
+                      "x": 486,
+                      "y": 130,
+                      "width": 204,
+                      "height": 46,
+                      "rectData": {
+                        "x": 486,
+                        "y": 130,
+                        "width": 204,
+                        "height": 46,
+                        "angle": 0
+                      },
+                      "fill": "#FFFFFF",
+                      "stroke": "#94A3B8",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "实现并跑分支 CI",
+                                  "fontSize": 13,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "node_2",
+                      "type": "DMLPreset",
+                      "geom": "diamond",
+                      "x": 804,
+                      "y": 122,
+                      "width": 176,
+                      "height": 62,
+                      "rectData": {
+                        "x": 804,
+                        "y": 122,
+                        "width": 176,
+                        "height": 62,
+                        "angle": 0
+                      },
+                      "fill": "#FEF7EC",
+                      "stroke": "#D97706",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "复验通过？",
+                                  "fontSize": 13,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "node_3",
+                      "type": "DMLPreset",
+                      "geom": "roundRect",
+                      "x": 486,
+                      "y": 261,
+                      "width": 204,
+                      "height": 46,
+                      "rectData": {
+                        "x": 486,
+                        "y": 261,
+                        "width": 204,
+                        "height": 46,
+                        "angle": 0
+                      },
+                      "fill": "#FFFFFF",
+                      "stroke": "#94A3B8",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "发布并记录归并",
+                                  "fontSize": 13,
+                                  "bold": true,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              4,
+                              6
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 0,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "board_footer",
+                      "type": "DMLPreset",
+                      "geom": "rect",
+                      "x": 12,
+                      "y": 344,
+                      "width": 1032,
+                      "height": 24,
+                      "rectData": {
+                        "x": 12,
+                        "y": 344,
+                        "width": 1032,
+                        "height": 24,
+                        "angle": 0
+                      },
+                      "fill": "transparent",
+                      "stroke": "transparent",
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "left",
+                              "children": [
+                                {
+                                  "text": "切换发布分支前先确认上一已发布分支已合回主干。",
+                                  "fontSize": 11,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              2,
+                              2
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1.6,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "edge_0",
+                      "type": "polyLine",
+                      "x": 386,
+                      "y": 153,
+                      "width": 100,
+                      "height": 0,
+                      "fill": "",
+                      "stroke": "#334155",
+                      "from": {
+                        "id": "node_0",
+                        "index": 1,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 0,
+                          "y": 0
+                        }
+                      },
+                      "to": {
+                        "id": "node_1",
+                        "index": 3,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 100,
+                          "y": 0
+                        }
+                      },
+                      "throughPoints": [],
+                      "fromMarker": null,
+                      "toMarker": {
+                        "type": "ArrowMarker",
+                        "id": "golden00_arrow_0",
+                        "content": {
+                          "size": 6
+                        }
+                      },
+                      "textOffset": {
+                        "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1.6,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "edge_1",
+                      "type": "polyLine",
+                      "x": 690,
+                      "y": 153,
+                      "width": 114,
+                      "height": 0,
+                      "fill": "",
+                      "stroke": "#334155",
+                      "from": {
+                        "id": "node_1",
+                        "index": 1,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 0,
+                          "y": 0
+                        }
+                      },
+                      "to": {
+                        "id": "node_2",
+                        "index": 3,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 114,
+                          "y": 0
+                        }
+                      },
+                      "throughPoints": [],
+                      "fromMarker": null,
+                      "toMarker": {
+                        "type": "ArrowMarker",
+                        "id": "golden00_arrow_1",
+                        "content": {
+                          "size": 6
+                        }
+                      },
+                      "textOffset": {
+                        "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1.6,
+                      "strokeDash": [],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "edge_2",
+                      "type": "polyLine",
+                      "x": 588,
+                      "y": 176,
+                      "width": 304,
+                      "height": 22,
+                      "fill": "",
+                      "stroke": "#B45309",
+                      "from": {
+                        "id": "node_2",
+                        "index": 2,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 304,
+                          "y": 8
+                        }
+                      },
+                      "to": {
+                        "id": "node_1",
+                        "index": 2,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 0,
+                          "y": 0
+                        }
+                      },
+                      "throughPoints": [
+                        {
+                          "x": 304,
+                          "y": 22
+                        },
+                        {
+                          "x": 0,
+                          "y": 22
+                        }
+                      ],
+                      "fromMarker": null,
+                      "toMarker": {
+                        "type": "ArrowMarker",
+                        "id": "golden00_arrow_2",
+                        "content": {
+                          "size": 6
+                        }
+                      },
+                      "textOffset": {
+                        "x": 0,
+                        "y": 0
+                      },
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "退回修正",
+                                  "fontSize": 10,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              1,
+                              3
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    },
+                    {
+                      "angle": 0,
+                      "fillRule": "nonzero",
+                      "strokeWidth": 1.6,
+                      "strokeDash": [
+                        6,
+                        4
+                      ],
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round",
+                      "opacity": 1,
+                      "filter": "",
+                      "extras": {},
+                      "adjustValues": [],
+                      "sticky": 0,
+                      "role": null,
+                      "placeholderId": null,
+                      "ability": null,
+                      "hidden": false,
+                      "id": "edge_3",
+                      "type": "polyLine",
+                      "x": 588,
+                      "y": 153,
+                      "width": 446,
+                      "height": 108,
+                      "fill": "",
+                      "stroke": "#334155",
+                      "from": {
+                        "id": "node_2",
+                        "index": 1,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 392,
+                          "y": 0
+                        }
+                      },
+                      "to": {
+                        "id": "node_3",
+                        "index": 0,
+                        "edgeRatio": 0.5,
+                        "fallback": {
+                          "x": 0,
+                          "y": 108
+                        }
+                      },
+                      "throughPoints": [
+                        {
+                          "x": 446,
+                          "y": 0
+                        },
+                        {
+                          "x": 446,
+                          "y": 92
+                        },
+                        {
+                          "x": 0,
+                          "y": 92
+                        }
+                      ],
+                      "fromMarker": null,
+                      "toMarker": {
+                        "type": "ArrowMarker",
+                        "id": "golden00_arrow_3",
+                        "content": {
+                          "size": 6
+                        }
+                      },
+                      "textOffset": {
+                        "x": 0,
+                        "y": 0
+                      },
+                      "text": {
+                        "default": {
+                          "type": "rich-text",
+                          "children": [
+                            {
+                              "type": "paragraph",
+                              "horizontalAlign": "center",
+                              "children": [
+                                {
+                                  "text": "通过",
+                                  "fontSize": 10,
+                                  "color": {
+                                    "id": "lFbLZwdH8kID",
+                                    "type": "SolidColor",
+                                    "content": {
+                                      "value": "tx1",
+                                      "lumMod": 80
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "placeholder": {
+                            "text": "双击输入内容"
+                          },
+                          "style": {
+                            "padding": [
+                              1,
+                              3
+                            ],
+                            "verticalAlign": "center"
+                          }
+                        },
+                        "$schema": "1"
+                      }
+                    }
+                  ],
+                  "role": null,
+                  "extras": {}
+                }
+              ],
+              "extras": {}
+            }
+          },
+          "preferences": {
+            "id": "preferences",
+            "type": "application/x-alidocs-metadata",
+            "version": 1,
+            "data": {}
+          },
+          "shape_update_info": {
+            "id": "shape_update_info",
+            "type": "application/x-alidocs-metadata",
+            "version": 1,
+            "data": {}
+          },
+          "shape_lock_info": {
+            "id": "shape_lock_info",
+            "type": "application/x-alidocs-metadata",
+            "version": 1,
+            "data": {}
+          },
+          "shape_prompt_info": {
+            "id": "shape_prompt_info",
+            "type": "application/x-alidocs-metadata",
+            "version": 1,
+            "data": {}
+          },
+          "tags": {
+            "id": "tags",
+            "type": "application/x-alidocs-metadata",
+            "version": 1,
+            "data": {}
+          },
+          "font_metadata": {
+            "id": "font_metadata",
+            "type": "application/x-alidocs-metadata",
+            "version": 1,
+            "data": {}
+          }
+        }
+      }
+    },
+    "preview": {
+      "whiteboard": {
+        "layout": "swimlane",
+        "title": "通用迭代发布泳道示例",
+        "height": 416,
+        "stageWidth": 1056,
+        "stageHeight": 378,
+        "recommendedHeight": 300,
+        "laneCount": 3,
+        "stageCount": 2,
+        "nodeCount": 4,
+        "edgeCount": 4,
+        "lanes": [
+          "产品",
+          "开发",
+          "测试"
+        ],
+        "stages": [
+          "需求与开发",
+          "复验与发布"
+        ]
+      }
+    }
+  }
+}

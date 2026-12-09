@@ -1,4 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { verifyWhiteboardPluginPart } from "../src/adapters/adoc/whiteboard.js";
 import type { JsonMlElement } from "../src/adapters/types.js";
 import { runCli } from "../src/cli/run-cli.js";
 import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
@@ -39,6 +43,8 @@ interface ShapeBox {
   playOrder?: number;
   fill?: string;
   stroke?: string;
+  strokeWidth?: number;
+  strokeDash?: number[];
   text?: {
     default?: {
       type?: string;
@@ -54,10 +60,18 @@ interface ShapeBox {
 interface PolyLineShape {
   id: string;
   type: "polyLine";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
   from: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
   to: { id: string; index: number; edgeRatio: number; fallback: { x: number; y: number } };
+  throughPoints: Array<{ x: number; y: number }>;
+  fromMarker: unknown;
   stroke?: string;
+  strokeDash?: number[];
   toMarker?: unknown;
+  textOffset: { x: number; y: number };
   text?: ShapeBox["text"];
 }
 
@@ -196,6 +210,9 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
               layout: "swimlane",
               title: "迭代研发与发布泳道图",
               height: 680,
+              stageWidth: expect.any(Number),
+              stageHeight: expect.any(Number),
+              recommendedHeight: expect.any(Number),
               laneCount: 3,
               stageCount: 3,
               nodeCount: 6,
@@ -287,7 +304,10 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
             version: number;
             type: string;
             main: string;
-            parts: Record<string, { id: string; type?: string; version?: string; data: Record<string, unknown> }>;
+            parts: Record<
+              string,
+              { id: string; type?: string; version?: string | number; data: Record<string, unknown> }
+            >;
           };
         };
       };
@@ -302,25 +322,38 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     expect(innerPkg.type).toBe("application/x-alidocs-package");
     expect(innerPkg.main).toBe("stage");
     for (const metaPart of EXPECTED_METADATA_PARTS) {
-      expect(innerPkg.parts[metaPart]).toEqual({ id: metaPart, data: {} });
+      expect(innerPkg.parts[metaPart]).toEqual({
+        id: metaPart,
+        type: "application/x-alidocs-metadata",
+        version: 1,
+        data: {},
+      });
     }
 
     const stagePart = innerPkg.parts.stage!;
     expect(stagePart.type).toBe("application/x-alidocs-draw");
-    expect(stagePart.version).toBe("2.0.0");
-    expect(stagePart.data.themes).toBeTruthy();
+    expect(stagePart.version).toBe(1);
+    expect(stagePart.data.version).toBe("2.0.0");
+    expect(Array.isArray(stagePart.data.themes)).toBe(true);
+    expect((stagePart.data.themes as Array<{ id: string }>)[0]?.id).toBe("default");
 
-    const pages = stagePart.data.pages as Array<{ id: string; type: string; shapes: Array<ShapeBox | PolyLineShape> }>;
+    const pages = stagePart.data.pages as Array<{
+      id: string;
+      type: string;
+      themeId?: string;
+      shapes: Array<ShapeBox | PolyLineShape>;
+    }>;
     expect(pages).toHaveLength(1);
     expect(pages[0]!.id).toBe("page");
+    expect(pages[0]!.themeId).toBe("default");
     const shapes = pages[0]!.shapes;
 
-    // 1) 三列泳道 frame 容器 + 顶部常驻可见 DMLPreset(rect) 列头标题条
+    // 1) 三列泳道 frame 容器（空标签避免编辑态浮现重复标题）+ 顶部常驻可见 DMLPreset(rect) 列头标题条
     const frames = shapes.filter((s): s is ShapeBox => s.type === "frame");
     expect(frames).toHaveLength(3);
     expect(frames.map((f) => f.sticky)).toEqual([-1, -1, -1]);
     expect(frames.map((f) => f.playOrder)).toEqual([1, 2, 3]);
-    expect(frames.map((f) => getShapeText(f))).toEqual(["产品", "开发", "测试"]);
+    expect(frames.map((f) => getShapeText(f))).toEqual(["", "", ""]);
 
     const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
     for (const laneTitle of ["产品", "开发", "测试"]) {
@@ -370,13 +403,36 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
       expect([0, 1, 2, 3]).toContain(line.to.index);
       expect(line.from.edgeRatio).toBe(0.5);
       expect(line.to.edgeRatio).toBe(0.5);
+      expect(typeof line.x).toBe("number");
+      expect(typeof line.y).toBe("number");
+      expect(typeof line.width).toBe("number");
+      expect(typeof line.height).toBe("number");
+      expect(Array.isArray(line.throughPoints)).toBe(true);
+      for (const wp of line.throughPoints) {
+        expect(typeof wp.x).toBe("number");
+        expect(typeof wp.y).toBe("number");
+        expect(wp.x).toBeGreaterThanOrEqual(0);
+        expect(wp.x).toBeLessThanOrEqual(line.width);
+        expect(wp.y).toBeGreaterThanOrEqual(0);
+        expect(wp.y).toBeLessThanOrEqual(line.height);
+      }
+      expect(line.fromMarker).toBeNull();
+      expect(line.textOffset).toEqual({ x: 0, y: 0 });
       expect(typeof line.from.fallback.x).toBe("number");
       expect(typeof line.from.fallback.y).toBe("number");
       expect(typeof line.to.fallback.x).toBe("number");
       expect(typeof line.to.fallback.y).toBe("number");
+      expect(line.from.fallback.x).toBeGreaterThanOrEqual(0);
+      expect(line.from.fallback.x).toBeLessThanOrEqual(line.width);
+      expect(line.from.fallback.y).toBeGreaterThanOrEqual(0);
+      expect(line.from.fallback.y).toBeLessThanOrEqual(line.height);
+      expect(line.to.fallback.x).toBeGreaterThanOrEqual(0);
+      expect(line.to.fallback.x).toBeLessThanOrEqual(line.width);
+      expect(line.to.fallback.y).toBeGreaterThanOrEqual(0);
+      expect(line.to.fallback.y).toBeLessThanOrEqual(line.height);
       expect(line.toMarker).toMatchObject({
         type: "ArrowMarker",
-        content: { size: 5 },
+        content: { size: 6 },
       });
       expect(typeof (line.toMarker as { id: string }).id).toBe("string");
     }
@@ -1283,6 +1339,554 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     });
     expect(placeholderBlock.opaqueSummary).toBeUndefined();
     expect(placeholderRead.stdout).not.toContain("双击输入文本");
+  });
+
+  it("多行节点标签按换行拆分为多个 rich-text paragraph，且通过写后回读校验与 opaqueSummary 提取", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardMultiline08";
+    server.setDocument({
+      nodeId,
+      title: "多行节点白板测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+    const spec = {
+      layout: "swimlane",
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+      ],
+      stages: [{ id: "s1", title: "澄清" }],
+      nodes: [
+        { id: "n1", label: "主标题\n副说明", laneId: "pm", stageId: "s1", kind: "start" },
+        { id: "n2", label: "开发评审", laneId: "dev", stageId: "s1" },
+      ],
+      edges: [{ from: "n1", to: "n2" }],
+    };
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n"),
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    expect(writeParsed.data.verified).toBe(true);
+
+    const ops = readDeltaOperations(server);
+    const pluginOp = ops[1]!;
+    const stagePart = (
+      pluginOp.value as {
+        payload: {
+          data: {
+            data: {
+              parts: {
+                stage: { data: { pages: Array<{ shapes: ShapeBox[] }> } };
+              };
+            };
+          };
+        };
+      }
+    ).payload.data.data.parts.stage;
+    const multilineShape = stagePart.data.pages[0]!.shapes.find(
+      (s) => s.type === "DMLPreset" && getShapeText(s) === "主标题 副说明",
+    );
+    expect(multilineShape).toBeDefined();
+    expect(multilineShape!.text?.default?.children).toHaveLength(2);
+    expect(
+      multilineShape!.text?.default?.children?.map((p) =>
+        (p.children ?? []).map((span) => span.text ?? "").join(""),
+      ),
+    ).toEqual(["主标题", "副说明"]);
+
+    const readRes = await runCli(["doc", "read", nodeId, "--format", "json", "--omit-raw"], {
+      env,
+    });
+    expect(readRes.exitCode, readRes.stdout).toBe(0);
+    const wbBlock = JSON.parse(readRes.stdout).data.blocks[1];
+    expect(wbBlock.opaqueSubtype).toBe("whiteboard");
+    expect(wbBlock.opaqueSummary).toContain("主标题 副说明");
+  });
+
+  it("支持 subtitle、footer、虚线/自定义色连线及跨行跨列正交避障路由", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardOrthogonal09";
+    server.setDocument({
+      nodeId,
+      title: "正交避障与装饰测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+    const spec = {
+      layout: "swimlane",
+      title: "实施中新增需求如何处理",
+      subtitle: "评估追加范围，决定留在原 Issue 还是单独排期",
+      footer: "独立交付或延期时另开关联 Issue。",
+      height: 440,
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+        { id: "qa", title: "测试" },
+      ],
+      stages: [
+        { id: "eval", title: "登记与评估" },
+        { id: "scope", title: "决定交付范围" },
+        { id: "impl", title: "实施与复验" },
+      ],
+      nodes: [
+        { id: "n_pm", label: "登记到原 Issue", laneId: "pm", stageId: "eval" },
+        { id: "n_qa", label: "评估回归范围", laneId: "qa", stageId: "eval" },
+        { id: "d_scope", label: "本期纳入？", laneId: "pm", stageId: "scope", kind: "decision" },
+        { id: "n_dev_top", label: "更新原单", laneId: "dev", stageId: "scope" },
+        { id: "n_dev_bot", label: "建关联 Issue", laneId: "dev", stageId: "scope" },
+        { id: "n_impl", label: "分支 CI 发布", laneId: "dev", stageId: "impl" },
+      ],
+      edges: [
+        { from: "n_qa", to: "d_scope" },
+        { from: "d_scope", to: "n_dev_top", label: "是" },
+        { from: "d_scope", to: "n_dev_bot", label: "否", color: "#B45309" },
+        { from: "n_dev_top", to: "n_impl" },
+        { from: "n_dev_bot", to: "n_impl", style: "dashed" },
+      ],
+    };
+
+    const writeRes = await runCli(
+      [
+        "doc",
+        "update",
+        nodeId,
+        "--mode",
+        "append",
+        "--content",
+        ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n"),
+        "--yes",
+      ],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    const writeParsed = JSON.parse(writeRes.stdout);
+    expect(writeParsed.data.verified).toBe(true);
+
+    const ops = readDeltaOperations(server);
+    const stageData = (
+      ops[1]!.value as {
+        payload: {
+          data: {
+            data: {
+              parts: {
+                stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } };
+              };
+            };
+          };
+        };
+      }
+    ).payload.data.data.parts.stage.data;
+    const shapes = stageData.pages[0]!.shapes;
+    const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const lines = shapes.filter((s): s is PolyLineShape => s.type === "polyLine");
+
+    const titleShape = presets.find((p) => p.id === "board_title");
+    expect(titleShape).toBeDefined();
+    expect(getShapeText(titleShape!)).toBe(
+      "实施中新增需求如何处理 评估追加范围，决定留在原 Issue 还是单独排期",
+    );
+    const footerShape = presets.find((p) => p.id === "board_footer");
+    expect(footerShape).toBeDefined();
+    expect(getShapeText(footerShape!)).toBe("独立交付或延期时另开关联 Issue。");
+
+    const idByLabel = new Map(presets.map((p) => [getShapeText(p), p.id]));
+    const crossEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("评估回归范围") &&
+        l.to.id === idByLabel.get("本期纳入？"),
+    );
+    expect(crossEdge?.throughPoints.length).toBeGreaterThanOrEqual(2);
+
+    const obstacleAvoidEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("更新原单") &&
+        l.to.id === idByLabel.get("分支 CI 发布"),
+    );
+    expect(obstacleAvoidEdge?.from.index).toBe(1);
+    expect(obstacleAvoidEdge?.to.index).toBe(0);
+    expect(obstacleAvoidEdge?.throughPoints.length).toBe(3);
+
+    const colorEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("本期纳入？") &&
+        l.to.id === idByLabel.get("建关联 Issue"),
+    );
+    expect(colorEdge?.stroke).toBe("#B45309");
+
+    const dashedEdge = lines.find(
+      (l) =>
+        l.from.id === idByLabel.get("建关联 Issue") &&
+        l.to.id === idByLabel.get("分支 CI 发布"),
+    );
+    expect(dashedEdge?.strokeDash).toEqual([6, 4]);
+  });
+
+  it("同行双向回退边走节点下方回环路径，且多白板生成全局唯一的 ArrowMarker ID", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardBidiMarkers10";
+    server.setDocument({
+      nodeId,
+      title: "同行回环与全局唯一箭头测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+
+    const spec = {
+      layout: "swimlane",
+      lanes: [
+        { id: "dev", title: "开发" },
+        { id: "qa", title: "测试" },
+      ],
+      stages: [{ id: "dev_test", title: "开发与提测" }],
+      nodes: [
+        { id: "dev_ci", label: "开发并提测", laneId: "dev", stageId: "dev_test" },
+        { id: "qa_pass", label: "提测通过？", laneId: "qa", stageId: "dev_test", kind: "decision" },
+      ],
+      edges: [
+        { from: "dev_ci", to: "qa_pass" },
+        { from: "qa_pass", to: "dev_ci", label: "退回修正", color: "#B45309" },
+      ],
+    };
+
+    const md = [
+      "```dingtalk-whiteboard",
+      JSON.stringify(spec),
+      "```",
+      "",
+      "```dingtalk-whiteboard",
+      JSON.stringify(spec),
+      "```",
+    ].join("\n");
+
+    const writeRes = await runCli(
+      ["doc", "update", nodeId, "--mode", "append", "--content", md, "--yes"],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+    expect(JSON.parse(writeRes.stdout).data.verified).toBe(true);
+
+    const ops = readDeltaOperations(server);
+    const pluginOps = ops.filter(
+      (op) => (op.value as { type?: string })?.type === "init_we_plugin",
+    );
+    expect(pluginOps).toHaveLength(2);
+
+    const getShapes = (op: Record<string, unknown>) =>
+      (
+        op.value as {
+          payload: {
+            data: {
+              data: {
+                parts: {
+                  stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } };
+                };
+              };
+            };
+          };
+        }
+      ).payload.data.data.parts.stage.data.pages[0]!.shapes;
+
+    const shapes1 = getShapes(pluginOps[0]!);
+    const shapes2 = getShapes(pluginOps[1]!);
+
+    const lines1 = shapes1.filter((s): s is PolyLineShape => s.type === "polyLine");
+    const lines2 = shapes2.filter((s): s is PolyLineShape => s.type === "polyLine");
+    const markerIds1 = lines1.map((l) => (l.toMarker as { id: string }).id);
+    const markerIds2 = lines2.map((l) => (l.toMarker as { id: string }).id);
+    expect(new Set([...markerIds1, ...markerIds2]).size).toBe(4);
+
+    const presets1 = shapes1.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const devBox = presets1.find((p) => getShapeText(p) === "开发并提测")!;
+    const qaBox = presets1.find((p) => getShapeText(p) === "提测通过？")!;
+
+    const forwardLine = lines1.find((l) => l.from.id === devBox.id && l.to.id === qaBox.id)!;
+    expect(forwardLine.from.index).toBe(1);
+    expect(forwardLine.to.index).toBe(3);
+    expect(forwardLine.throughPoints).toEqual([]);
+
+    const returnLine = lines1.find((l) => l.from.id === qaBox.id && l.to.id === devBox.id)!;
+    expect(returnLine.from.index).toBe(2);
+    expect(returnLine.to.index).toBe(2);
+    expect(returnLine.throughPoints).toHaveLength(2);
+    expect(returnLine.stroke).toBe("#B45309");
+    const absLoopY = returnLine.y + returnLine.throughPoints[0]!.y;
+    expect(absLoopY).toBeGreaterThan(Math.max(devBox.y + devBox.height, qaBox.y + qaBox.height));
+  });
+
+  it("生成贯穿全表的横向虚线行分隔线与流程环节外框，并预留上下通道净空避免连线压线", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardRowDividers11";
+    server.setDocument({
+      nodeId,
+      title: "横向虚线分隔与通道净空测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+
+    const spec = {
+      layout: "swimlane",
+      title: "横向虚线与通道净空",
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+        { id: "qa", title: "测试" },
+      ],
+      stages: [
+        { id: "s1", title: "阶段一" },
+        { id: "s2", title: "阶段二" },
+        { id: "s3", title: "阶段三" },
+      ],
+      nodes: [
+        { id: "n1", label: "产品发起\n补充说明", laneId: "pm", stageId: "s1", kind: "start" },
+        { id: "n2", label: "开发实现\n跑分支 CI", laneId: "dev", stageId: "s2" },
+        { id: "n3", label: "提测通过？", laneId: "qa", stageId: "s2", kind: "decision" },
+        { id: "n4", label: "发布分支", laneId: "dev", stageId: "s3", kind: "end" },
+      ],
+      edges: [
+        { from: "n1", to: "n2" },
+        { from: "n2", to: "n3" },
+        { from: "n3", to: "n2", label: "退回修正", color: "#B45309" },
+        { from: "n3", to: "n4", label: "通过" },
+      ],
+    };
+
+    const md = ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n");
+    const writeRes = await runCli(
+      ["doc", "update", nodeId, "--mode", "append", "--content", md, "--yes"],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+
+    const ops = readDeltaOperations(server);
+    const pluginOp = ops.find((op) => (op.value as { type?: string })?.type === "init_we_plugin")!;
+    const shapes = (
+      pluginOp.value as {
+        payload: {
+          data: {
+            data: {
+              parts: {
+                stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } };
+              };
+            };
+          };
+        };
+      }
+    ).payload.data.data.parts.stage.data.pages[0]!.shapes;
+
+    const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const lines = shapes.filter((s): s is PolyLineShape => s.type === "polyLine");
+
+    // 1) 阶段格去除边框，由左侧外框、底部外框和横向虚线贯穿全表
+    const stageCells = presets.filter((p) => p.id.startsWith("stage_cell_"));
+    expect(stageCells).toHaveLength(3);
+    for (const cell of stageCells) {
+      expect(cell.stroke).toBe("transparent");
+      expect(cell.strokeWidth).toBe(0);
+    }
+
+    const borderLeft = presets.find((p) => p.id === "stage_border_left");
+    const borderBottom = presets.find((p) => p.id === "stage_border_bottom");
+    expect(borderLeft).toMatchObject({ geom: "line", width: 0, stroke: "#CBD5E1", strokeDash: [] });
+    expect(borderBottom).toMatchObject({ geom: "line", height: 0, stroke: "#CBD5E1", strokeDash: [] });
+
+    const dividers = presets.filter((p) => p.id.startsWith("row_divider_"));
+    expect(dividers).toHaveLength(2);
+    for (const divider of dividers) {
+      expect(divider.geom).toBe("line");
+      expect(divider.height).toBe(0);
+      expect(divider.stroke).toBe("#CBD5E1");
+      expect(divider.strokeDash).toEqual([5, 4]);
+      expect(divider.x).toBe(stageCells[0]!.x);
+      expect(divider.width).toBe(borderBottom!.width + 3 * 304);
+    }
+
+    // 2) 所有 DMLPreset（含零宽/零高线条）两两不重叠
+    for (let i = 0; i < presets.length; i += 1) {
+      for (let j = i + 1; j < presets.length; j += 1) {
+        expect(boxesOverlap(presets[i]!, presets[j]!)).toBe(false);
+      }
+    }
+
+    // 3) 行 2 底部回退环线位于行底虚线上方、行 2/行 3 顶部通道居中于虚线与节点顶部之间
+    const dev2 = presets.find((p) => getShapeText(p).includes("开发实现"))!;
+    const qa2 = presets.find((p) => getShapeText(p) === "提测通过？")!;
+    const dev3 = presets.find((p) => getShapeText(p) === "发布分支")!;
+
+    const divider1 = dividers[0]!;
+    const divider2 = dividers[1]!;
+
+    const returnLine = lines.find((l) => l.from.id === qa2.id && l.to.id === dev2.id)!;
+    const absLoopY = returnLine.y + returnLine.throughPoints[0]!.y;
+    expect(absLoopY).toBeGreaterThan(Math.max(dev2.y + dev2.height, qa2.y + qa2.height));
+    expect(absLoopY).toBeLessThan(divider2.y - 16);
+
+    const n1ToN2 = lines.find(
+      (l) => l.from.id === presets.find((p) => getShapeText(p).includes("产品发起"))!.id && l.to.id === dev2.id,
+    )!;
+    const topGutterRow2 = n1ToN2.y + n1ToN2.throughPoints[0]!.y;
+    expect(topGutterRow2).toBe(divider1.y + 13);
+    expect(dev2.y - topGutterRow2).toBeGreaterThanOrEqual(16);
+
+    const passToN4 = lines.find((l) => l.from.id === qa2.id && l.to.id === dev3.id)!;
+    const topGutterRow3 = passToN4.y + passToN4.throughPoints[1]!.y;
+    expect(topGutterRow3).toBe(divider2.y + 13);
+    expect(dev3.y - topGutterRow3).toBeGreaterThanOrEqual(16);
+  });
+
+  it("支持 dtdoc whiteboard preview 离线校验、返回画布指标并导出 SVG，且黄金样本夹具满足全部结构不变式", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-wb-preview-"));
+    try {
+      const spec = {
+        schemaVersion: "1.0",
+        layout: "swimlane",
+        title: "通用迭代发布泳道示例",
+        subtitle: "从需求澄清到发布归并",
+        footer: "切换发布分支前先确认上一已发布分支已合回主干。",
+        height: 416,
+        lanes: [
+          { id: "pm", title: "产品" },
+          { id: "dev", title: "开发" },
+          { id: "qa", title: "测试" },
+        ],
+        stages: [
+          { id: "s1", title: "需求与开发" },
+          { id: "s2", title: "复验与发布" },
+        ],
+        nodes: [
+          { id: "n1", label: "确认需求范围\n补充验收条件", laneId: "pm", stageId: "s1", kind: "start" },
+          { id: "n2", label: "实现并跑分支 CI", laneId: "dev", stageId: "s1", kind: "action" },
+          { id: "n3", label: "复验通过？", laneId: "qa", stageId: "s1", kind: "decision" },
+          { id: "n4", label: "发布并记录归并", laneId: "dev", stageId: "s2", kind: "end" },
+        ],
+        edges: [
+          { from: "n1", to: "n2" },
+          { from: "n2", to: "n3" },
+          { from: "n3", to: "n2", label: "退回修正", color: "#B45309" },
+          { from: "n3", to: "n4", label: "通过", style: "dashed" },
+        ],
+      };
+
+      // 1) 纯 JSON + --content 离线运行（零会话、零网络）
+      const jsonRes = await runCli(
+        ["whiteboard", "preview", "--content", JSON.stringify(spec)],
+        { env: { DTDOC_SESSION_PATH: path.join(tempDir, "missing-session.json") } },
+      );
+      expect(jsonRes.exitCode, jsonRes.stdout).toBe(0);
+      const jsonParsed = JSON.parse(jsonRes.stdout);
+      expect(jsonParsed).toMatchObject({
+        ok: true,
+        command: "whiteboard.preview",
+        transport: "local",
+        data: {
+          whiteboard: {
+            layout: "swimlane",
+            title: "通用迭代发布泳道示例",
+            stageWidth: 1056,
+            stageHeight: expect.any(Number),
+            recommendedHeight: expect.any(Number),
+            laneCount: 3,
+            stageCount: 2,
+            nodeCount: 4,
+            edgeCount: 4,
+          },
+        },
+      });
+      const expectedRec = Math.max(
+        300,
+        Math.min(
+          1200,
+          Math.round(
+            (762 * jsonParsed.data.whiteboard.stageHeight) /
+              jsonParsed.data.whiteboard.stageWidth,
+          ),
+        ),
+      );
+      expect(jsonParsed.data.whiteboard.recommendedHeight).toBe(expectedRec);
+
+      // 2) Markdown 围栏文件 + --svg-out 导出完整 SVG
+      const mdPath = path.join(tempDir, "board.md");
+      const svgOutPath = path.join(tempDir, "out", "board-preview.svg");
+      fs.writeFileSync(
+        mdPath,
+        `\`\`\`dingtalk-whiteboard\n${JSON.stringify(spec, null, 2)}\n\`\`\`\n`,
+        "utf8",
+      );
+      const svgRes = await runCli(
+        ["whiteboard", "preview", "--content-file", mdPath, "--svg-out", svgOutPath],
+        { env: { DTDOC_SESSION_PATH: path.join(tempDir, "missing-session.json") } },
+      );
+      expect(svgRes.exitCode, svgRes.stdout).toBe(0);
+      const svgParsed = JSON.parse(svgRes.stdout);
+      expect(svgParsed.data.svgPath).toBe(path.resolve(svgOutPath));
+      expect(svgParsed.data.svgBytes).toBeGreaterThan(500);
+      const svgContent = fs.readFileSync(svgOutPath, "utf8");
+      expect(svgContent).toContain("<svg ");
+      expect(svgContent).toContain('stroke-dasharray="5,4"');
+      expect(svgContent).toContain('stroke-dasharray="6,4"');
+      expect(svgContent).toContain("通用迭代发布泳道示例");
+      expect(svgContent).toContain("</svg>");
+
+      // 3) 校验黄金样本夹具 tests/fixtures/whiteboard-stage-golden.json 结构不变式
+      const goldenPath = path.resolve(import.meta.dirname, "fixtures", "whiteboard-stage-golden.json");
+      const golden = JSON.parse(fs.readFileSync(goldenPath, "utf8")) as {
+        card: JsonMlElement;
+        pluginPart: { partId: string; partType: string; data: Record<string, unknown> };
+      };
+      expect(validateAdocBlocksSchema([golden.card])).toEqual([]);
+      const reasons = verifyWhiteboardPluginPart(
+        {
+          id: golden.pluginPart.partId,
+          type: golden.pluginPart.partType,
+          version: 1,
+          data: golden.pluginPart.data,
+        },
+        golden.pluginPart,
+      );
+      expect(reasons).toEqual([]);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {

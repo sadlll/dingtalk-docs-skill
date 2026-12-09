@@ -165,7 +165,32 @@ describe("dtdoc 编译后 CLI 可执行入口（dist/bin/dtdoc.js）", () => {
       });
     }
 
-    // 5. 非法命令返回 INVALID_ARGUMENT 且退出码为 2
+    // 5. --help / -h / help 与子命令帮助返回结构化 JSON 帮助且退出码为 0
+    for (const helpArgs of [
+      ["--help"],
+      ["-h"],
+      ["help"],
+      ["doc", "update", "--help"],
+      ["whiteboard", "preview", "--help"],
+      ["help", "doc", "read"],
+    ]) {
+      const helpProc = await runBin(helpArgs, {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        DTDOC_SESSION_PATH: sessionPath,
+      });
+      expect(helpProc.status, helpProc.stdout).toBe(0);
+      expect(JSON.parse(helpProc.stdout)).toMatchObject({
+        ok: true,
+        command: "help",
+        data: {
+          topic: expect.any(String),
+          usage: expect.any(String),
+        },
+      });
+    }
+
+    // 6. 非法命令返回 INVALID_ARGUMENT 且退出码为 2
     const badProc = await runBin(["unknown"], {
       PATH: process.env.PATH,
       HOME: process.env.HOME,

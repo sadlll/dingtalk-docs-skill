@@ -15,5 +15,7 @@
 ### 开发与排障导航
 
 - 修改 `src/adapters/adoc/` 写侧 JSONML 结构或排查服务端丢块时，先读 `docs/adoc-jsonml-schema.md`。
+- 修改内嵌白板（`src/adapters/adoc/whiteboard.ts`）或插件图元时，先读 `docs/adoc-jsonml-schema.md` §6.2 与 `tests/fixtures/whiteboard-stage-golden.json`，用 `dtdoc whiteboard preview --svg-out` 做离线几何预检，修改后执行 `npm run check` 刷新全局 `dtdoc` 并在 `.env.local` 沙盒文档验证前端渲染。
+- 首次克隆本仓库后可执行 `git config core.hooksPath .githooks` 启用本地提交前守门钩子。
 - 提交或审校 PR 前运行 `npm run check`；代码审校判断标准见 `CODING_STANDARDS.md`。
 - 需对真实钉钉服务端做只读或沙盒写入回归时，在本地 gitignored `.env.local` 配置 `DTDOC_SMOKE_DOC`（参考 `.env.example`），分别运行 `npm run smoke:live` 或 `npm run smoke:live:write -- --allow-write`。

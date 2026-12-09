@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  extractWhiteboardSpecSource,
+  parseAndValidateWhiteboardSpec,
+  renderWhiteboardPreviewSvg,
+} from "../adapters/adoc/whiteboard.js";
 import type { ContentAdapterRegistry } from "../adapters/registry.js";
 import { PlaywrightLoginProvider } from "../auth/playwright-login-provider.js";
 import {
@@ -25,6 +30,10 @@ import {
   type BlockLocatorOptions,
 } from "../doc/modes/target.js";
 import { parseNodeRef } from "../doc/node-ref.js";
+import {
+  executeDocumentRename,
+  validateAndNormalizeDocumentTitle,
+} from "../doc/rename-pipeline.js";
 import {
   executeDocumentUpdate,
   isUpdateMode,
@@ -246,6 +255,7 @@ interface ParsedDocReadArgs {
   format: DocReadFormat;
   withIds: boolean;
   omitRaw: boolean;
+  summary: boolean;
 }
 
 function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
@@ -253,6 +263,7 @@ function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
   let format: DocReadFormat = "markdown";
   let withIds = false;
   let omitRaw = false;
+  let summary = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i] ?? "";
@@ -262,6 +273,10 @@ function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
     }
     if (token === "--omit-raw") {
       omitRaw = true;
+      continue;
+    }
+    if (token === "--summary") {
+      summary = true;
       continue;
     }
     if (token === "--format" || token.startsWith("--format=")) {
@@ -294,11 +309,11 @@ function parseDocReadArgs(args: string[]): ParsedDocReadArgs {
   if (!rawNodeRef) {
     throw new CliError(
       "INVALID_NODE_REF",
-      "缺少文档节点引用参数，用法：dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw]",
+      "缺少文档节点引用参数，用法：dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw] [--summary]",
     );
   }
 
-  return { rawNodeRef, format, withIds, omitRaw };
+  return { rawNodeRef, format, withIds, omitRaw, summary };
 }
 
 interface ParsedDocUpdateArgs {
@@ -538,6 +553,84 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   };
 }
 
+interface ParsedDocRenameArgs {
+  rawNodeRef: string;
+  rawTitle?: string;
+  expectedTitle?: string;
+  dryRun: boolean;
+  yes: boolean;
+}
+
+function parseDocRenameArgs(args: string[]): ParsedDocRenameArgs {
+  let rawNodeRef: string | undefined;
+  let rawTitle: string | undefined;
+  let expectedTitle: string | undefined;
+  let dryRun = false;
+  let yes = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i] ?? "";
+
+    if (token === "--dry-run") {
+      dryRun = true;
+      continue;
+    }
+    if (token === "--yes") {
+      yes = true;
+      continue;
+    }
+    if (token === "--title" || token.startsWith("--title=")) {
+      if (rawTitle !== undefined) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --title 不能重复传入。");
+      }
+      const parsed = readOptionValue(args, i, "--title");
+      rawTitle = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--expected-title" || token.startsWith("--expected-title=")) {
+      if (expectedTitle !== undefined) {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          "参数 --expected-title 不能重复传入。",
+        );
+      }
+      const parsed = readOptionValue(args, i, "--expected-title");
+      expectedTitle = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token.startsWith("-")) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `doc rename 不支持的参数：${token}`,
+      );
+    }
+    if (rawNodeRef !== undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `doc rename 仅接受单个文档节点引用参数，多余参数：${token}`,
+      );
+    }
+    rawNodeRef = token;
+  }
+
+  if (!rawNodeRef) {
+    throw new CliError(
+      "INVALID_NODE_REF",
+      "缺少文档节点引用参数，用法：dtdoc doc rename <url|nodeId> --title <newTitle> [--expected-title <oldTitle>] [--dry-run] [--yes]",
+    );
+  }
+
+  return {
+    rawNodeRef,
+    rawTitle,
+    expectedTitle,
+    dryRun,
+    yes,
+  };
+}
+
 async function readStdinText(stdin: StdinInput | undefined): Promise<string | undefined> {
   if (stdin === undefined) {
     return undefined;
@@ -552,6 +645,34 @@ async function readStdinText(stdin: StdinInput | undefined): Promise<string | un
   return Buffer.concat(chunks).toString("utf8");
 }
 
+async function resolveTextSource(params: {
+  content?: string;
+  contentFile?: string;
+  stdin: StdinInput | undefined;
+  missingMessage: string;
+}): Promise<string> {
+  if (params.content !== undefined) {
+    return params.content;
+  }
+  if (params.contentFile !== undefined) {
+    try {
+      return fs.readFileSync(params.contentFile, "utf8");
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `无法读取 --content-file 指定的文件（${params.contentFile}）：${reason}`,
+        { contentFile: params.contentFile },
+      );
+    }
+  }
+  const fromStdin = await readStdinText(params.stdin);
+  if (fromStdin === undefined) {
+    throw new CliError("INVALID_ARGUMENT", params.missingMessage);
+  }
+  return fromStdin;
+}
+
 async function resolveUpdateMarkdownContent(
   parsedArgs: ParsedDocUpdateArgs,
   stdin: StdinInput | undefined,
@@ -559,29 +680,13 @@ async function resolveUpdateMarkdownContent(
   if (parsedArgs.mode === "delete") {
     return "";
   }
-  if (parsedArgs.content !== undefined) {
-    return parsedArgs.content;
-  }
-  if (parsedArgs.contentFile !== undefined) {
-    try {
-      return fs.readFileSync(parsedArgs.contentFile, "utf8");
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new CliError(
-        "INVALID_ARGUMENT",
-        `无法读取 --content-file 指定的文件（${parsedArgs.contentFile}）：${reason}`,
-        { contentFile: parsedArgs.contentFile },
-      );
-    }
-  }
-  const fromStdin = await readStdinText(stdin);
-  if (fromStdin === undefined) {
-    throw new CliError(
-      "INVALID_ARGUMENT",
+  return resolveTextSource({
+    content: parsedArgs.content,
+    contentFile: parsedArgs.contentFile,
+    stdin,
+    missingMessage:
       "缺少更新内容：请通过 --content <text>、--content-file <path> 或标准输入（stdin）提供 Markdown 内容。",
-    );
-  }
-  return fromStdin;
+  });
 }
 
 async function handleDocCommand(
@@ -593,7 +698,7 @@ async function handleDocCommand(
     deps: CliDependencies;
   },
 ): Promise<CliSuccessResponse> {
-  const { config, redactor, deps } = context;
+  const { config, deps } = context;
 
   if (action === "read") {
     const parsedArgs = parseDocReadArgs(argv.slice(2));
@@ -604,10 +709,6 @@ async function handleDocCommand(
       nodeId: nodeRef.nodeId,
       httpClient,
       registry: deps.adapterRegistry,
-    });
-
-    const markdown = result.document.renderMarkdown({
-      withIds: parsedArgs.withIds,
     });
 
     const baseData: Record<string, unknown> = {
@@ -629,28 +730,46 @@ async function handleDocCommand(
       hasOpaqueBlocks: result.document.hasOpaqueBlocks,
     };
 
-    if (parsedArgs.format === "json") {
-      baseData.blocks = parsedArgs.omitRaw
-        ? result.document.blocks.map(({ raw: _raw, ...rest }) => rest)
-        : result.document.blocks;
-      baseData.markdown = markdown;
-      if (parsedArgs.omitRaw) {
-        baseData.omitRaw = true;
-      }
+    if (parsedArgs.summary) {
+      baseData.summary = true;
+      baseData.blocks = result.document.blocks.map((block) => ({
+        index: block.index,
+        blockId: block.blockId,
+        type: block.type,
+        opaque: block.opaque,
+        ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
+        summary: (block.opaqueSummary ?? block.text)
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 120),
+      }));
     } else {
-      baseData.markdown = markdown;
-      if (parsedArgs.withIds) {
-        baseData.blocks = result.document.blocks.map((block) => ({
-          index: block.index,
-          blockId: block.blockId,
-          type: block.type,
-          opaque: block.opaque,
-          ...(block.opaqueReason ? { opaqueReason: block.opaqueReason } : {}),
-          ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
-          ...(block.opaqueSummary ? { opaqueSummary: block.opaqueSummary } : {}),
-          text: block.text,
-          markdown: block.markdown,
-        }));
+      const markdown = result.document.renderMarkdown({
+        withIds: parsedArgs.withIds,
+      });
+      if (parsedArgs.format === "json") {
+        baseData.blocks = parsedArgs.omitRaw
+          ? result.document.blocks.map(({ raw: _raw, ...rest }) => rest)
+          : result.document.blocks;
+        baseData.markdown = markdown;
+        if (parsedArgs.omitRaw) {
+          baseData.omitRaw = true;
+        }
+      } else {
+        baseData.markdown = markdown;
+        if (parsedArgs.withIds) {
+          baseData.blocks = result.document.blocks.map((block) => ({
+            index: block.index,
+            blockId: block.blockId,
+            type: block.type,
+            opaque: block.opaque,
+            ...(block.opaqueReason ? { opaqueReason: block.opaqueReason } : {}),
+            ...(block.opaqueSubtype ? { opaqueSubtype: block.opaqueSubtype } : {}),
+            ...(block.opaqueSummary ? { opaqueSummary: block.opaqueSummary } : {}),
+            text: block.text,
+            markdown: block.markdown,
+          }));
+        }
       }
     }
 
@@ -717,10 +836,324 @@ async function handleDocCommand(
     };
   }
 
+  if (action === "rename") {
+    const parsedArgs = parseDocRenameArgs(argv.slice(2));
+    const nodeRef = parseNodeRef(parsedArgs.rawNodeRef);
+    const normalizedTitle = validateAndNormalizeDocumentTitle(
+      parsedArgs.rawTitle,
+    );
+    const { httpClient } = createAuthenticatedHttpClient(context);
+
+    const result = await executeDocumentRename({
+      nodeId: nodeRef.nodeId,
+      newTitle: normalizedTitle,
+      expectedTitle: parsedArgs.expectedTitle,
+      dryRun: parsedArgs.dryRun,
+      yes: parsedArgs.yes,
+      httpClient,
+      adapterRegistry: deps.adapterRegistry,
+    });
+
+    return {
+      ok: true,
+      command: "doc.rename",
+      nodeId: result.nodeId,
+      transport: result.transport,
+      data: result.data,
+    };
+  }
+
   throw new CliError(
     "INVALID_ARGUMENT",
     `不支持的命令：${argv.join(" ") || "(空)"}`,
   );
+}
+
+interface ParsedWhiteboardPreviewArgs {
+  content?: string;
+  contentFile?: string;
+  svgOut?: string;
+}
+
+function parseWhiteboardPreviewArgs(args: string[]): ParsedWhiteboardPreviewArgs {
+  let content: string | undefined;
+  let contentFile: string | undefined;
+  let svgOut: string | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i] ?? "";
+    if (token === "--content" || token.startsWith("--content=")) {
+      const parsed = readOptionValue(args, i, "--content");
+      content = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--content-file" || token.startsWith("--content-file=")) {
+      const parsed = readOptionValue(args, i, "--content-file");
+      contentFile = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (token === "--svg-out" || token.startsWith("--svg-out=")) {
+      const parsed = readOptionValue(args, i, "--svg-out");
+      if (parsed.value.trim().length === 0) {
+        throw new CliError("INVALID_ARGUMENT", "参数 --svg-out 不能为空。");
+      }
+      svgOut = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `whiteboard preview 不支持的参数：${token}`,
+    );
+  }
+
+  if (content !== undefined && contentFile !== undefined) {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      "参数 --content 与 --content-file 不能同时传入，请仅指定其中一种输入来源。",
+    );
+  }
+
+  return { content, contentFile, svgOut };
+}
+
+async function handleWhiteboardCommand(
+  action: string | undefined,
+  argv: string[],
+  deps: CliDependencies,
+): Promise<CliSuccessResponse> {
+  if (action !== "preview") {
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `不支持的命令：${argv.join(" ") || "(空)"}`,
+    );
+  }
+
+  const parsedArgs = parseWhiteboardPreviewArgs(argv.slice(2));
+  const rawInput = await resolveTextSource({
+    content: parsedArgs.content,
+    contentFile: parsedArgs.contentFile,
+    stdin: deps.stdin,
+    missingMessage:
+      "缺少白板规格输入：请通过 --content <text>、--content-file <path> 或标准输入（stdin）提供 JSON 或 dingtalk-whiteboard 围栏文件。",
+  });
+
+  const specSource = extractWhiteboardSpecSource(rawInput);
+  const spec = parseAndValidateWhiteboardSpec(specSource);
+  const preview = renderWhiteboardPreviewSvg(spec);
+
+  let resolvedSvgPath: string | undefined;
+  let svgBytes: number | undefined;
+  if (parsedArgs.svgOut) {
+    resolvedSvgPath = path.resolve(parsedArgs.svgOut);
+    try {
+      fs.mkdirSync(path.dirname(resolvedSvgPath), { recursive: true });
+      fs.writeFileSync(resolvedSvgPath, preview.svg, "utf8");
+      svgBytes = Buffer.byteLength(preview.svg, "utf8");
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        `无法写入预览 SVG 文件（${resolvedSvgPath}）：${reason}`,
+        { svgOut: parsedArgs.svgOut },
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    command: "whiteboard.preview",
+    transport: "local",
+    data: {
+      whiteboard: preview.summary,
+      ...(resolvedSvgPath !== undefined
+        ? { svgPath: resolvedSvgPath, svgBytes }
+        : {}),
+    },
+  };
+}
+
+interface HelpTopicSpec {
+  topic: string;
+  usage: string;
+  description: string;
+  commands?: Array<{ name: string; summary: string }>;
+  flags?: Array<{ flag: string; description: string }>;
+  modes?: readonly string[];
+}
+
+const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
+  dtdoc: {
+    topic: "dtdoc",
+    usage: "dtdoc <group> <command> [options]",
+    description: "钉钉网页版文字文档（adoc）读写、改名与声明式内嵌白板 CLI（stdout 始终为单行 JSON）。",
+    commands: [
+      { name: "auth login", summary: "拉起 Chrome 扫码登录并落盘本机网页会话" },
+      { name: "auth status", summary: "纯 HTTP 检查本机网页会话或 DINGTALK_COOKIE 是否有效" },
+      { name: "auth logout", summary: "删除本机保存的网页会话文件" },
+      { name: "doc read", summary: "读取单篇文字文档内容、blockId 与 revision（支持 --summary）" },
+      { name: "doc update", summary: "执行 append / insert / replace / delete / overwrite 块级更新" },
+      { name: "doc rename", summary: "纯 HTTP 修改文档标题（Document Title）" },
+      { name: "whiteboard preview", summary: "离线验证白板规格、计算画布宽高与推荐 height，并可选导出 SVG" },
+      { name: "version", summary: "查看 dtdoc 版本信息（同 --version / -V）" },
+      { name: "help", summary: "查看命令或子命令帮助（同 --help / -h）" },
+    ],
+    flags: [
+      { flag: "--help, -h", description: "输出结构化 JSON 帮助信息并退出（支持子命令级帮助）" },
+      { flag: "--version, -V", description: "输出包版本与 Node.js 运行时版本" },
+    ],
+  },
+  auth: {
+    topic: "auth",
+    usage: "dtdoc auth <login|status|logout> [options]",
+    description: "本机网页会话认证管理。",
+    commands: [
+      { name: "auth login", summary: "启动本机 Chrome 完成钉钉扫码登录" },
+      { name: "auth status", summary: "纯 HTTP 探活并验证会话有效性" },
+      { name: "auth logout", summary: "清除本地会话文件" },
+    ],
+  },
+  "auth.login": {
+    topic: "auth.login",
+    usage: "dtdoc auth login [--timeout <ms>]",
+    description: "拉起 Chrome Profile 扫码并保存网页会话 Cookie。",
+    flags: [{ flag: "--timeout <ms>", description: "登录等待超时时间（正整数毫秒）" }],
+  },
+  "auth.status": {
+    topic: "auth.status",
+    usage: "dtdoc auth status",
+    description: "纯 HTTP 校验当前会话或 DINGTALK_COOKIE 是否仍已认证。",
+  },
+  "auth.logout": {
+    topic: "auth.logout",
+    usage: "dtdoc auth logout",
+    description: "移除本地会话文件（保留或提示环境变量兜底状态）。",
+  },
+  doc: {
+    topic: "doc",
+    usage: "dtdoc doc <read|update|rename> <url|nodeId> [options]",
+    description: "钉钉文字文档（adoc）读取、正文更新与标题重命名。",
+    commands: [
+      { name: "doc read", summary: "读取文档 Markdown / JSON 结构、块清单与修订版本" },
+      { name: "doc update", summary: "单文档串行正文增量/区间/整篇更新与写后回读校验" },
+      { name: "doc rename", summary: "纯 HTTP 修改文档元数据标题" },
+    ],
+  },
+  "doc.read": {
+    topic: "doc.read",
+    usage: "dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw] [--summary]",
+    description: "纯 HTTP 读取单篇 adoc 文档。",
+    flags: [
+      { flag: "--format <markdown|json>", description: "输出格式（默认 markdown；json 额外返回结构化 blocks）" },
+      { flag: "--with-ids", description: "在 Markdown 与 blocks 中附带稳定 blockId 与块类型" },
+      { flag: "--omit-raw", description: "在 --format json 下省略每块原始 raw JSONML 以减小体积" },
+      { flag: "--summary", description: "返回紧凑摘要（不含 markdown 与 raw，仅含 revision、统计与每块短摘要）" },
+    ],
+  },
+  "doc.update": {
+    topic: "doc.update",
+    usage: "dtdoc doc update <url|nodeId> --mode <append|insert|replace|delete|overwrite> [options]",
+    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。",
+    modes: VALID_UPDATE_MODES,
+    flags: [
+      { flag: "--mode <mode>", description: "必填：append / insert / replace / delete / overwrite" },
+      { flag: "--block-id <id>", description: "目标块 ID（delete 可多次传入或逗号分隔）" },
+      { flag: "--start-block-id <id>", description: "区间起点块 ID（用于 replace / delete）" },
+      { flag: "--end-block-id <id>", description: "区间终点块 ID（用于 replace / delete）" },
+      { flag: "--match <text>", description: "按可编辑块文本子串唯一定位目标块" },
+      { flag: "--position <before|after>", description: "insert 模式必填：插入在目标块之前或之后" },
+      { flag: "--content <markdown>", description: "直接传入 Markdown / 声明式围栏内容" },
+      { flag: "--content-file <path>", description: "从 Markdown 文件读取内容（相对路径按文件目录解析本地图片）" },
+      { flag: "--revision <rev>", description: "期望文档修订号（乐观锁防并发覆盖）" },
+      { flag: "--dry-run", description: "仅预检差异、风险摘要与白板画布尺寸，零写入零上传" },
+      { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
+      { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },
+    ],
+  },
+  "doc.rename": {
+    topic: "doc.rename",
+    usage: "dtdoc doc rename <url|nodeId> --title <newTitle> [--expected-title <oldTitle>] [--dry-run] [--yes]",
+    description: "100% 纯 HTTP 修改 adoc 文档标题（不改正文与 revision）。",
+    flags: [
+      { flag: "--title <newTitle>", description: "必填：目标标题（以 - 开头时使用 --title=<值>）" },
+      { flag: "--expected-title <oldTitle>", description: "可选：标题级乐观锁预期旧标题" },
+      { flag: "--dry-run", description: "纯 HTTP 预检标题变更，不实际提交" },
+      { flag: "--yes", description: "确认执行重命名（同名幂等操作可省略）" },
+    ],
+  },
+  whiteboard: {
+    topic: "whiteboard",
+    usage: "dtdoc whiteboard preview [--content <text> | --content-file <path>] [--svg-out <path>]",
+    description: "内嵌白板（/bb）离线校验与几何预览工具。",
+    commands: [
+      { name: "whiteboard preview", summary: "离线校验规格、返回画布宽高与推荐 height，可选导出 SVG 预览图" },
+    ],
+  },
+  "whiteboard.preview": {
+    topic: "whiteboard.preview",
+    usage: "dtdoc whiteboard preview [--content <text> | --content-file <path>] [--svg-out <path>]",
+    description: "离线解析 JSON 或 dingtalk-whiteboard 围栏，返回 stageWidth/stageHeight/recommendedHeight 并可选导出 SVG。",
+    flags: [
+      { flag: "--content <text>", description: "直接传入白板 JSON 或围栏 Markdown 字符串" },
+      { flag: "--content-file <path>", description: "从文件读取白板 JSON 或围栏 Markdown" },
+      { flag: "--svg-out <path>", description: "将离线的矢量渲染结果写入指定 SVG 文件路径" },
+    ],
+  },
+};
+
+const VALUE_TAKING_FLAGS = new Set([
+  "--timeout",
+  "--format",
+  "--mode",
+  "--content",
+  "--content-file",
+  "--revision",
+  "--block-id",
+  "--start-block-id",
+  "--end-block-id",
+  "--match",
+  "--position",
+  "--title",
+  "--expected-title",
+  "--svg-out",
+]);
+
+function extractHelpTopic(argv: string[]): string | undefined {
+  const [first] = argv;
+  if (first === "help") {
+    const topicParts = argv
+      .slice(1)
+      .filter((t) => !t.startsWith("-"))
+      .slice(0, 2);
+    return topicParts.length === 0 ? "dtdoc" : topicParts.join(".");
+  }
+
+  let hasHelpFlag = false;
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i] ?? "";
+    if (token === "--help" || token === "-h") {
+      hasHelpFlag = true;
+      continue;
+    }
+    if (VALUE_TAKING_FLAGS.has(token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("-")) {
+      continue;
+    }
+    if (positional.length < 2) {
+      positional.push(token);
+    }
+  }
+
+  if (!hasHelpFlag) {
+    return undefined;
+  }
+  return positional.length === 0 ? "dtdoc" : positional.join(".");
 }
 
 function readPackageMeta(): { name: string; version: string } {
@@ -779,14 +1212,35 @@ export async function runCli(
   };
 
   const [group, action] = argv;
+  const helpTopic = extractHelpTopic(argv);
   const commandName =
-    group === "--version" || group === "-V" || group === "version"
-      ? "version"
-      : group && action
-        ? `${group}.${action}`
-        : group || "dtdoc";
+    helpTopic !== undefined
+      ? "help"
+      : group === "--version" || group === "-V" || group === "version"
+        ? "version"
+        : group && action
+          ? `${group}.${action}`
+          : group || "dtdoc";
 
   try {
+    if (helpTopic !== undefined) {
+      const spec = HELP_TOPICS[helpTopic];
+      if (!spec) {
+        throw new CliError(
+          "INVALID_ARGUMENT",
+          `不支持的帮助主题：${helpTopic}。可用主题：${Object.keys(HELP_TOPICS).join(", ")}`,
+        );
+      }
+      return emitResponse(
+        {
+          ok: true,
+          command: "help",
+          data: { ...spec },
+        },
+        0,
+      );
+    }
+
     if (group === "--version" || group === "-V" || group === "version") {
       if (argv.length > 1) {
         throw new CliError(
@@ -825,6 +1279,11 @@ export async function runCli(
         redactor,
         deps,
       });
+      return emitResponse(response, 0);
+    }
+
+    if (group === "whiteboard") {
+      const response = await handleWhiteboardCommand(action, argv, deps);
       return emitResponse(response, 0);
     }
 
