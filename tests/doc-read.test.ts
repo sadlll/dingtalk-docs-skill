@@ -1095,4 +1095,81 @@ describe("dtdoc doc read 纯 HTTP 文字文档读取", () => {
       markdown: '<!-- block:b-inline-ref-p type:footnote subtype:footnote_anchored summary:"含脚注引用 · 正文带脚注[1]" -->',
     });
   });
+
+  it("支持 --summary 紧凑摘要模式：省略 markdown 与 raw，仅输出 revision、统计与每块短摘要", async () => {
+    const server = await startFakeAlidocsHttpServer();
+    activeServers.push(server);
+
+    const nodeId = "nodeDocReadSummary01";
+    server.setDocument({
+      nodeId,
+      title: "摘要测试文档",
+      baseVersion: 7,
+      packageContent: buildAdocPackage([
+        [
+          "h1",
+          { uuid: "b-sum-h1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "第一章 概述"]],
+        ],
+        [
+          "p",
+          { uuid: "b-sum-p1" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "正文内容比较长，用于验证 summary 模式不返回全文 markdown 与 raw 原始节点。"]],
+        ],
+        [
+          "card",
+          {
+            uuid: "b-sum-card",
+            cardType: "hetu",
+            metadata: { id: "part-wb-01", type: "application/x-alidocs-plugin-draw" },
+          },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+        ],
+      ]),
+    });
+
+    const env = {
+      DTDOC_SESSION_PATH: createTempSessionPath(),
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DINGTALK_COOKIE: "doc_atoken=SUMMARY_SECRET_1234; XSRF-TOKEN=XSRF_1234",
+    };
+
+    const res = await runCli(["doc", "read", nodeId, "--summary"], { env });
+    expect(res.exitCode, res.stdout).toBe(0);
+    const parsed = JSON.parse(res.stdout);
+    expect(parsed).toMatchObject({
+      ok: true,
+      command: "doc.read",
+      nodeId,
+      transport: "http",
+      data: {
+        title: "摘要测试文档",
+        revision: 7,
+        baseVersion: 7,
+        appliedDeltaCount: 0,
+        summary: true,
+        blockCount: 3,
+        opaqueBlockCount: 1,
+        hasOpaqueBlocks: true,
+      },
+    });
+    expect(parsed.data.markdown).toBeUndefined();
+    expect(parsed.data.blocks).toHaveLength(3);
+    expect(parsed.data.blocks[0]).toEqual({
+      index: 0,
+      blockId: "b-sum-h1",
+      type: "heading",
+      opaque: false,
+      summary: "第一章 概述",
+    });
+    expect(parsed.data.blocks[2]).toMatchObject({
+      index: 2,
+      blockId: "b-sum-card",
+      type: "card",
+      opaque: true,
+      opaqueSubtype: "whiteboard",
+    });
+    expect(parsed.data.blocks[0].raw).toBeUndefined();
+  });
 });

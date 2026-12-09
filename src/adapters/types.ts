@@ -33,6 +33,9 @@ export interface WhiteboardPreviewSummary {
   layout: "swimlane" | "flow";
   title?: string;
   height: number;
+  stageWidth: number;
+  stageHeight: number;
+  recommendedHeight: number;
   laneCount: number;
   stageCount: number;
   nodeCount: number;

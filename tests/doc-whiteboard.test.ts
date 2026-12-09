@@ -1,4 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { verifyWhiteboardPluginPart } from "../src/adapters/adoc/whiteboard.js";
 import type { JsonMlElement } from "../src/adapters/types.js";
 import { runCli } from "../src/cli/run-cli.js";
 import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
@@ -39,6 +43,8 @@ interface ShapeBox {
   playOrder?: number;
   fill?: string;
   stroke?: string;
+  strokeWidth?: number;
+  strokeDash?: number[];
   text?: {
     default?: {
       type?: string;
@@ -204,6 +210,9 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
               layout: "swimlane",
               title: "迭代研发与发布泳道图",
               height: 680,
+              stageWidth: expect.any(Number),
+              stageHeight: expect.any(Number),
+              recommendedHeight: expect.any(Number),
               laneCount: 3,
               stageCount: 3,
               nodeCount: 6,
@@ -1636,6 +1645,248 @@ describe("内嵌白板（/bb）声明式泳道/流程图自动布局、原子写
     expect(returnLine.stroke).toBe("#B45309");
     const absLoopY = returnLine.y + returnLine.throughPoints[0]!.y;
     expect(absLoopY).toBeGreaterThan(Math.max(devBox.y + devBox.height, qaBox.y + qaBox.height));
+  });
+
+  it("生成贯穿全表的横向虚线行分隔线与流程环节外框，并预留上下通道净空避免连线压线", async () => {
+    const server = await harness.startServer();
+    const nodeId = "nodeWhiteboardRowDividers11";
+    server.setDocument({
+      nodeId,
+      title: "横向虚线分隔与通道净空测试",
+      baseVersion: 1,
+      packageContent: buildAdocPackage([
+        [
+          "p",
+          { uuid: "blk-base" },
+          ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "锚点"]],
+        ],
+      ]),
+    });
+    const env = harness.createTestEnv(server);
+
+    const spec = {
+      layout: "swimlane",
+      title: "横向虚线与通道净空",
+      lanes: [
+        { id: "pm", title: "产品" },
+        { id: "dev", title: "开发" },
+        { id: "qa", title: "测试" },
+      ],
+      stages: [
+        { id: "s1", title: "阶段一" },
+        { id: "s2", title: "阶段二" },
+        { id: "s3", title: "阶段三" },
+      ],
+      nodes: [
+        { id: "n1", label: "产品发起\n补充说明", laneId: "pm", stageId: "s1", kind: "start" },
+        { id: "n2", label: "开发实现\n跑分支 CI", laneId: "dev", stageId: "s2" },
+        { id: "n3", label: "提测通过？", laneId: "qa", stageId: "s2", kind: "decision" },
+        { id: "n4", label: "发布分支", laneId: "dev", stageId: "s3", kind: "end" },
+      ],
+      edges: [
+        { from: "n1", to: "n2" },
+        { from: "n2", to: "n3" },
+        { from: "n3", to: "n2", label: "退回修正", color: "#B45309" },
+        { from: "n3", to: "n4", label: "通过" },
+      ],
+    };
+
+    const md = ["```dingtalk-whiteboard", JSON.stringify(spec), "```"].join("\n");
+    const writeRes = await runCli(
+      ["doc", "update", nodeId, "--mode", "append", "--content", md, "--yes"],
+      { env },
+    );
+    expect(writeRes.exitCode, writeRes.stdout).toBe(0);
+
+    const ops = readDeltaOperations(server);
+    const pluginOp = ops.find((op) => (op.value as { type?: string })?.type === "init_we_plugin")!;
+    const shapes = (
+      pluginOp.value as {
+        payload: {
+          data: {
+            data: {
+              parts: {
+                stage: { data: { pages: Array<{ shapes: Array<ShapeBox | PolyLineShape> }> } };
+              };
+            };
+          };
+        };
+      }
+    ).payload.data.data.parts.stage.data.pages[0]!.shapes;
+
+    const presets = shapes.filter((s): s is ShapeBox => s.type === "DMLPreset");
+    const lines = shapes.filter((s): s is PolyLineShape => s.type === "polyLine");
+
+    // 1) 阶段格去除边框，由左侧外框、底部外框和横向虚线贯穿全表
+    const stageCells = presets.filter((p) => p.id.startsWith("stage_cell_"));
+    expect(stageCells).toHaveLength(3);
+    for (const cell of stageCells) {
+      expect(cell.stroke).toBe("transparent");
+      expect(cell.strokeWidth).toBe(0);
+    }
+
+    const borderLeft = presets.find((p) => p.id === "stage_border_left");
+    const borderBottom = presets.find((p) => p.id === "stage_border_bottom");
+    expect(borderLeft).toMatchObject({ geom: "line", width: 0, stroke: "#CBD5E1", strokeDash: [] });
+    expect(borderBottom).toMatchObject({ geom: "line", height: 0, stroke: "#CBD5E1", strokeDash: [] });
+
+    const dividers = presets.filter((p) => p.id.startsWith("row_divider_"));
+    expect(dividers).toHaveLength(2);
+    for (const divider of dividers) {
+      expect(divider.geom).toBe("line");
+      expect(divider.height).toBe(0);
+      expect(divider.stroke).toBe("#CBD5E1");
+      expect(divider.strokeDash).toEqual([5, 4]);
+      expect(divider.x).toBe(stageCells[0]!.x);
+      expect(divider.width).toBe(borderBottom!.width + 3 * 304);
+    }
+
+    // 2) 所有 DMLPreset（含零宽/零高线条）两两不重叠
+    for (let i = 0; i < presets.length; i += 1) {
+      for (let j = i + 1; j < presets.length; j += 1) {
+        expect(boxesOverlap(presets[i]!, presets[j]!)).toBe(false);
+      }
+    }
+
+    // 3) 行 2 底部回退环线位于行底虚线上方、行 2/行 3 顶部通道居中于虚线与节点顶部之间
+    const dev2 = presets.find((p) => getShapeText(p).includes("开发实现"))!;
+    const qa2 = presets.find((p) => getShapeText(p) === "提测通过？")!;
+    const dev3 = presets.find((p) => getShapeText(p) === "发布分支")!;
+
+    const divider1 = dividers[0]!;
+    const divider2 = dividers[1]!;
+
+    const returnLine = lines.find((l) => l.from.id === qa2.id && l.to.id === dev2.id)!;
+    const absLoopY = returnLine.y + returnLine.throughPoints[0]!.y;
+    expect(absLoopY).toBeGreaterThan(Math.max(dev2.y + dev2.height, qa2.y + qa2.height));
+    expect(absLoopY).toBeLessThan(divider2.y - 16);
+
+    const n1ToN2 = lines.find(
+      (l) => l.from.id === presets.find((p) => getShapeText(p).includes("产品发起"))!.id && l.to.id === dev2.id,
+    )!;
+    const topGutterRow2 = n1ToN2.y + n1ToN2.throughPoints[0]!.y;
+    expect(topGutterRow2).toBe(divider1.y + 13);
+    expect(dev2.y - topGutterRow2).toBeGreaterThanOrEqual(16);
+
+    const passToN4 = lines.find((l) => l.from.id === qa2.id && l.to.id === dev3.id)!;
+    const topGutterRow3 = passToN4.y + passToN4.throughPoints[1]!.y;
+    expect(topGutterRow3).toBe(divider2.y + 13);
+    expect(dev3.y - topGutterRow3).toBeGreaterThanOrEqual(16);
+  });
+
+  it("支持 dtdoc whiteboard preview 离线校验、返回画布指标并导出 SVG，且黄金样本夹具满足全部结构不变式", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-wb-preview-"));
+    try {
+      const spec = {
+        schemaVersion: "1.0",
+        layout: "swimlane",
+        title: "通用迭代发布泳道示例",
+        subtitle: "从需求澄清到发布归并",
+        footer: "切换发布分支前先确认上一已发布分支已合回主干。",
+        height: 416,
+        lanes: [
+          { id: "pm", title: "产品" },
+          { id: "dev", title: "开发" },
+          { id: "qa", title: "测试" },
+        ],
+        stages: [
+          { id: "s1", title: "需求与开发" },
+          { id: "s2", title: "复验与发布" },
+        ],
+        nodes: [
+          { id: "n1", label: "确认需求范围\n补充验收条件", laneId: "pm", stageId: "s1", kind: "start" },
+          { id: "n2", label: "实现并跑分支 CI", laneId: "dev", stageId: "s1", kind: "action" },
+          { id: "n3", label: "复验通过？", laneId: "qa", stageId: "s1", kind: "decision" },
+          { id: "n4", label: "发布并记录归并", laneId: "dev", stageId: "s2", kind: "end" },
+        ],
+        edges: [
+          { from: "n1", to: "n2" },
+          { from: "n2", to: "n3" },
+          { from: "n3", to: "n2", label: "退回修正", color: "#B45309" },
+          { from: "n3", to: "n4", label: "通过", style: "dashed" },
+        ],
+      };
+
+      // 1) 纯 JSON + --content 离线运行（零会话、零网络）
+      const jsonRes = await runCli(
+        ["whiteboard", "preview", "--content", JSON.stringify(spec)],
+        { env: { DTDOC_SESSION_PATH: path.join(tempDir, "missing-session.json") } },
+      );
+      expect(jsonRes.exitCode, jsonRes.stdout).toBe(0);
+      const jsonParsed = JSON.parse(jsonRes.stdout);
+      expect(jsonParsed).toMatchObject({
+        ok: true,
+        command: "whiteboard.preview",
+        transport: "local",
+        data: {
+          whiteboard: {
+            layout: "swimlane",
+            title: "通用迭代发布泳道示例",
+            stageWidth: 1056,
+            stageHeight: expect.any(Number),
+            recommendedHeight: expect.any(Number),
+            laneCount: 3,
+            stageCount: 2,
+            nodeCount: 4,
+            edgeCount: 4,
+          },
+        },
+      });
+      const expectedRec = Math.max(
+        300,
+        Math.min(
+          1200,
+          Math.round(
+            (762 * jsonParsed.data.whiteboard.stageHeight) /
+              jsonParsed.data.whiteboard.stageWidth,
+          ),
+        ),
+      );
+      expect(jsonParsed.data.whiteboard.recommendedHeight).toBe(expectedRec);
+
+      // 2) Markdown 围栏文件 + --svg-out 导出完整 SVG
+      const mdPath = path.join(tempDir, "board.md");
+      const svgOutPath = path.join(tempDir, "out", "board-preview.svg");
+      fs.writeFileSync(
+        mdPath,
+        `\`\`\`dingtalk-whiteboard\n${JSON.stringify(spec, null, 2)}\n\`\`\`\n`,
+        "utf8",
+      );
+      const svgRes = await runCli(
+        ["whiteboard", "preview", "--content-file", mdPath, "--svg-out", svgOutPath],
+        { env: { DTDOC_SESSION_PATH: path.join(tempDir, "missing-session.json") } },
+      );
+      expect(svgRes.exitCode, svgRes.stdout).toBe(0);
+      const svgParsed = JSON.parse(svgRes.stdout);
+      expect(svgParsed.data.svgPath).toBe(path.resolve(svgOutPath));
+      expect(svgParsed.data.svgBytes).toBeGreaterThan(500);
+      const svgContent = fs.readFileSync(svgOutPath, "utf8");
+      expect(svgContent).toContain("<svg ");
+      expect(svgContent).toContain('stroke-dasharray="5,4"');
+      expect(svgContent).toContain('stroke-dasharray="6,4"');
+      expect(svgContent).toContain("通用迭代发布泳道示例");
+      expect(svgContent).toContain("</svg>");
+
+      // 3) 校验黄金样本夹具 tests/fixtures/whiteboard-stage-golden.json 结构不变式
+      const goldenPath = path.resolve(import.meta.dirname, "fixtures", "whiteboard-stage-golden.json");
+      const golden = JSON.parse(fs.readFileSync(goldenPath, "utf8")) as {
+        card: JsonMlElement;
+        pluginPart: { partId: string; partType: string; data: Record<string, unknown> };
+      };
+      expect(validateAdocBlocksSchema([golden.card])).toEqual([]);
+      const reasons = verifyWhiteboardPluginPart(
+        {
+          id: golden.pluginPart.partId,
+          type: golden.pluginPart.partType,
+          version: 1,
+          data: golden.pluginPart.data,
+        },
+        golden.pluginPart,
+      );
+      expect(reasons).toEqual([]);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("离线 JSONML 校验器拒绝缺失 metadata.id / height / 文本叶子的非法 hetu card 节点", () => {
