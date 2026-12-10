@@ -86,6 +86,10 @@ export type FakeWsBehavior =
       kind: "collaborator_delta_push";
     }
   | {
+      /** 模拟服务端确认写入后持续返回未压缩增量 */
+      kind: "ack_pending_compaction";
+    }
+  | {
       /**
        * 模拟钉钉服务端异步快照压缩：
        * - 首次 HTTP 回读返回未压缩的 baseVersion + collabDeltas（appliedDeltaCount = 1，含全部块）
@@ -540,9 +544,8 @@ export async function startFakeAlidocsServer(
           wsBehavior.mutateDocument(folded);
         }
 
-        if (wsBehavior.kind === "delayed_compaction_drop") {
-          // 首次 HTTP 回读仍看到未压缩增量（baseVersion 滞后、collabDeltas 含最新未合并 delta）；
-          // 首次读取后立即触发服务端快照压缩，将压缩过滤后的快照写入 checkpoint
+        if (wsBehavior.kind === "ack_pending_compaction" || wsBehavior.kind === "delayed_compaction_drop") {
+          // HTTP 回读仍看到未压缩增量（baseVersion 滞后、collabDeltas 含最新未合并 delta）。
           doc.collabDeltas = [
             ...(doc.collabDeltas ?? []),
             {
@@ -550,14 +553,17 @@ export async function startFakeAlidocsServer(
               operations: effectiveRawOps,
             },
           ];
-          const compactedPkg = { ...pkg, parts: folded.parts };
-          doc.onCollabDeltasRead = () => {
-            doc.packageContent = compactedPkg;
-            doc.baseVersion = nextVersion;
-            doc.inlineDeltas = [];
-            doc.collabDeltas = [];
-            doc.onCollabDeltasRead = undefined;
-          };
+          if (wsBehavior.kind === "delayed_compaction_drop") {
+            const compactedPkg = { ...pkg, parts: folded.parts };
+            // 首次读取后立即将压缩过滤后的快照写入 checkpoint。
+            doc.onCollabDeltasRead = () => {
+              doc.packageContent = compactedPkg;
+              doc.baseVersion = nextVersion;
+              doc.inlineDeltas = [];
+              doc.collabDeltas = [];
+              doc.onCollabDeltasRead = undefined;
+            };
+          }
           doc.gmtModified = Date.now();
         } else {
           pkg.parts = folded.parts;

@@ -255,6 +255,10 @@
 
 - 使用 `dtdoc doc update --mode insert` 定点插入三泳道、六节点、五条连线。修订版本 150 的纯 HTTP 预览返回两项计划操作。提交后，快照压缩回读满足 `baseVersion === revision === 151` 且 `appliedDeltaCount === 0`。卡片、流程图插件 part、原有 31 个文档块和 10 个插件 part 均通过核对。
 - 网页硬刷新后，阅读态和原生编辑态均渲染三条泳道、六个节点和五条连线。在原生编辑器中将「测试」改名为「测试验收」并加宽（190 → 270），把「结束」从「开发」移入「测试验收」，将「否」改为「否 · 直接补测」，把该分支的目标从「测试验证」改接到「补测」。编辑器显示已保存。再次硬刷新后，网页与纯 HTTP 压缩回读一致（`baseVersion === revision === 156`，`appliedDeltaCount === 0`）。
+- 使用 `--mode append` 追加另一张样本卡片。服务端确认修订版本 157，最初的 HTTP 回读仍包含一条未压缩增量（`baseVersion === 156`）。后续只读复查取得 `baseVersion === revision === 157`、`appliedDeltaCount === 0` 的压缩快照，卡片和插件 part 完整保留。
+- 使用 `--mode replace` 替换刚追加的卡片。预览标出保留块风险，未传 `--force` 的提交返回 `OPAQUE_BLOCK_PROTECTED`。确认后替换，压缩快照（`baseVersion === revision === 158`，`appliedDeltaCount === 0`）完整保留新卡片和插件 part，并通过 32 个未命中的文档块与 11 个无关既有插件 part 的校验。追加和替换后的卡片均经网页刷新确认可渲染。
+
+流程图写入在压缩快照核验通过后返回 `verified: true`。若 WebSocket 已确认提交但在有限次数复读后仍未取得压缩快照，则返回 `WRITE_VERIFICATION_FAILED` 和 `details.snapshotCompacted: false`。请稍后用 `dtdoc doc read` 只读复查，避免重复提交。
 
 ## 配套确定性校验与沙盒回归
 

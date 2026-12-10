@@ -255,10 +255,16 @@ function cellText(cell: NativeCell): string {
   return decodeHtmlEntities(markup.replace(/<br\s*\/?\s*>|<\/div>/gi, "\n").replace(/<\/?[\w-]+[^<>]*>/g, ""));
 }
 
-function lanePosition(cell: NativeCell, axis: "x" | "y"): number {
+function lanePosition(cell: NativeCell, axis: "x" | "y"): number | undefined {
   const geometry = cell[GEOMETRY];
-  const coordinate = isPlainObject(geometry) ? Number(geometry[axis]) : 0;
-  return Number.isFinite(coordinate) ? coordinate : 0;
+  if (geometry === undefined) return 0;
+  if (!isPlainObject(geometry)) return undefined;
+  const raw = geometry[axis];
+  // 原生编辑器可以省略值为零的坐标。
+  if (raw === undefined) return 0;
+  if (typeof raw !== "number" && (typeof raw !== "string" || raw.trim() === "")) return undefined;
+  const coordinate = Number(raw);
+  return Number.isFinite(coordinate) ? coordinate : undefined;
 }
 
 function cellNodeType(cell: NativeCell, incoming: Set<unknown>, outgoing: Set<unknown>): FlowchartNodeType {
@@ -281,8 +287,14 @@ function decodeFlowchart(data: unknown): FlowchartGraph | undefined {
   if (pools.length !== 1) return undefined;
   const pool = pools[0]!;
   const axis = hasStyle(pool, "horizontalStack=0") ? "y" : "x";
-  const childLanes = cells.filter((cell) => cell.parent === pool.id && isLane(cell))
-    .sort((left, right) => lanePosition(left, axis) - lanePosition(right, axis));
+  const positionedLanes: { cell: NativeCell; position: number }[] = [];
+  for (const cell of cells) {
+    if (cell.parent !== pool.id || !isLane(cell)) continue;
+    const position = lanePosition(cell, axis);
+    if (position === undefined) return undefined;
+    positionedLanes.push({ cell, position });
+  }
+  const childLanes = positionedLanes.sort((left, right) => left.position - right.position).map(({ cell }) => cell);
   if (childLanes.length === 0) return undefined;
   const laneIds = new Map(childLanes.map(({ id }) => [id, sourceId("lane", id)]));
   const lanes = childLanes.map((lane) => ({ id: laneIds.get(lane.id)!, text: cellText(lane) }));

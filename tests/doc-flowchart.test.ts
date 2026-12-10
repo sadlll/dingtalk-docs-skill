@@ -62,6 +62,7 @@ it("定点预览和原子插入三条泳道，从压缩快照核对节点归属�
   });
   expect(server.wsConnections).toHaveLength(0);
 
+  server.setWsBehavior({ kind: "delayed_compaction_drop" });
   const written = await update([...args, "--yes"]);
   expect(written.exitCode, written.stdout).toBe(0);
   expect(written.response).toMatchObject({
@@ -80,6 +81,80 @@ it("定点预览和原子插入三条泳道，从压缩快照核对节点归属�
     { index: 2, blockId: "preserved-toc", opaque: true },
   ]);
   expect(validateCreatedFlowchartCard(blocks[1].raw)).toEqual([]);
+});
+
+it("快照复读后仍只有未压缩增量时，不能确认流程图写入", async () => {
+  const { server, update, read } = await setup();
+  server.setWsBehavior({ kind: "ack_pending_compaction" });
+
+  const result = await update(["--mode", "append", "--revision", "5", "--yes", "--content", markdown]);
+  expect(result.response).toMatchObject({
+    errorCode: "WRITE_VERIFICATION_FAILED",
+    message: expect.stringContaining("dtdoc doc read"),
+    details: {
+      readBackRevision: 6, readBackBaseVersion: 5, readBackAppliedDeltaCount: 1, snapshotCompacted: false,
+    },
+  });
+  expect((await read(["--format", "json"])).response).toMatchObject({
+    data: { blocks: [{}, {}, { flowchart }] },
+  });
+});
+
+it("追加流程图时，检出压缩快照丢失未被文档块引用的既有插件 part", async () => {
+  const { server, update } = await setup(buildAdocPackage([["p", { uuid: "anchor" }]], {
+    extraParts: { "unreferenced-part": { type: pluginType, data: { value: "保留" } } },
+  }));
+  server.setWsBehavior({
+    kind: "ack_mutate_persisted_document",
+    mutateDocument({ parts }) {
+      delete parts["unreferenced-part"];
+    },
+  });
+
+  const result = await update(["--mode", "append", "--revision", "5", "--yes", "--content", markdown]);
+  expect(result.response).toMatchObject({
+    errorCode: "WRITE_VERIFICATION_FAILED",
+    details: { snapshotCompacted: true, reasons: [expect.stringContaining("unreferenced-part")] },
+  });
+});
+
+it.each([
+  ["只被目标块引用", undefined],
+  ["未被引用", "unreferenced-part"],
+  ["同时被保留块引用", "shared-part"],
+])("整块替换流程图后校验%s的既有插件 part", async (_label, unexpectedlyDroppedPartId) => {
+  const card = (uuid: string, id: string) => ["card", { uuid, cardType: "hetu", metadata: { id, type: pluginType } }];
+  const { server, update } = await setup(buildAdocPackage([
+    card("removed-sole", "target-part"),
+    card("removed-shared", "shared-part"),
+    card("preserved-shared", "shared-part"),
+  ], {
+    extraParts: Object.fromEntries(["target-part", "shared-part", "unreferenced-part"].map((id) => [
+      id, { type: pluginType, data: { value: id } },
+    ])),
+  }));
+  server.setWsBehavior({
+    kind: "ack_mutate_persisted_document",
+    mutateDocument({ parts }) {
+      delete parts["target-part"];
+      if (unexpectedlyDroppedPartId) delete parts[unexpectedlyDroppedPartId];
+    },
+  });
+
+  const result = await update([
+    "--mode", "replace", "--start-block-id", "removed-sole", "--end-block-id", "removed-shared",
+    "--revision", "5", "--force", "--yes", "--content", markdown,
+  ]);
+  if (unexpectedlyDroppedPartId) {
+    expect(result.response).toMatchObject({
+      errorCode: "WRITE_VERIFICATION_FAILED",
+      details: { snapshotCompacted: true, reasons: [expect.stringContaining(unexpectedlyDroppedPartId)] },
+    });
+  } else {
+    expect(result.response, result.stdout).toMatchObject({
+      data: { verified: true, verification: { snapshotCompacted: true } },
+    });
+  }
 });
 
 it.each(["分支端点", "连线父容器", "泳道位置", "节点几何"])("压缩回读发现%s有变更时返回校验失败", async (field) => {
@@ -169,6 +244,39 @@ it("回读网页编辑的原生流程图，支持泳道几何顺序和两种分�
     expect(summary.stdout).toContain("产品 · 开发 · 测试验收");
     expect(summary.stdout).not.toContain('"flowchart":');
   }
+});
+
+it("泳道坐标异常时保留原始流程图卡片，并继续读取后续文档块", async () => {
+  const malformedCard = ["card", { uuid: "malformed", cardType: "hetu", metadata: { id: "broken", type: pluginType } }];
+  const nativeCells = [
+    { id: "c0" },
+    { id: "c1", parent: "c0" },
+    { id: "pool", parent: "c1", vertex: "1", style: "swimlane;" },
+    { id: "first", parent: "pool", vertex: "1", style: "swimlane;", "-0-mxGeometry": { x: "42" } },
+    { id: "second", parent: "pool", vertex: "1", style: "swimlane;", "-0-mxGeometry": { x: { toString: null, valueOf: null } } },
+    { id: "start", parent: "first", vertex: "1", value: "开始" },
+  ];
+  const { read } = await setup(buildAdocPackage([
+    malformedCard,
+    ["p", { uuid: "following" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "后续内容"]]],
+  ], {
+    extraParts: { broken: {
+      type: pluginType,
+      data: { jsonData: {
+        mxCellList: nativeCells.map(({ id }) => id),
+        mxCellMap: Object.fromEntries(nativeCells.map((cell) => [cell.id, cell])),
+      } },
+    } },
+  }));
+
+  const result = await read(["--format", "json"]);
+  expect(result.exitCode, result.stdout).toBe(0);
+  const { blocks } = JSON.parse(result.stdout).data;
+  expect(blocks).toMatchObject([
+    { blockId: "malformed", opaque: true, opaqueSubtype: "flowchart", raw: malformedCard },
+    { blockId: "following", text: "后续内容" },
+  ]);
+  expect(blocks[0]).not.toHaveProperty("flowchart");
 });
 
 it("以纯文本保存标签，HTML 字符经压缩回读完整保留", async () => {

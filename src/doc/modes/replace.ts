@@ -1,3 +1,4 @@
+import { FLOWCHART_PLUGIN_TYPE } from "../../adapters/adoc/flowchart.js";
 import { toBlockPreview, type UpdateModeHandler } from "../update-pipeline.js";
 import { planOpaqueRemoval } from "./opaque-risk.js";
 import {
@@ -65,6 +66,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
           after: readBack.document,
           targets,
           insertion: { startIndex: targetIndex, nodes: newNodes },
+          preserveUnreferencedParts: pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE),
         });
       },
       extraData: {

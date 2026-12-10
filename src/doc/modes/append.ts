@@ -38,9 +38,8 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
     );
 
     const bodyOperations = buildBlockInsertionOperations(current.document, newNodes, existingChildCount);
-    const verifyPreservedBlocks = pluginParts.some(({ partType }) =>
-      partType === MINDMAP_PLUGIN_TYPE || partType === FLOWCHART_PLUGIN_TYPE,
-    );
+    const hasFlowchart = pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE);
+    const verifyPreservedBlocks = hasFlowchart || pluginParts.some(({ partType }) => partType === MINDMAP_PLUGIN_TYPE);
 
     return buildAdocUpdatePlan({
       mode: "append",
@@ -62,6 +61,7 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
           after: readBack.document,
           targets: [],
           insertion: { startIndex: existingChildCount, nodes: newNodes },
+          preserveUnreferencedParts: hasFlowchart,
         }),
       } : {}),
       extraData: {
