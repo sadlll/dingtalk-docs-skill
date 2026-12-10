@@ -28,6 +28,7 @@ import {
   isBlockBoundaryLine,
   tryConsumeFencedCodeBlock,
 } from "./markdown-blocks.js";
+import { createMindmapCardNode } from "./mindmap.js";
 import {
   buildSimpleTableBlock,
   hasUnescapedPipe,
@@ -648,6 +649,10 @@ function convertMarkdownBlocks(
       i = nextIndex;
 
       const code = codeLines.join("\n");
+      if (!inCallout && syntax.toLowerCase() === "dingtalk-mindmap") {
+        blocks.push(createMindmapCardNode(code, buildContext));
+        continue;
+      }
       if (!inCallout && isWhiteboardFenceLanguage(rawSyntax)) {
         const whiteboardSpec = parseAndValidateWhiteboardSpec(code);
         blocks.push(createWhiteboardCardNode(whiteboardSpec, buildContext));
