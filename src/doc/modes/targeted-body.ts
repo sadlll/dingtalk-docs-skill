@@ -5,6 +5,8 @@ import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
 import { isPlainObject } from "../../utils/guards.js";
 import type { ExtraReadBackCheckResult } from "./shared.js";
 
+type PartPreservation = "outsideTargets" | "all";
+
 export function buildBlockRemovalOperations(
   document: NormalizedDocument,
   targets: readonly NormalizedBlock[],
@@ -40,13 +42,17 @@ function verifyPreservedPluginParts(
   before: NormalizedDocument,
   after: NormalizedDocument,
   targets: readonly NormalizedBlock[],
-  preserveUnreferencedParts: boolean,
+  preserveParts: PartPreservation | undefined,
 ): string[] {
   const partIds = new Set<string>();
   for (const block of preservedBlocks) {
     collectReferencedPartIds(block.raw, partIds);
   }
-  if (preserveUnreferencedParts) {
+  if (preserveParts === "all") {
+    for (const id of [...Object.keys(before.parts ?? {}), ...Object.keys(after.parts ?? {})]) {
+      partIds.add(id);
+    }
+  } else if (preserveParts === "outsideTargets") {
     const targetPartIds = new Set<string>();
     for (const target of targets) {
       collectReferencedPartIds(target.raw, targetPartIds);
@@ -57,19 +63,19 @@ function verifyPreservedPluginParts(
   }
   return [...partIds].filter((id) =>
     id !== before.mainPartId && !isDeepStrictEqual(before.parts?.[id], after.parts?.[id]),
-  ).map((id) => preserveUnreferencedParts
+  ).map((id) => preserveParts
     ? `既有插件 part（id=${id}）发生变更`
     : `非目标文档块引用的插件 part（id=${id}）发生变更`);
 }
 
 export function verifyTargetedBodyReadBack({
-  before, after, targets, insertion, preserveUnreferencedParts = false,
+  before, after, targets, insertion, preserveParts,
 }: {
   before: NormalizedDocument;
   after: NormalizedDocument;
   targets: readonly NormalizedBlock[];
   insertion?: { startIndex: number; nodes: readonly JsonMlElement[] };
-  preserveUnreferencedParts?: boolean;
+  preserveParts?: PartPreservation;
 }): ExtraReadBackCheckResult {
   const targetIndices = new Set(targets.map((block) => block.index));
   const preservedBlocks = before.blocks.filter((block) => !targetIndices.has(block.index));
@@ -85,7 +91,7 @@ export function verifyTargetedBodyReadBack({
     const { startIndex, nodes } = insertion;
     const inserted = remainingReadBack.splice(startIndex, nodes.length);
     if (!isDeepStrictEqual(inserted, nodes)) {
-      reasons.push(`写入的新块在索引 ${startIndex} 处的原始 JSONML 或顺序不匹配`);
+      reasons.push(`回读索引 ${startIndex} 处的原始 JSONML 或顺序不匹配`);
     }
   }
   if (remainingReadBack.length !== remainingChildren.length) {
@@ -113,7 +119,7 @@ export function verifyTargetedBodyReadBack({
       reasons.push(`旧目标块 uuid=${uuid} 仍存在于回读文档中`);
     }
   }
-  reasons.push(...verifyPreservedPluginParts(preservedBlocks, before, after, targets, preserveUnreferencedParts));
+  reasons.push(...verifyPreservedPluginParts(preservedBlocks, before, after, targets, preserveParts));
 
   return {
     reasons,

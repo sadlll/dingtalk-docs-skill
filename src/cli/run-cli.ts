@@ -21,6 +21,7 @@ import {
   resolveRuntimeConfig,
   type RuntimeConfig,
 } from "../config/runtime.js";
+import { fingerprintDocumentContent } from "../doc/content-fingerprint.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
 import {
@@ -39,6 +40,7 @@ import {
   isUpdateMode,
   VALID_UPDATE_MODES,
   type InsertPosition,
+  type TableCellCoordinate,
   type UpdateMode,
 } from "../doc/update-pipeline.js";
 import { SecretRedactor } from "../security/redaction.js";
@@ -327,6 +329,7 @@ interface ParsedDocUpdateArgs {
   force: boolean;
   locator: BlockLocatorOptions;
   position?: InsertPosition;
+  cell?: TableCellCoordinate;
 }
 
 function parseRevisionArg(raw: string | undefined): number {
@@ -380,6 +383,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   let endBlockId: string | undefined;
   let match: string | undefined;
   let position: InsertPosition | undefined;
+  const coordinate: Partial<TableCellCoordinate> = {};
 
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i] ?? "";
@@ -450,6 +454,18 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
       i = parsed.nextIndex;
       continue;
     }
+    if (/^--(?:row|column)(?:=|$)/.test(token)) {
+      const key = token.startsWith("--row") ? "row" : "column";
+      const flag = `--${key}`;
+      const { value, nextIndex } = readOptionValue(args, i, flag);
+      const index = Number(value);
+      if (coordinate[key] !== undefined || !/^\d+$/.test(value) || !Number.isSafeInteger(index) || index < 1) {
+        throw new CliError("INVALID_ARGUMENT", `参数 ${flag} 必须只传入一个从 1 开始的整数坐标。`);
+      }
+      coordinate[key] = index;
+      i = nextIndex;
+      continue;
+    }
     if (token === "--position" || token.startsWith("--position=")) {
       const parsed = readOptionValue(args, i, "--position");
       if (parsed.value !== "before" && parsed.value !== "after") {
@@ -507,6 +523,14 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   if (hasRange && mode !== "replace" && mode !== "delete") {
     throw new CliError("INVALID_ARGUMENT", "区间定位参数仅适用于 replace 与 delete 模式。");
   }
+  const { row, column } = coordinate;
+  let cell: TableCellCoordinate | undefined;
+  if (row !== undefined || column !== undefined) {
+    if (mode !== "inline" || row === undefined || column === undefined) {
+      throw new CliError("INVALID_ARGUMENT", "参数 --row 与 --column 必须成对传入，且仅适用于 段内更新（--mode inline）的表格单元格替换。");
+    }
+    cell = { row, column };
+  }
   if (mode === "delete") {
     if (content !== undefined || contentFile !== undefined) {
       throw new CliError("INVALID_ARGUMENT", "delete 模式不接受 --content 或 --content-file。");
@@ -519,6 +543,11 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     if (!parseBlockRangeLocator(locator)) {
       parseSingleBlockLocator(mode, locator);
     }
+  } else if (mode === "inline") {
+    if (blockIds.length !== 1 || !blockId?.trim() || blockId.includes(",")) {
+      throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）需要一个非空、无逗号的 --block-id。");
+    }
+    locator.blockId = blockId.trim();
   } else if (blockId !== undefined || match !== undefined) {
     throw new CliError("INVALID_ARGUMENT", `${mode} 模式不接受目标块定位参数。`);
   }
@@ -550,6 +579,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     force,
     locator,
     position,
+    cell,
   };
 }
 
@@ -673,7 +703,7 @@ async function resolveTextSource(params: {
   return fromStdin;
 }
 
-async function resolveUpdateMarkdownContent(
+async function resolveUpdateContent(
   parsedArgs: ParsedDocUpdateArgs,
   stdin: StdinInput | undefined,
 ): Promise<string> {
@@ -684,8 +714,7 @@ async function resolveUpdateMarkdownContent(
     content: parsedArgs.content,
     contentFile: parsedArgs.contentFile,
     stdin,
-    missingMessage:
-      "缺少更新内容：请通过 --content <text>、--content-file <path> 或标准输入（stdin）提供 Markdown 内容。",
+    missingMessage: `缺少更新内容，请通过 --content <text>、--content-file <path> 或标准输入（stdin）提供${parsedArgs.mode === "inline" ? "单行纯文本" : " Markdown 内容"}。`,
   });
 }
 
@@ -748,6 +777,9 @@ async function handleDocCommand(
         withIds: parsedArgs.withIds,
       });
       if (parsedArgs.format === "json") {
+        if (result.document.contentType === "adoc") {
+          baseData.contentFingerprint = fingerprintDocumentContent(result.document);
+        }
         baseData.blocks = parsedArgs.omitRaw
           ? result.document.blocks.map(({ raw: _raw, ...rest }) => rest)
           : result.document.blocks;
@@ -790,7 +822,7 @@ async function handleDocCommand(
       deps.updateModeRegistry.getOrThrow(parsedArgs.mode);
     }
 
-    const markdownContent = await resolveUpdateMarkdownContent(
+    const markdownContent = await resolveUpdateContent(
       parsedArgs,
       deps.stdin,
     );
@@ -820,6 +852,7 @@ async function handleDocCommand(
       force: parsedArgs.force,
       ...parsedArgs.locator,
       position: parsedArgs.position,
+      cell: parsedArgs.cell,
       httpClient,
       adapterRegistry: deps.adapterRegistry,
       modeRegistry: deps.updateModeRegistry,
@@ -994,7 +1027,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { name: "auth status", summary: "纯 HTTP 检查本机网页会话或 DINGTALK_COOKIE 是否有效" },
       { name: "auth logout", summary: "删除本机保存的网页会话文件" },
       { name: "doc read", summary: "读取单篇文字文档内容、blockId 与 revision（支持 --summary）" },
-      { name: "doc update", summary: "执行 append / insert / replace / delete / overwrite 块级更新" },
+      { name: "doc update", summary: "执行块级正文更新或段内更新" },
       { name: "doc rename", summary: "纯 HTTP 修改文档标题（Document Title）" },
       { name: "whiteboard preview", summary: "离线验证白板规格、计算画布宽高与推荐 height，并可选导出 SVG" },
       { name: "version", summary: "查看 dtdoc 版本信息（同 --version / -V）" },
@@ -1037,14 +1070,14 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
     description: "钉钉文字文档（adoc）读取、正文更新与标题重命名。",
     commands: [
       { name: "doc read", summary: "读取文档 Markdown / JSON 结构、块清单与修订版本" },
-      { name: "doc update", summary: "单文档串行正文增量/区间/整篇更新与写后回读校验" },
+      { name: "doc update", summary: "单文档段内更新、块级更新与写后回读校验" },
       { name: "doc rename", summary: "纯 HTTP 修改文档元数据标题" },
     ],
   },
   "doc.read": {
     topic: "doc.read",
     usage: "dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw] [--summary]",
-    description: "纯 HTTP 读取单篇 adoc 文档。",
+    description: "纯 HTTP 读取单篇 adoc 文档。详细 JSON 输出提供完整正文和非主文档部件的 contentFingerprint。",
     flags: [
       { flag: "--format <markdown|json>", description: "输出格式（默认 markdown；json 额外返回结构化 blocks）" },
       { flag: "--with-ids", description: "在 Markdown 与 blocks 中附带稳定 blockId 与块类型" },
@@ -1054,20 +1087,22 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
   },
   "doc.update": {
     topic: "doc.update",
-    usage: "dtdoc doc update <url|nodeId> --mode <append|insert|replace|delete|overwrite> [options]",
-    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。",
+    usage: `dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [options]`,
+    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。段内更新（--mode inline）在既有段落或表格单元格内更新纯文本，保留原块和改动范围外的内容。跨样式或触及链接、批注、脚注锚点的替换会在预检阻断。提交后用覆盖 ack 的压缩快照核验；待核验时用 doc read --format json 回读并核对 contentFingerprint 与预期指纹。",
     modes: VALID_UPDATE_MODES,
     flags: [
-      { flag: "--mode <mode>", description: "必填：append / insert / replace / delete / overwrite" },
-      { flag: "--block-id <id>", description: "目标块 ID（delete 可多次传入或逗号分隔）" },
+      { flag: "--mode <mode>", description: `必填，支持 ${VALID_UPDATE_MODES.join(" / ")}` },
+      { flag: "--block-id <id>", description: "目标块 ID。inline 必须指定一个段落或表格的块 ID，delete 可多次传入或逗号分隔。" },
+      { flag: "--row <n>", description: "inline 表格单元格替换的可见行，从 1 开始，须与 --column 成对传入。" },
+      { flag: "--column <n>", description: "inline 表格单元格替换的可见列，从 1 开始。合并单元格用左上角坐标。" },
       { flag: "--start-block-id <id>", description: "区间起点块 ID（用于 replace / delete）" },
       { flag: "--end-block-id <id>", description: "区间终点块 ID（用于 replace / delete）" },
-      { flag: "--match <text>", description: "按可编辑块文本子串唯一定位目标块" },
+      { flag: "--match <text>", description: "块级模式用文本子串唯一定位块。inline 在目标段落或单元格中唯一匹配同一文本 span 内的原文。单元格替换必填，段落省略时向段尾追加。" },
       { flag: "--position <before|after>", description: "insert 模式必填：插入在目标块之前或之后" },
-      { flag: "--content <markdown>", description: "直接传入 Markdown / 声明式围栏内容" },
-      { flag: "--content-file <path>", description: "从 Markdown 文件读取内容（相对路径按文件目录解析本地图片）" },
-      { flag: "--revision <rev>", description: "期望文档修订号（乐观锁防并发覆盖）" },
-      { flag: "--dry-run", description: "仅预检差异、风险摘要与白板画布尺寸，零写入零上传" },
+      { flag: "--content <text>", description: "inline 传入非空单行纯文本，其他模式传入 Markdown 或声明式围栏内容。" },
+      { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，Markdown 中的本地图片路径相对于文件目录解析。" },
+      { flag: "--revision <rev>", description: "期望文档修订版本。inline 提交时必填，使用预检返回的 baseRevision。" },
+      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。段内更新返回目标文字前后对比、单元格坐标（如适用）、baseRevision 和 expectedContentFingerprint。" },
       { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
       { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },
     ],

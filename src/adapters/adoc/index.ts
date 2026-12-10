@@ -88,7 +88,7 @@ export const adocContentAdapter: ContentAdapter = {
   id: "adoc",
   displayName: "文字文档（adoc）",
   supportedRawContentTypes: [ADOC_RAW_CONTENT_TYPE],
-  supportedUpdateModes: ["append", "insert", "replace", "delete", "overwrite"],
+  supportedUpdateModes: ["append", "insert", "replace", "delete", "overwrite", "inline"],
   canHandle(rawContentType: string): boolean {
     return rawContentType === ADOC_RAW_CONTENT_TYPE;
   },

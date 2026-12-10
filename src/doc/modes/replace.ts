@@ -66,7 +66,7 @@ export const replaceUpdateModeHandler: UpdateModeHandler = {
           after: readBack.document,
           targets,
           insertion: { startIndex: targetIndex, nodes: newNodes },
-          preserveUnreferencedParts: pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE),
+          preserveParts: pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE) ? "outsideTargets" : undefined,
         });
       },
       extraData: {

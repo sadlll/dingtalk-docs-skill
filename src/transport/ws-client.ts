@@ -140,13 +140,15 @@ export async function submitCollabDelta(
       }
     };
 
-    const fail = (err: CliError): void => {
+    const fail = (err: CliError, mayHaveApplied = false): void => {
       if (settled) {
         return;
       }
       settled = true;
       cleanup();
-      reject(err);
+      reject(mayHaveApplied && deltaSent
+        ? new CliError(err.errorCode, err.message, { ...err.details, submissionStatus: "unknown" })
+        : err);
     };
 
     const succeed = (result: SubmitCollabDeltaResult): void => {
@@ -165,6 +167,7 @@ export async function submitCollabDelta(
           `协同 WebSocket 写入超时（>${timeoutMs}ms，endpoint=${safeEndpoint}）。`,
           { endpoint: safeEndpoint, timeoutMs, deltaSent },
         ),
+        true,
       );
     }, timeoutMs);
 
@@ -188,7 +191,6 @@ export async function submitCollabDelta(
       if (!createReady || !limitEditReady || deltaSent || !socket) {
         return;
       }
-      deltaSent = true;
       const now = Date.now();
       const deltaFrame = {
         path: "/s/delta",
@@ -213,6 +215,7 @@ export async function submitCollabDelta(
       };
       try {
         socket.send(JSON.stringify(deltaFrame));
+        deltaSent = true;
       } catch (err) {
         const safeMsg = redactor.redactString(
           err instanceof Error ? err.message : String(err),
@@ -443,6 +446,7 @@ export async function submitCollabDelta(
               payloadType: redactor.redactString(payloadType || "unknown"),
             },
           ),
+          status === undefined || status < 400 || status >= 500,
         );
       }
     });
@@ -461,6 +465,7 @@ export async function submitCollabDelta(
           `协同 WebSocket 连接异常：${redactor.redactString(rawMsg)}`,
           { endpoint: safeEndpoint },
         ),
+        true,
       );
     });
 
@@ -477,6 +482,7 @@ export async function submitCollabDelta(
             "协同 WebSocket 连接被服务端鉴权拒绝，请重新执行 dtdoc auth login。",
             { endpoint: safeEndpoint, closeCode },
           ),
+          true,
         );
         return;
       }
@@ -486,6 +492,7 @@ export async function submitCollabDelta(
           `协同 WebSocket 在收到 ack 前意外断开（code=${closeCode}${safeReason ? `，reason=${safeReason}` : ""}）。`,
           { endpoint: safeEndpoint, closeCode },
         ),
+        true,
       );
     });
   });

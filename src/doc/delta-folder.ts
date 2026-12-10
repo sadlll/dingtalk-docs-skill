@@ -1,3 +1,4 @@
+import { applyTextSpanDelta, isTextSpan, type InlineTextMark } from "../adapters/adoc/inline-text.js";
 import type {
   AlidocsPackagePart,
   JsonMlElement,
@@ -13,6 +14,7 @@ import { isPlainObject } from "../utils/guards.js";
  *
  * 支持的核心主文档操作码（rt === "body"）：
  * - t=1: 插入节点（n）或按偏移插入文本（o + txt）
+ * - t=2: 在文本 span 内按偏移和样式插入文本
  * - t=6: 删除节点
  * - t=7: 删除文本字符（o + txt）
  * - t=9: 更新/移除节点属性（pr / ppr）
@@ -28,6 +30,7 @@ export interface DeltaOperationValue {
   n?: unknown;
   o?: number;
   txt?: string;
+  ms?: InlineTextMark[];
   pr?: Record<string, unknown>;
   ppr?: Record<string, unknown>;
   v?: number;
@@ -207,6 +210,17 @@ function applySingleOperation(
       return;
     }
 
+    case 2: {
+      const target = resolveElementAtPath(root, opPath);
+      if (
+        isTextSpan(target) && typeof opValue.o === "number" && typeof opValue.txt === "string" &&
+        Array.isArray(opValue.ms) && opValue.ms.every((mark) => isPlainObject(mark) && typeof mark.t === "string" && isPlainObject(mark.d))
+      ) {
+        applyTextSpanDelta(target, 2, opValue.o, opValue.txt, opValue.ms);
+      }
+      return;
+    }
+
     case 6: {
       // 删除节点
       const located = resolveParentAndRawIndex(root, opPath);
@@ -225,6 +239,11 @@ function applySingleOperation(
     case 7: {
       // 删除文本字符
       if (typeof opValue.o !== "number" || typeof opValue.txt !== "string") {
+        return;
+      }
+      const textSpan = resolveElementAtPath(root, opPath);
+      if (isTextSpan(textSpan) && Array.isArray(opValue.ms)) {
+        applyTextSpanDelta(textSpan, 7, opValue.o, opValue.txt, []);
         return;
       }
       const located = resolveParentAndRawIndex(root, opPath);

@@ -97,9 +97,26 @@
 
 用 [路线图示例](../README.md#5-内嵌路线图lxt) 构造 Markdown 顶层的 `dingtalk-roadmap` 围栏，通过 `insert`、`append` 或 `replace` 提交。核对 `--dry-run` 的 `data.addedBlocks[].roadmap`，写后用 `doc read --format json --omit-raw` 核对 `data.blocks[].roadmap` 中的输入时区、阶段、事项和全局里程碑。网页端保存的日期在回读时按输入时区解释。
 
-## 三、块级修订与保留块门禁
+## 三、表格单元格内替换
+
+先用 `dtdoc doc read "<nodeId>" --with-ids --format json` 找到顶层表格的 `blockId`。根据可见网格确认行和列，均从 1 开始。合并单元格使用左上角的行、列。预检返回 `data.inlineChange` 中的表格块 ID、行列和前后文字。
+
+```bash
+dtdoc doc update "<nodeId>" --mode inline --block-id "<tableBlockId>" \
+  --row 2 --column 3 --match "12 月 12 日" --content "12 月 15 日" --dry-run
+
+# 将 12 换成预检返回的 data.baseRevision
+dtdoc doc update "<nodeId>" --mode inline --block-id "<tableBlockId>" \
+  --row 2 --column 3 --match "12 月 12 日" --content "12 月 15 日" --revision 12 --yes
+```
+
+原文须在指定单元格内唯一命中，范围须落在一个段落的同一文本 span 内，并采用统一样式。替换继承默认、加粗、斜体、删除线或单线下划线样式，支持这些样式的组合。输入为非空单行纯文本。触及链接、批注或脚注锚点，或无法确定表格网格时，预检会阻断并给出原因。
+
+段内替换保留表格及子项 UUID、合并范围、底色、其他单元格和改动范围外的行内对象。收到 `verificationStatus: "pending"` 时，只读核对压缩快照的正文与非主文档部件指纹。可比对整张表的 `raw` 和 `data.inlineChange.expectedRaw` 定位表格差异。见 [段内更新的回读核验](error-recovery.md#段内更新的回读核验)。
+
+## 四、块级修订与保留块门禁
 
 - **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
-- **锚定与替换保留块（`/tp`、`/bb`、`/nt`、`/lct`、`/lxt`）**
+- **锚定与替换保留块（含复杂表格、`/tp`、`/bb`、`/nt`、`/lct`、`/lxt`）**
   - 以保留块作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**。
   - 对已有保留块执行 `replace` / `delete` 将触发 `OPAQUE_BLOCK_PROTECTED`，对含保留块的文档执行 `overwrite` 将触发 `UNSUPPORTED_OVERWRITE_RISK`；须向用户展示影响摘要并获明确确认后再带 `--force --yes` 提交。

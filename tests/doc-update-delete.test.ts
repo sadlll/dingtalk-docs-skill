@@ -146,6 +146,26 @@ describe("doc update --mode delete", () => {
     ]);
   });
 
+  it("阻断删除只有压缩形态脚注锚点的保留块", async () => {
+    const footnote = [
+      "p", { uuid: "blk-footnote" },
+      ["span", { "data-type": "text" }, ["span", { "data-type": "leaf", refs: { value: ["sample-footnote"] } }, "[1]"]],
+    ];
+    const { server, update, read } = await setup([first, footnote]);
+
+    const blocked = await update(["--block-id", "blk-footnote", "--yes"]);
+    expect(blocked.response, blocked.stdout).toMatchObject({
+      ok: false,
+      errorCode: "OPAQUE_BLOCK_PROTECTED",
+      details: { affectedOpaqueBlocks: [{ blockId: "blk-footnote", type: "footnote" }] },
+    });
+    expect((await read()).response).toMatchObject({
+      ok: true,
+      data: { revision: 8, blocks: [{ raw: first }, { opaque: true, raw: footnote }] },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
   it.each([
     { args: [] },
     { args: ["--block-id", "--yes"] },

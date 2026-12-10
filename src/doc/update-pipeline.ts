@@ -13,6 +13,7 @@ import type { DingTalkHttpClient } from "../transport/http-client.js";
 import {
   submitCollabDelta,
   type CollabOperationEnvelope,
+  type SubmitCollabDeltaResult,
 } from "../transport/ws-client.js";
 import {
   readDocumentNode,
@@ -23,20 +24,20 @@ import type { BlockLocatorOptions } from "./modes/target.js";
 
 /**
  * 共享文档安全写入管线：
- * 供 append、insert、replace、delete、overwrite 更新模式共同复用。
+ * 供 append、insert、replace、delete、overwrite、inline 更新模式共同复用。
  *
  * 强制安全执行顺序：
  * 1. 纯 HTTP 读取目标文字文档，获取最新修订版本（Revision）、docKey、accessToken 与规范化块列表
- * 2. 乐观锁校验：若传入 --revision 且与当前修订版本不一致且未传 --force，立即拒绝并返回 REVISION_CONFLICT
+ * 2. 乐观锁校验：inline 提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
  * 3. 调用对应更新模式（Update Mode）处理器生成变更计划（OT 操作序列、目标块、新增块、风险评估、回读校验器）
  * 4. --dry-run 门禁：直接返回变更计划，零 WebSocket 建连、零远端写入
  * 5. 模式级写前硬护栏（如 overwrite 的 UNSUPPORTED_OVERWRITE_RISK）
  * 6. --yes 确认门禁：未显式传入 --yes 时拒绝提交，返回 CONFIRMATION_REQUIRED
  * 7. 原生 WebSocket /ws/editing/v3.2 提交 /create -> /s/delta -> ack
- * 8. 写后自动纯 HTTP 回读校验，确认 revision 递增且写入内容真实落地，否则返回 WRITE_VERIFICATION_FAILED
+ * 8. 纯 HTTP 回读校验。inline 收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
  */
 
-export const VALID_UPDATE_MODES = ["append", "insert", "replace", "delete", "overwrite"] as const;
+export const VALID_UPDATE_MODES = ["append", "insert", "replace", "delete", "overwrite", "inline"] as const;
 
 export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
 export type InsertPosition = "before" | "after";
@@ -118,6 +119,11 @@ export interface UpdatePlan {
   extraData?: Record<string, unknown>;
 }
 
+export interface TableCellCoordinate {
+  row: number;
+  column: number;
+}
+
 export interface UpdatePlanContext extends BlockLocatorOptions {
   nodeId: string;
   current: ReadDocumentNodeResult;
@@ -126,6 +132,7 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
   dryRun: boolean;
   force: boolean;
   position?: InsertPosition;
+  cell?: TableCellCoordinate;
   generateUuid?: () => string;
 }
 
@@ -199,6 +206,7 @@ export interface ExecuteDocumentUpdateOptions extends BlockLocatorOptions {
   yes: boolean;
   force: boolean;
   position?: InsertPosition;
+  cell?: TableCellCoordinate;
   httpClient: DingTalkHttpClient;
   adapterRegistry?: ContentAdapterRegistry;
   /** 可选：测试或调用方覆写模式处理器注册表；省略时通过命中的 ContentAdapter.planUpdate 调度 */
@@ -236,6 +244,7 @@ export async function executeDocumentUpdate(
     endBlockId,
     match,
     position,
+    cell,
     httpClient,
     adapterRegistry,
     modeRegistry,
@@ -251,10 +260,17 @@ export async function executeDocumentUpdate(
     modeRegistry.getOrThrow(mode);
   }
 
+  if (cell && mode !== "inline") {
+    throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 段内更新（--mode inline）的表格单元格替换。");
+  }
+  if (mode === "inline" && !dryRun && yes && expectedRevision === undefined) {
+    throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）提交需要 --revision，请先预检并使用返回的 baseRevision。");
+  }
+
   // 0.5 在发起任何网络请求前通过已注册内容适配器执行同步 Fail-Fast 预检（如本地 PNG 校验）
   const resolvedAdapterRegistry =
     adapterRegistry ?? createDefaultContentAdapterRegistry();
-  if (mode !== "delete") {
+  if (mode !== "delete" && mode !== "inline") {
     for (const adapter of resolvedAdapterRegistry.listAdapters()) {
       adapter.preflightUpdateContent?.(markdownContent, { contentBaseDir });
     }
@@ -267,15 +283,15 @@ export async function executeDocumentUpdate(
     registry: resolvedAdapterRegistry,
   });
 
-  // 2. 乐观锁前置修订版本校验（仅 --force 可跳过）
+  // 2. 乐观锁前置修订版本校验
   if (
     expectedRevision !== undefined &&
     expectedRevision !== current.revision &&
-    !force
+    (mode === "inline" || !force)
   ) {
     throw new CliError(
       "REVISION_CONFLICT",
-      `文档修订版本冲突：预期 revision=${expectedRevision}，服务端当前为 ${current.revision}。请重新读取后再更新，或显式使用 --force 跳过前置版本校验。`,
+      `文档修订版本冲突：预期 revision=${expectedRevision}，服务端当前为 ${current.revision}。${mode === "inline" ? "请重新读取并预检。" : "请重新读取后再更新，或显式使用 --force 跳过前置版本校验。"}`,
       {
         stage: "pre_check",
         nodeId,
@@ -299,6 +315,7 @@ export async function executeDocumentUpdate(
     endBlockId,
     match,
     position,
+    cell,
     generateUuid,
   };
 
@@ -370,6 +387,7 @@ export async function executeDocumentUpdate(
         ...planBlocks,
         operationCount: plan.operations.length,
         riskSummary: plan.riskSummary,
+        ...(plan.mode === "inline" ? plan.extraData : {}),
       },
     );
   }
@@ -380,38 +398,87 @@ export async function executeDocumentUpdate(
   }
 
   // 7. 原生 WebSocket 提交增量操作序列
-  const wsResult = await submitCollabDelta({
-    collabWsUrl: httpClient.config.collabWsUrl,
-    accessToken: current.accessToken,
-    docKey: current.docKey,
-    contextVersion: current.revision,
-    operations: plan.operations,
-    redactor: httpClient.redactor,
-    timeoutMs: wsTimeoutMs ?? httpClient.config.wsTimeoutMs,
-    WebSocketImpl,
-  });
+  const isInline = plan.mode === "inline";
+  let wsResult: SubmitCollabDeltaResult;
+  try {
+    wsResult = await submitCollabDelta({
+      collabWsUrl: httpClient.config.collabWsUrl,
+      accessToken: current.accessToken,
+      docKey: current.docKey,
+      contextVersion: current.revision,
+      operations: plan.operations,
+      redactor: httpClient.redactor,
+      timeoutMs: wsTimeoutMs ?? httpClient.config.wsTimeoutMs,
+      WebSocketImpl,
+    });
+  } catch (error) {
+    if (!isInline || !(error instanceof CliError) || error.details?.submissionStatus !== "unknown") throw error;
+    throw new CliError(
+      error.errorCode,
+      `提交结果不明确。请先用 doc read 回读当前状态，避免重复追加。${error.message}`,
+      { ...error.details, nodeId, mode, baseRevision: current.revision, ...(plan.extraData ?? {}) },
+    );
+  }
 
-  // 8. 写后自动纯 HTTP 回读校验（若首次回读仍处于未压缩增量态，短暂等待并复读以命中服务端快照压缩结果）
-  let readBack = await readDocumentNode({
-    nodeId,
-    httpClient,
-    registry: resolvedAdapterRegistry,
-  });
-
-  if (readBack.appliedDeltaCount > 0 && readBackMaxSettleRetries > 0) {
-    for (let retry = 0; retry < readBackMaxSettleRetries; retry += 1) {
-      if (readBackSettleMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, readBackSettleMs));
-      }
-      readBack = await readDocumentNode({
-        nodeId,
-        httpClient,
-        registry: resolvedAdapterRegistry,
-      });
-      if (readBack.appliedDeltaCount === 0) {
-        break;
-      }
+  // 8. 写后自动纯 HTTP 回读。段内更新等待覆盖 ack 的压缩快照，再比较目标结构。
+  const acknowledgedWrite = {
+    mode: plan.mode,
+    dryRun: false,
+    applied: true,
+    baseRevision: current.revision,
+    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+    forced: force,
+    ackVersion: wsResult.ackVersion,
+    ...planBlocks,
+    operationCount: plan.operations.length,
+    riskSummary: plan.riskSummary,
+    ...(plan.extraData ?? {}),
+  };
+  let readBack: ReadDocumentNodeResult | undefined;
+  let readBackError: string | undefined;
+  let snapshotCompacted = false;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      readBack = await readDocumentNode({ nodeId, httpClient, registry: resolvedAdapterRegistry });
+      readBackError = undefined;
+      snapshotCompacted = readBack.appliedDeltaCount === 0 &&
+        (!isInline || readBack.baseVersion >= wsResult.ackVersion);
+    } catch (error) {
+      if (!isInline) throw error;
+      readBackError = httpClient.redactor.redactString(
+        error instanceof Error ? error.message : String(error),
+      );
     }
+    if (snapshotCompacted || !(attempt < readBackMaxSettleRetries)) break;
+    if (readBackSettleMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, readBackSettleMs));
+    }
+  }
+
+  const verificationSnapshot = {
+    ...(readBack ? {
+      readBackRevision: readBack.revision,
+      readBackBaseVersion: readBack.baseVersion,
+      readBackAppliedDeltaCount: readBack.appliedDeltaCount,
+    } : {}),
+    snapshotCompacted,
+  };
+  if (!readBack || (isInline && !snapshotCompacted)) {
+    return {
+      nodeId,
+      transport: "ws",
+      data: {
+        ...acknowledgedWrite,
+        verified: false,
+        verificationStatus: "pending",
+        message: "已提交，待核验。请先用 doc read 回读压缩快照。",
+        verification: {
+          ...verificationSnapshot,
+          readBackTransport: "http",
+          ...(readBackError ? { readBackError } : {}),
+        },
+      },
+    };
   }
 
   const verificationReasons: string[] = [];
@@ -441,10 +508,7 @@ export async function executeDocumentUpdate(
         mode: plan.mode,
         baseRevision: current.revision,
         ackVersion: wsResult.ackVersion,
-        readBackRevision: readBack.revision,
-        readBackBaseVersion: readBack.baseVersion,
-        readBackAppliedDeltaCount: readBack.appliedDeltaCount,
-        snapshotCompacted: readBack.appliedDeltaCount === 0,
+        ...verificationSnapshot,
         checkedBlockIds: modeVerification.checkedBlockIds,
         matchedBlockCount: modeVerification.matchedBlockCount,
         reasons: verificationReasons,
@@ -456,28 +520,16 @@ export async function executeDocumentUpdate(
     nodeId,
     transport: "ws",
     data: {
-      mode: plan.mode,
-      dryRun: false,
-      applied: true,
-      baseRevision: current.revision,
-      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-      forced: force,
-      ackVersion: wsResult.ackVersion,
+      ...acknowledgedWrite,
       newRevision: readBack.revision,
       verified: true,
+      ...(isInline ? { verificationStatus: "verified" } : {}),
       verification: {
-        readBackRevision: readBack.revision,
-        readBackBaseVersion: readBack.baseVersion,
-        readBackAppliedDeltaCount: readBack.appliedDeltaCount,
-        snapshotCompacted: readBack.appliedDeltaCount === 0,
+        ...verificationSnapshot,
         readBackTransport: "http",
         checkedBlockIds: modeVerification.checkedBlockIds,
         matchedBlockCount: modeVerification.matchedBlockCount,
       },
-      ...planBlocks,
-      operationCount: plan.operations.length,
-      riskSummary: plan.riskSummary,
-      ...(plan.extraData ?? {}),
     },
   };
 }
