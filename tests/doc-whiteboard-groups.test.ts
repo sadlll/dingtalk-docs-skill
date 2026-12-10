@@ -93,14 +93,15 @@ it("单张 SVG 保留跨行列边界、附注、目标列和从左到右的主�
     expectEncloses(frame, bounds(element(gridOff, "group_title_0")));
     expect(monitor.y).toBeGreaterThan(target.y + target.height);
     const rightLane = bounds(element(gridOff, "lane_header_2"));
+    expect(frame.y - 18).toBeGreaterThanOrEqual(rightLane.y + rightLane.height);
     expect(target.x).toBeGreaterThan(rightLane.x);
     expect(target.x + target.width).toBeLessThan(rightLane.x + rightLane.width);
 
-    expect(gridOff).not.toMatch(/id="(stage_border_|row_divider_)/);
-    expect(gridOn).toContain('id="row_divider_1"');
-    expect(gridOff).not.toContain('id="lane_frame_0"');
-    expect(element(gridOff, "lane_background_0")).toContain('stroke="none"');
-    expect(element(gridOn, "lane_frame_0")).not.toContain('stroke="none"');
+    expect(gridOff).not.toMatch(/id="(stage_border_|row_divider_|lane_border_|lane_frame_)/);
+    for (const id of ["row_divider_1", "lane_border_left_2"]) {
+      expect(element(gridOn, id)).not.toContain('stroke="none"');
+      expect(gridOn.indexOf(`id="${id}"`)).toBeGreaterThan(gridOn.indexOf('id="group_frame_0"'));
+    }
     for (const id of ["lane_header_0", "stage_header"]) {
       expect(element(gridOff, id)).toContain('stroke="none"');
       expect(element(gridOn, id)).not.toContain('stroke="none"');
@@ -145,6 +146,28 @@ it("违规分组在 SVG 预览和定点插入预检中报告字段且不写入",
   expect(server.wsConnections).toHaveLength(0);
 });
 
+it("单列右侧框架的长标题在 SVG 和节点之间保有足够空间", async () => {
+  const title = `${"界".repeat(60)}\n监测边界`;
+  const spec = { ...topology, groups: [{ ...cloud, title, startLaneId: "target" }] };
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dtdoc-group-title-"));
+  try {
+    const svgPath = path.join(tempDir, "topology.svg");
+    const result = await runCli([
+      "whiteboard", "preview", "--content", JSON.stringify(spec), "--svg-out", svgPath,
+    ]);
+    expect(result.exitCode, result.stdout).toBe(0);
+    const svg = fs.readFileSync(svgPath, "utf8");
+    const titleBox = bounds(element(svg, "group_title_0"));
+    const lines = [...svg.matchAll(/>(界+|监测边界)<\/text>/g)].map((match) => match[1]!);
+    expect(lines.join("")).toBe(`${"界".repeat(60)}监测边界`);
+    expect(lines.every((line) => line.length * 12 + 4 <= titleBox.width)).toBe(true);
+    expect(titleBox.height).toBeGreaterThanOrEqual(lines.length * 16);
+    expect(titleBox.y + titleBox.height).toBeLessThan(bounds(element(svg, "node_2")).y);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 it("压缩回读验证定点写入的框架标题并保留相邻文档块", async () => {
   const { env, nodeId, update } = await setupDocument();
   const result = await update({ ...topology }, "--yes");
@@ -158,15 +181,21 @@ it("压缩回读验证定点写入的框架标题并保留相邻文档块", asyn
   ] } });
 });
 
-it("压缩回读拒绝范围被服务端改动的原生框架", async () => {
+it.each([
+  { id: "group_frame_0", field: "width", value: 304 },
+  { id: "group_frame_0", field: "shapes", value: undefined },
+  { id: "group_frame_0", field: "shapes", value: ["group_title_0", "node_0", "node_1", "node_2", "node_5", "edge_1"] },
+  { id: "node_1", field: "x", value: 182 },
+  { id: "edge_0", field: "to", value: { id: "node_1", index: 2, edgeRatio: 0.5, fallback: { x: 1, y: 1 } } },
+])("压缩回读拒绝 $id 的 $field 被改动", async ({ id, field, value }) => {
   const { server, update } = await setupDocument();
   server.setWsBehavior({
     kind: "ack_mutate_persisted_document",
     mutateDocument(document) {
       const part = Object.values(document.parts).find((entry) => entry.type === "application/x-alidocs-plugin-draw");
-      const data = part?.data as { data: { parts: { stage: { data: { pages: Array<{ shapes: Array<{ id: string; width: number }> }> } } } } };
-      const frame = data.data.parts.stage.data.pages[0]!.shapes.find((shape) => shape.id === "group_frame_0")!;
-      frame.width -= 304;
+      const data = part?.data as { data: { parts: { stage: { data: { pages: Array<{ shapes: Array<Record<string, unknown>> }> } } } } };
+      const shape = data.data.parts.stage.data.pages[0]!.shapes.find((shape) => shape.id === id)!;
+      shape[field] = value;
     },
   });
   const result = await update({ ...topology }, "--yes");

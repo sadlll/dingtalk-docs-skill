@@ -126,6 +126,18 @@ const VALID_NODE_KINDS = new Set<WhiteboardNodeKind>([
   "end",
 ]);
 const VALID_EDGE_STYLES = new Set(["solid", "dashed"]);
+const GROUP_FRAME_ID_PREFIX = "group_frame_";
+const GROUP_TITLE_ID_PREFIX = "group_title_";
+const NODE_ID_PREFIX = "node_";
+const EDGE_ID_PREFIX = "edge_";
+const GROUP_TITLE_FONT_SIZE = 12;
+const GROUP_TITLE_MIN_HEIGHT = 17;
+const GROUP_HANDLE_HEIGHT = 18;
+const GROUP_TOP_INSET = GROUP_HANDLE_HEIGHT + 6;
+
+function isGroupShapeId(id: unknown): boolean {
+  return typeof id === "string" && (id.startsWith(GROUP_FRAME_ID_PREFIX) || id.startsWith(GROUP_TITLE_ID_PREFIX));
+}
 
 const LANE_PALETTE: ReadonlyArray<{
   headerFill: string;
@@ -959,7 +971,7 @@ function createNodeShape(params: {
   const { node, index, columnX, columnWidth, y } = params;
   const style = NODE_STYLE_BY_KIND[node.kind];
   const nodeHeight = getNodeBoxHeight(node);
-  const shapeId = `node_${index}`;
+  const shapeId = `${NODE_ID_PREFIX}${index}`;
   const box: LayoutBox = {
     x: Math.round(columnX + (columnWidth - style.width) / 2),
     y,
@@ -1291,7 +1303,7 @@ function buildConnectorShapes(
 
     return {
       ...createBaseShapeProps({ strokeWidth: 1.6, sticky: 0, strokeDash }),
-      id: `edge_${idx}`,
+      id: `${EDGE_ID_PREFIX}${idx}`,
       type: "polyLine",
       x,
       y,
@@ -1332,26 +1344,48 @@ function buildConnectorShapes(
   });
 }
 
+function layoutGroupTitle(title: string, maxWidth: number) {
+  const maxLineLength = Math.floor((maxWidth - 4) / GROUP_TITLE_FONT_SIZE);
+  const segmenter = new Intl.Segmenter();
+  const lines: string[] = [];
+  let longestLine = 0;
+  for (const paragraph of title.split(/\r?\n/)) {
+    const characters = Array.from(segmenter.segment(paragraph), ({ segment }) => segment);
+    for (let start = 0; start < characters.length; start += maxLineLength) {
+      const line = characters.slice(start, start + maxLineLength);
+      longestLine = Math.max(longestLine, line.length);
+      lines.push(line.join(""));
+    }
+  }
+  return {
+    text: lines.join("\n"),
+    width: longestLine * GROUP_TITLE_FONT_SIZE + 4,
+    height: lines.length * (GROUP_TITLE_FONT_SIZE + 4) + 1,
+  };
+}
+
 function createGroupShapes(
   index: number,
   playOrder: number,
-  title: string,
+  title: ReturnType<typeof layoutGroupTitle>,
   box: LayoutBox,
+  memberIds: readonly string[],
 ): Array<Record<string, unknown>> {
-  const titleWidth = Math.min(box.width - 16, Array.from(title).length * 12 + 4);
+  const titleId = `${GROUP_TITLE_ID_PREFIX}${index}`;
   return [
     {
       ...createBaseShapeProps({ strokeWidth: 1.5, sticky: -1 }),
-      id: `group_frame_${index}`,
+      id: `${GROUP_FRAME_ID_PREFIX}${index}`,
       type: "frame",
       playOrder,
-      titleHeight: 18,
-      titleWidth,
+      titleHeight: GROUP_HANDLE_HEIGHT,
+      titleWidth: title.width,
+      shapes: [titleId, ...memberIds],
       ...box,
-      fill: "transparent",
+      fill: "#F8FAFD",
       stroke: "#334155",
-      text: createShapeRichText(title, {
-        fontSize: 12,
+      text: createShapeRichText(title.text, {
+        fontSize: GROUP_TITLE_FONT_SIZE,
         horizontalAlign: "left",
         verticalAlign: "top",
         placeholderText: "",
@@ -1359,14 +1393,14 @@ function createGroupShapes(
     },
     // 原生框架标题在阅读态隐藏，框内的可见标题图元会随框一起移动。
     createDmlPresetShape({
-      id: `group_title_${index}`,
+      id: titleId,
       geom: "rect",
-      box: { x: box.x + 8, y: box.y + 2, width: titleWidth, height: 17 },
+      box: { x: box.x + 8, y: box.y + 2, width: title.width, height: title.height },
       fill: "transparent",
       stroke: "transparent",
       strokeWidth: 0,
-      text: title,
-      fontSize: 12,
+      text: title.text,
+      fontSize: GROUP_TITLE_FONT_SIZE,
       bold: true,
       horizontalAlign: "left",
       padding: [0, 0],
@@ -1414,6 +1448,20 @@ function layoutSwimlaneShapes(
   const stageIdxById = new Map<string, number>(
     spec.stages.map((stage, idx) => [stage.id, idx]),
   );
+  const titlePaddingByRow = new Array<number>(spec.stages.length).fill(0);
+  const groupLayouts = (spec.groups ?? []).map((group) => {
+    const firstColumn = laneIdxById.get(group.startLaneId)!;
+    const lastColumn = laneIdxById.get(group.endLaneId)!;
+    const firstColumnX = laneXs[firstColumn]!;
+    const lastColumnX = laneXs[lastColumn]!;
+    const firstRow = stageIdxById.get(group.startStageId)!;
+    const lastRow = stageIdxById.get(group.endStageId)!;
+    const width = lastColumnX + LANE_COL_WIDTH - firstColumnX - 8;
+    const title = layoutGroupTitle(group.title, width - 16);
+    const titlePadding = GROUP_TOP_INSET - 2 + title.height - GROUP_TITLE_MIN_HEIGHT;
+    titlePaddingByRow[firstRow] = Math.max(titlePaddingByRow[firstRow]!, titlePadding);
+    return { x: firstColumnX + 4, width, firstColumn, lastColumn, firstRow, lastRow, title };
+  });
   const nodeCell = new Map<string, { rowIdx: number; colIdx: number }>();
   const nodeKind = new Map<string, WhiteboardNodeKind>();
 
@@ -1502,8 +1550,9 @@ function layoutSwimlaneShapes(
       }
     }
     const baseHeight = Math.max(MIN_ROW_HEIGHT, maxStackHeight + ROW_PADDING_Y * 2);
-    const extraTop =
+    const routingTop =
       hasTopGutter[rowIdx] && (baseHeight - maxStackHeight) / 2 < 26 ? 10 : 0;
+    const extraTop = routingTop + titlePaddingByRow[rowIdx]!;
     const extraBottom = hasBottomLoop[rowIdx] ? 26 : 0;
     rowBaseHeights.push(baseHeight);
     rowExtraTops.push(extraTop);
@@ -1526,28 +1575,23 @@ function layoutSwimlaneShapes(
 
   const shapes: Array<Record<string, unknown>> = [];
 
-  // 1. 钉钉给原生 frame 补绘默认边框。无描边的列底色要透出底层的分组框。
+  // 1. 分组布局用独立的线段绘制列边界，给原生框架的标题手柄留出操作空间。
+  const hasGroups = groupLayouts.length > 0;
   spec.lanes.forEach((lane, colIdx) => {
+    if (hasGroups) return;
     const palette = LANE_PALETTE[colIdx % LANE_PALETTE.length]!;
     const frameFill = lane.color ? "#FAFBFC" : palette.frameFill;
     const box = { x: laneXs[colIdx]!, y: tableTopY, width: LANE_COL_WIDTH, height: totalTableHeight };
     if (!showGridLines) {
-      // 将背景在白底上的颜色保持在同一色阶，同时让下方的框线透出。
-      const fill = `#${[1, 3, 5].map((offset) => {
-        const channel = Number.parseInt(frameFill.slice(offset, offset + 2), 16);
-        return Math.max(0, 2 * channel - 255).toString(16).padStart(2, "0");
-      }).join("")}`;
-      shapes.push({
-        ...createDmlPresetShape({
-          id: `lane_background_${colIdx}`,
-          geom: "rect",
-          box,
-          fill,
-          stroke: "transparent",
-          strokeWidth: 0,
-        }),
-        opacity: 0.5,
-      });
+      // 钉钉会为原生 frame 补绘默认描边，改用无描边矩形保留列底色。
+      shapes.push(createDmlPresetShape({
+        id: `lane_background_${colIdx}`,
+        geom: "rect",
+        box,
+        fill: frameFill,
+        stroke: "transparent",
+        strokeWidth: 0,
+      }));
       return;
     }
     shapes.push({
@@ -1651,8 +1695,56 @@ function layoutSwimlaneShapes(
     );
   });
 
-  // 5b. 流程环节列外框（左/底实线）与贯穿全表的横向虚线行分隔线
+  groupLayouts.forEach(({ x, width, firstColumn, lastColumn, firstRow, lastRow, title }, index) => {
+    const firstRowY = rowYs[firstRow]!;
+    const lastRowBottom = rowYs[lastRow]! + rowHeights[lastRow]!;
+    const playOrder = index + 1;
+    const memberIds: string[] = [];
+    const memberNodeIds = new Set<string>();
+    spec.nodes.forEach((node, nodeIndex) => {
+      const { rowIdx, colIdx } = nodeCell.get(node.id)!;
+      if (rowIdx >= firstRow && rowIdx <= lastRow && colIdx >= firstColumn && colIdx <= lastColumn) {
+        memberNodeIds.add(node.id);
+        memberIds.push(`${NODE_ID_PREFIX}${nodeIndex}`);
+      }
+    });
+    // 原生框架只带动框内连线。跨框连线留在页面上，通过磁吸锚点跟随端点。
+    spec.edges.forEach(({ from, to }, edgeIndex) => {
+      if (memberNodeIds.has(from) && memberNodeIds.has(to)) {
+        memberIds.push(`${EDGE_ID_PREFIX}${edgeIndex}`);
+      }
+    });
+    shapes.push(...createGroupShapes(index, playOrder, title, {
+      x,
+      y: firstRowY + GROUP_TOP_INSET,
+      width,
+      height: lastRowBottom - firstRowY - GROUP_TOP_INSET - 2,
+    }, memberIds));
+  });
+
+  // 5b. 网格线叠在框架底色之上，框架与节点位置不随网格线开关改变。
   if (showGridLines) {
+    const bodyBottomY = bodyTopY + totalBodyHeight;
+    if (hasGroups) {
+      spec.lanes.forEach((lane, colIdx) => {
+        const x = laneXs[colIdx]!;
+        const palette = LANE_PALETTE[colIdx % LANE_PALETTE.length]!;
+        const stroke = lane.color ?? palette.stroke;
+        const borders = [
+          { id: `lane_border_left_${colIdx}`, box: { x, y: bodyTopY, width: 0, height: totalBodyHeight } },
+          { id: `lane_border_bottom_${colIdx}`, box: { x, y: bodyBottomY, width: LANE_COL_WIDTH, height: 0 } },
+        ];
+        if (colIdx === spec.lanes.length - 1) {
+          borders.push({
+            id: "lane_border_right",
+            box: { x: x + LANE_COL_WIDTH, y: bodyTopY, width: 0, height: totalBodyHeight },
+          });
+        }
+        for (const { id, box } of borders) {
+          shapes.push(createDmlPresetShape({ id, geom: "line", box, fill: "transparent", stroke }));
+        }
+      });
+    }
     shapes.push(
       createDmlPresetShape({
         id: "stage_border_left",
@@ -1664,7 +1756,7 @@ function layoutSwimlaneShapes(
       createDmlPresetShape({
         id: "stage_border_bottom",
         geom: "line",
-        box: { x: stageColX, y: bodyTopY + totalBodyHeight, width: STAGE_COL_WIDTH, height: 0 },
+        box: { x: stageColX, y: bodyBottomY, width: STAGE_COL_WIDTH, height: 0 },
         fill: "transparent",
         stroke: "#CBD5E1",
       }),
@@ -1682,21 +1774,6 @@ function layoutSwimlaneShapes(
       );
     }
   }
-
-  spec.groups?.forEach((group, index) => {
-    const firstColumnX = laneXs[laneIdxById.get(group.startLaneId)!]!;
-    const lastColumnX = laneXs[laneIdxById.get(group.endLaneId)!]!;
-    const firstRowY = rowYs[stageIdxById.get(group.startStageId)!]!;
-    const lastRow = stageIdxById.get(group.endStageId)!;
-    const lastRowBottom = rowYs[lastRow]! + rowHeights[lastRow]!;
-    const playOrder = (showGridLines ? spec.lanes.length : 0) + index + 1;
-    shapes.push(...createGroupShapes(index, playOrder, group.title, {
-      x: firstColumnX + 4,
-      y: firstRowY + 2,
-      width: lastColumnX + LANE_COL_WIDTH - firstColumnX - 8,
-      height: lastRowBottom - firstRowY - 4,
-    }));
-  });
 
   // 6. 动作与判断节点（同格多节点纵向等距无重叠排布）
   const nodePlacement = new Map<string, { shapeId: string; box: LayoutBox }>();
@@ -2154,9 +2231,6 @@ export function renderWhiteboardPreviewSvg(
     const fill = fillRaw === "" || fillRaw === "transparent" ? "none" : fillRaw;
     const stroke = strokeRaw === "" || strokeRaw === "transparent" ? "none" : strokeRaw;
     const strokeWidth = typeof shape.strokeWidth === "number" ? shape.strokeWidth : 1;
-    const opacityAttr = typeof shape.opacity === "number" && shape.opacity !== 1
-      ? ` opacity="${shape.opacity}"`
-      : "";
     const strokeDash = Array.isArray(shape.strokeDash)
       ? shape.strokeDash.filter((n): n is number => typeof n === "number")
       : [];
@@ -2186,7 +2260,7 @@ export function renderWhiteboardPreviewSvg(
       } else {
         const rxAttr = geom === "roundRect" ? ' rx="8" ry="8"' : "";
         elements.push(
-          `<rect id="${escapeXml(id)}" x="${x}" y="${y}" width="${width}" height="${height}"${rxAttr} fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${opacityAttr}/>`,
+          `<rect id="${escapeXml(id)}" x="${x}" y="${y}" width="${width}" height="${height}"${rxAttr} fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"/>`,
         );
       }
 
@@ -2413,6 +2487,25 @@ export function extractWhiteboardSummaryLabels(partData: unknown): string[] | un
   return [...deduped];
 }
 
+function hasSameShapeBounds(expected: Record<string, unknown>, actual: Record<string, unknown>): boolean {
+  return ["x", "y", "width", "height"].every((key) => expected[key] === actual[key]);
+}
+
+function hasSameFrameMembers(expected: unknown, actual: unknown): boolean {
+  if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length !== actual.length) {
+    return false;
+  }
+  const actualMembers = new Set(actual);
+  return expected.every((id) => actualMembers.has(id));
+}
+
+function hasSameConnectorAnchor(expected: unknown, actual: unknown): boolean {
+  return isPlainObject(expected) && isPlainObject(actual) &&
+    expected.id === actual.id && expected.index === actual.index && expected.edgeRatio === actual.edgeRatio &&
+    isPlainObject(expected.fallback) && isPlainObject(actual.fallback) &&
+    expected.fallback.x === actual.fallback.x && expected.fallback.y === actual.fallback.y;
+}
+
 export function verifyWhiteboardPluginPart(
   actualPart: AlidocsPackagePart,
   expected: PluginPartInit,
@@ -2423,7 +2516,7 @@ export function verifyWhiteboardPluginPart(
       `回读白板插件 part（id=${expected.partId}）类型不匹配（预期 ${WHITEBOARD_PLUGIN_TYPE}，实际 ${String(actualPart.type ?? "")}）`,
     ];
   }
-  const expectedShapes = extractStageShapesFromPartData(expected.data);
+  const expectedShapes = extractStageShapesFromPartData(expected.data) ?? [];
   const actualData = actualPart.data;
 
   if (!isPlainObject(actualData)) {
@@ -2496,7 +2589,7 @@ export function verifyWhiteboardPluginPart(
   // 1. 核验预期 DMLPreset 节点文本（多重集计数，防止丢失或被篡改）
   const expectedPresetCounts = new Map<string, number>();
   const actualPresetCounts = new Map<string, number>();
-  for (const shape of expectedShapes ?? []) {
+  for (const shape of expectedShapes) {
     if (shape.type === "DMLPreset") {
       const text = extractRichTextPlain(shape.text);
       if (text) {
@@ -2504,10 +2597,10 @@ export function verifyWhiteboardPluginPart(
       }
     }
   }
-  const actualShapeIds = new Set<string>();
+  const actualShapesById = new Map<string, Record<string, unknown>>();
   for (const shape of actualShapes) {
     if (typeof shape.id === "string" && shape.id.length > 0) {
-      actualShapeIds.add(shape.id);
+      actualShapesById.set(shape.id, shape);
     }
     if (shape.type === "DMLPreset") {
       const text = extractRichTextPlain(shape.text);
@@ -2526,7 +2619,7 @@ export function verifyWhiteboardPluginPart(
   }
 
   // 2. 核验泳道 frame 数量
-  const expectedFrames = (expectedShapes ?? []).filter((s) => s.type === "frame").length;
+  const expectedFrames = expectedShapes.filter((s) => s.type === "frame").length;
   const actualFrames = actualShapes.filter((s) => s.type === "frame").length;
   if (actualFrames < expectedFrames) {
     reasons.push(
@@ -2534,21 +2627,27 @@ export function verifyWhiteboardPluginPart(
     );
   }
 
-  // 分组依赖页面坐标做几何归属，必须核对框架与可见标题的位置和范围。
-  for (const shape of expectedShapes ?? []) {
-    if (typeof shape.id !== "string" || !/^group_(frame|title)_/.test(shape.id)) continue;
-    const actual = actualShapes.find((candidate) => candidate.id === shape.id);
-    if (
-      !actual || actual.type !== shape.type ||
-      ["x", "y", "width", "height"].some((key) => actual[key] !== shape[key]) ||
-      extractRichTextPlain(actual.text) !== extractRichTextPlain(shape.text)
-    ) {
-      reasons.push(`回读白板插件 part（id=${expected.partId}）分组图元 "${shape.id}" 缺失或范围、标题不匹配`);
+  // 框架必须保留页面坐标、标题和原生成员引用，拖动时才会带动成员。
+  const hasGroups = expectedShapes.some((shape) => isGroupShapeId(shape.id));
+  if (hasGroups) {
+    for (const shape of expectedShapes) {
+      const id = shape.id;
+      if (typeof id !== "string" || !(isGroupShapeId(id) || id.startsWith(NODE_ID_PREFIX))) continue;
+      const actual = actualShapesById.get(id);
+      if (
+        !actual || actual.type !== shape.type || !hasSameShapeBounds(shape, actual) ||
+        extractRichTextPlain(actual.text) !== extractRichTextPlain(shape.text)
+      ) {
+        reasons.push(`回读白板插件 part（id=${expected.partId}）图元 "${id}" 缺失或范围、文本不匹配`);
+      }
+      if (shape.type === "frame" && actual && !hasSameFrameMembers(shape.shapes, actual.shapes)) {
+        reasons.push(`回读白板插件 part（id=${expected.partId}）框架 "${id}" 的成员不匹配`);
+      }
     }
   }
 
   // 3. 核验全部预期连线的 from.id / to.id 绑定、ArrowMarker 对象格式及可选边标签
-  const expectedLines = (expectedShapes ?? []).filter((s) => s.type === "polyLine");
+  const expectedLines = expectedShapes.filter((s) => s.type === "polyLine");
   const actualLines = actualShapes.filter((s) => s.type === "polyLine");
   const usedLineIndices = new Set<number>();
 
@@ -2569,7 +2668,11 @@ export function verifyWhiteboardPluginPart(
       if (expLabel && extractRichTextPlain(line.text) !== expLabel) {
         return false;
       }
-      return true;
+      return !hasGroups || (
+        hasSameShapeBounds(expectedLine, line) &&
+        hasSameConnectorAnchor(expectedLine.from, line.from) &&
+        hasSameConnectorAnchor(expectedLine.to, line.to)
+      );
     });
 
     if (matchedIdx < 0) {
@@ -2584,9 +2687,9 @@ export function verifyWhiteboardPluginPart(
 
     if (
       typeof expFrom !== "string" ||
-      !actualShapeIds.has(expFrom) ||
+      !actualShapesById.has(expFrom) ||
       typeof expTo !== "string" ||
-      !actualShapeIds.has(expTo)
+      !actualShapesById.has(expTo)
     ) {
       reasons.push(
         `回读白板插件 part（id=${expected.partId}）连线端点 ${String(expFrom)} -> ${String(expTo)} 未绑定到实际图形节点`,

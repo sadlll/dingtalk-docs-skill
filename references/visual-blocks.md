@@ -30,6 +30,7 @@
   - 泳道排版：内嵌表格列头与 `流程环节` 行列自适应、`stage_cell_*` 透明边框配合贯穿全表的横向虚线分隔线及上下通道避障，连线自动正交避障并绑定 `ArrowMarker` 箭头。
   - `swimlane` 可选 `groups`（`[{ id, title, startLaneId, endLaneId, startStageId, endStageId }]`）。范围按 `lanes` 和 `stages` 的声明顺序计算，包含起止列和行。起止相同表示一列或一行。未知 ID、反转区间、重复分组 ID 或同一节点落在多个框内均返回带字段路径的 `INVALID_ARGUMENT`。
   - `swimlane` 可选 `showGridLines`（布尔值，默认 `true`）。设为 `false` 后隐藏布局生成的表格框线和分隔线。预览时逐项核对区域框范围、附注、节点所在列、连线方向和图例。
+  - 在钉钉白板编辑态，拖动框外顶部的原生框架标题会带动框内节点。单独拖动节点时，连线锚点跟随节点。框内标题用于文档阅读态展示。
 - **离线预检与画布留白校准**：
   - 写前优先执行 `dtdoc whiteboard preview --content-file <path> --svg-out <preview.svg>`（或 `doc update --dry-run`），零网络校验规格并读取返回的 `stageWidth`、`stageHeight` 与 `recommendedHeight`（`Math.round(762 * stageHeight / stageWidth)`，用于在标准阅读列宽下保持四周留白对称）。
   - 检查导出 SVG 的节点折行、虚线分隔与箭头标签后，再以 `recommendedHeight` 更新规格并提交线上写入。
