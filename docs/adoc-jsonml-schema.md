@@ -143,8 +143,27 @@
   - **关键实测陷阱**：`parts.stage.data.themes` 必须是数组（不能是 `{ default: ... }` 对象）、`parts.stage.version` 必须为整数 `1`、`pages[0].themeId` 不可省略，且 `preferences`/`shape_update_info`/`shape_lock_info`/`shape_prompt_info`/`tags`/`font_metadata` 6 个元数据子包必须携带 `type: "application/x-alidocs-metadata"` 与 `version: 1`；否则钉钉前端会将整个白板判空并渲染为「白板内暂无内容，点击开始创作」。
 - **已验证的 `pages[0].shapes` 三类图元**：
   - **泳道容器 `frame`**：`type: "frame"`, `sticky: -1`, `playOrder`, `titleHeight: 0`, `titleWidth: 0`, `x/y/width/height`, `fill`, `stroke`, `text`（空富文本 `rich-text`）。注：预览态下 `frame` 标题默认不常驻展示且编辑态可能浮现重复标题，泳道列头需额外放置顶部 `DMLPreset`（`geom: "rect"`）标题条以确保预览与编辑双态均清晰可读。
+  - **跨行列区域框 `frame`（#40）**。框架、节点和连线以页面绝对坐标保存在同一 `pages[0].shapes` 列表。`frame.shapes` 是原生成员 ID 数组，包含阅读态标题、框内节点及两端均在框内的连线。拖动原生标题时，这些成员随框移动。跨框连线通过 `polyLine.from` / `to` 的节点 ID 继续绑定端点。纯 HTTP 压缩回读核对框架成员、标题、节点几何和连线锚点。
   - **节点图形与分隔线 `DMLPreset`**：`type: "DMLPreset"`, `geom: "rect" | "roundRect" | "diamond" | "line"`, `x/y/width/height`, `rectData: { x, y, width, height, angle: 0 }`, `fill`, `stroke`, 可选 `strokeWidth` / `strokeDash`（实测横向虚线行分隔线与阶段列左/底实线外框可使用 `geom: "line"` 配合零高度/零宽度包围盒与 `strokeDash: [5, 4]` / `[]`，置于 `frame` 与无边框 `stage_cell_*` 之上、`node_*` 之下即可贯穿全表），以及可选 `text: { default: { type: "rich-text", children: [{ type: "paragraph", horizontalAlign: "center", children: [{ text, fontSize, bold?, color: { id, type: "SolidColor", content: { value: "tx1", lumMod: 80 } } }] }], placeholder: { text: "双击输入内容" }, style: { padding: [4, 6], verticalAlign: "center" } }, "$schema": "1" }`。
   - **跨泳道连线 `polyLine`**：`type: "polyLine"`, 必须含外接包围盒 `x/y/width/height`、`fill: ""`、`stroke`（如 `"#334155"`）、`strokeDash`（实线 `[]` / 虚线 `[6, 4]`）、`throughPoints: [...]`（正交路径折点局部坐标）、`fromMarker: null`、`textOffset: { x: 0, y: 0 }`，`from` / `to` 按节点 ID 磁吸绑定 `{ id: "<shapeId>", index: 0|1|2|3, edgeRatio: 0.5, fallback: { x, y } }`（其中 `fallback` 为相对于连线自身 `(x, y)` 的局部坐标，`index`：`0`=上、`1`=右、`2`=下、`3`=左），箭头端点**必须为对象形式** `toMarker: { type: "ArrowMarker", id: "<markerId>", content: { size: 6 } }`（字符串 `"triangle"` 不会渲染箭头），以及可选富文本 `text`（与 `DMLPreset` 相同的 `rich-text` 结构，按 Spec #26 承载可选连线标签）。
+
+下列片段摘自 #40 脱敏拓扑的纯 HTTP 压缩回读，省略富文本、样式和其他节点。`baseVersion === revision` 且 `appliedDeltaCount === 0`。
+
+```json
+[
+  {
+    "id": "group_frame_0", "type": "frame", "x": 440, "y": 110, "width": 600, "height": 250,
+    "shapes": ["group_title_0", "node_1", "node_2", "node_5", "edge_1"]
+  },
+  { "id": "group_title_0", "type": "DMLPreset", "geom": "rect", "x": 448, "y": 112, "width": 52, "height": 17 },
+  { "id": "node_1", "type": "DMLPreset", "geom": "roundRect", "x": 486, "y": 137, "width": 204, "height": 46 },
+  {
+    "id": "edge_0", "type": "polyLine", "x": 386, "y": 160, "width": 100, "height": 0,
+    "from": { "id": "node_0", "index": 1, "edgeRatio": 0.5, "fallback": { "x": 0, "y": 0 } },
+    "to": { "id": "node_1", "index": 3, "edgeRatio": 0.5, "fallback": { "x": 100, "y": 0 } }
+  }
+]
+```
 
 #### 6.3 内嵌脑图（`/nt`，`application/x-alidocs-plugin-mind`）
 

@@ -59,6 +59,7 @@ export {
   verifyWhiteboardPluginPart,
   type NormalizedWhiteboardSpec,
   type WhiteboardEdgeSpec,
+  type WhiteboardGroupSpec,
   type WhiteboardLaneSpec,
   type WhiteboardLayout,
   type WhiteboardNodeKind,

@@ -42,6 +42,7 @@ export {
   type ParsedMarkdownImage,
   type PendingLocalImage,
   type WhiteboardEdgeSpec,
+  type WhiteboardGroupSpec,
   type WhiteboardLaneSpec,
   type WhiteboardLayout,
   type WhiteboardNodeKind,
