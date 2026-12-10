@@ -81,6 +81,17 @@ export interface FlowchartGraph {
   edges: FlowchartEdge[];
 }
 
+export interface RoadmapPhase {
+  title: string;
+  items: Array<{ title: string; startDate: string; endDate: string }>;
+}
+
+export interface Roadmap {
+  timeZone: string;
+  phases: RoadmapPhase[];
+  milestones: Array<{ title: string; date: string }>;
+}
+
 export interface PluginPartPreview {
   whiteboard?: WhiteboardPreviewSummary;
 }
@@ -124,6 +135,8 @@ export interface NormalizedBlock {
   mindmap?: MindmapTree;
   /** 原生画布流程图的泳道、节点和连线。 */
   flowchart?: FlowchartGraph;
+  /** 内嵌路线图从插件部件恢复的日历日规格。 */
+  roadmap?: Roadmap;
   /** 该块渲染后的 Markdown 文本（保留块为占位注释） */
   markdown: string;
   /** 该块提取出的纯文本内容 */

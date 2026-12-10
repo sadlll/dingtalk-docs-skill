@@ -5,6 +5,7 @@ import {
 import type {
   FlowchartGraph,
   NormalizedBlock,
+  Roadmap,
   WhiteboardPreviewSummary,
 } from "../adapters/types.js";
 import { CliError, type TransportKind } from "../cli/errors.js";
@@ -66,6 +67,7 @@ export interface BlockPreview {
   image?: ImageBlockPreviewMeta;
   whiteboard?: WhiteboardPreviewSummary;
   flowchart?: FlowchartGraph;
+  roadmap?: Roadmap;
 }
 
 export interface UpdateRiskSummary {

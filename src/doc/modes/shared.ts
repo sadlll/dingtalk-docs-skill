@@ -9,6 +9,7 @@ import {
 import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
 import { MINDMAP_PLUGIN_TYPE, verifyMindmapPluginPart } from "../../adapters/adoc/mindmap.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
+import { ROADMAP_PLUGIN_TYPE } from "../../adapters/adoc/roadmap.js";
 import {
   WHITEBOARD_PLUGIN_TYPE,
   verifyWhiteboardPluginPart,
@@ -164,6 +165,7 @@ export function parseNonEmptyAdocMarkdown(
   const addedBlocks = normalizedNew.blocks.map((blk, i) => {
     const preview = toBlockPreview(blk, options.startIndex + i);
     if (blk.flowchart) preview.flowchart = blk.flowchart;
+    if (blk.roadmap) preview.roadmap = blk.roadmap;
     const pendingImg = pendingImageByBlockId.get(blk.blockId);
     if (pendingImg) {
       preview.image = {
@@ -318,6 +320,9 @@ function matchExpectedBlock(
   if (expected.opaque !== undefined && actual.opaque !== expected.opaque) {
     return `${blockLabel} uuid=${expected.blockId} 保留块状态不匹配（预期 opaque=${String(expected.opaque)}，实际 opaque=${String(actual.opaque)}）`;
   }
+  if (expected.roadmap && !isDeepStrictEqual(actual.roadmap, expected.roadmap)) {
+    return `${blockLabel} uuid=${expected.blockId} 内嵌路线图的阶段、事项、里程碑或输入时区与预期不匹配`;
+  }
   if (actual.text !== expected.text) {
     return `${blockLabel} uuid=${expected.blockId} 文本内容不匹配（预期 "${expected.text}"，实际 "${actual.text}"）`;
   }
@@ -442,6 +447,7 @@ export function verifyPluginPartsInReadBack(
       }
       continue;
     }
+    if (expected.partType === ROADMAP_PLUGIN_TYPE) continue;
     for (const [key, expectedVal] of Object.entries(expected.data)) {
       const actualVal = actualPart.data[key];
       if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
@@ -506,8 +512,9 @@ export function buildAdocUpdatePlan(
     bodyOperations,
     pluginParts,
   );
-
-  const requiresCompactedSnapshot = pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE);
+  const requiresCompactedSnapshot = pluginParts.some(({ partType }) =>
+    partType === FLOWCHART_PLUGIN_TYPE || partType === ROADMAP_PLUGIN_TYPE,
+  );
 
   const prepareBeforeWrite = buildPrepareLocalImagesHook(
     pendingImages,
@@ -548,7 +555,7 @@ export function buildAdocUpdatePlan(
       ];
       if (requiresCompactedSnapshot && readBack.appliedDeltaCount > 0) {
         reasons.push(
-          "服务端已确认原生画布流程图的写入，压缩快照尚未可用。请稍后用 dtdoc doc read 重新回读，避免重复提交。",
+          "服务端已确认写入，压缩快照尚未可用。请稍后用 dtdoc doc read 重新回读，避免重复提交。",
         );
       }
       const checkedBlockIds = [

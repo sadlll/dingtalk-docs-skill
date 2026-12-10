@@ -27,6 +27,7 @@ import {
 } from "./jsonml.js";
 import { readFlowchartCard } from "./flowchart.js";
 import { readMindmapCard } from "./mindmap.js";
+import { readRoadmapCard } from "./roadmap.js";
 import { describeOpaqueBlock } from "./opaque-summary.js";
 import {
   FORMULA_PLUGIN_TYPE,
@@ -403,6 +404,7 @@ function buildOpaqueBlock(
   const attrs = raw[0] === "card" ? getElementAttrs(raw) : undefined;
   const mindmap = attrs ? readMindmapCard(attrs, parts) : undefined;
   const flowchart = attrs ? readFlowchartCard(attrs, parts) : undefined;
+  const roadmap = attrs ? readRoadmapCard(attrs, parts) : undefined;
   const metadata = describeOpaqueBlock(
     { raw, type, text, opaqueReason: reason, mindmap, flowchart },
     parts,
@@ -420,6 +422,7 @@ function buildOpaqueBlock(
     ...metadata,
     ...(mindmap ? { mindmap } : {}),
     ...(flowchart ? { flowchart } : {}),
+    ...(roadmap ? { roadmap } : {}),
     markdown: formatOpaquePlaceholder(blockId, type, metadata),
     text,
     raw,

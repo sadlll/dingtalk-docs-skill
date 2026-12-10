@@ -30,6 +30,7 @@ import {
 } from "./markdown-blocks.js";
 import { createFlowchartCardNode } from "./flowchart.js";
 import { createMindmapCardNode } from "./mindmap.js";
+import { createRoadmapCardNode } from "./roadmap.js";
 import {
   buildSimpleTableBlock,
   hasUnescapedPipe,
@@ -656,6 +657,10 @@ function convertMarkdownBlocks(
 
       const code = codeLines.join("\n");
       const topLevel = !inCallout && listContentIndent === 0 && /^ {0,3}\S/.test(line);
+      if (topLevel && syntax.toLowerCase() === "dingtalk-roadmap") {
+        blocks.push(createRoadmapCardNode(code, buildContext));
+        continue;
+      }
       if (topLevel && syntax.toLowerCase() === "dingtalk-mindmap") {
         blocks.push(createMindmapCardNode(code, buildContext));
         continue;
