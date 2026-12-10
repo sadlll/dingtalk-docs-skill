@@ -90,7 +90,7 @@ interface NativeTopic {
   style?: string;
 }
 
-async function writeWithStoredTreeChange(mutate: (topic: NativeTopic) => void) {
+async function writeWithStoredTreeChange(mutate: (topic: NativeTopic) => void, content = markdown) {
   const { server, update } = await setup();
   server.setWsBehavior({
     kind: "ack_mutate_persisted_document",
@@ -100,7 +100,7 @@ async function writeWithStoredTreeChange(mutate: (topic: NativeTopic) => void) {
       mutate(native.sheets[0].root);
     },
   });
-  return update(["--mode", "append", "--revision", "5", "--content", markdown, "--yes"]);
+  return update(["--mode", "append", "--revision", "5", "--content", content, "--yes"]);
 }
 
 it("按主题树核对写后回读，接受钉钉补充样式等非语义数据", async () => {
@@ -122,6 +122,25 @@ it.each<[string, (root: NativeTopic) => void]>([
     details: { snapshotCompacted: true, readBackAppliedDeltaCount: 0 },
   });
   expect(result.stdout).toContain("内嵌脑图主题树");
+});
+
+it.each<[string, (root: NativeTopic) => void]>([
+  ["调换同级顺序", (root) => { root.children[0]!.children.reverse(); }],
+  ["在不同父主题间互换", (root) => {
+    const first = root.children[0]!.children;
+    const second = root.children[1]!.children;
+    [first[0], second[0]] = [second[0]!, first[0]!];
+  }],
+])("拒绝同名主题%s", async (_change, mutate) => {
+  const content = fence(JSON.stringify({
+    schemaVersion: "1.0",
+    root: { text: "根", children: [
+      { text: "准备", children: [{ text: "检查" }, { text: "检查" }] },
+      { text: "发布", children: [{ text: "检查" }] },
+    ] },
+  }));
+  const result = await writeWithStoredTreeChange(mutate, content);
+  expect(result.response).toMatchObject({ errorCode: "WRITE_VERIFICATION_FAILED" });
 });
 
 it.each(["卡片关联", "插件类型"])("压缩后脑图丢失%s时返回写后校验失败", async (field) => {
@@ -173,6 +192,26 @@ it.each([
   const { server, update } = await setup();
   const result = await update(["--mode", "append", "--yes", "--content", fence(value)]);
   expect(result.response).toMatchObject({ errorCode: "INVALID_ARGUMENT", message: expect.stringContaining(field) });
+  expect(server.wsConnections).toHaveLength(0);
+});
+
+it("将列表内缩进的脑图围栏保留为代码块", async () => {
+  const { update } = await setup();
+  const indented = markdown.split("\n").map((line) => `  ${line}`).join("\n");
+  const result = await update(["--mode", "append", "--content", `- 示例\n\n${indented}`, "--dry-run"]);
+  expect(result.response).toMatchObject({
+    ok: true,
+    data: { operationCount: 2, addedBlocks: [{ type: "bullet_list_item" }, { type: "code" }] },
+  });
+
+  const topLevel = await update(["--mode", "append", "--content", indented, "--dry-run"]);
+  expect(topLevel.response).toMatchObject({ ok: true, data: { addedBlocks: [{ opaqueSubtype: "mindmap" }] } });
+});
+
+it("整篇覆写在预览阶段拒绝脑图围栏", async () => {
+  const { server, update } = await setup();
+  const result = await update(["--mode", "overwrite", "--content", markdown, "--dry-run"]);
+  expect(result.response).toMatchObject({ errorCode: "INVALID_ARGUMENT", message: expect.stringContaining("overwrite") });
   expect(server.wsConnections).toHaveLength(0);
 });
 

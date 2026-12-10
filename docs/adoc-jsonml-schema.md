@@ -208,7 +208,7 @@
 }
 ```
 
-`children` 按主题顺序存储。CLI 写入时为每个主题生成 ID，叶子写为 `children: []`。压缩回读按 `subject` 和有序的 `children` 核对主题树。
+`children` 按主题顺序存储。CLI 写入时为每个主题生成 ID，叶子写为 `children: []`。压缩回读核对主题的 `subject`、有序的 `children` 和主题 ID，以识别同名主题的换序或跨父主题移动。
 
 #37 使用 `dtdoc doc update --mode insert` 在沙盒写入三层主题树。纯 HTTP 回读确认卡片、整棵树和原有正文块在 `baseVersion === revision` 且 `appliedDeltaCount === 0` 时完整保留。钉钉网页阅读和编辑模式均渲染正常。网页中重命名主题、新增子主题并将原子主题移到另一父主题后，刷新与压缩回读均保留了修改后的树。
 

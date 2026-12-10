@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { CliError } from "../../cli/errors.js";
 import { isPlainObject } from "../../utils/guards.js";
 import type {
@@ -5,6 +6,7 @@ import type {
   JsonMlElement,
   MindmapTopic,
   MindmapTree,
+  PluginPartInit,
 } from "../types.js";
 import type { AdocBuildContext } from "./jsonml.js";
 
@@ -77,15 +79,16 @@ export function createMindmapCardNode(
   ];
 }
 
-function decodeTopic(value: unknown): MindmapTopic | undefined {
+function decodeTopic(value: unknown, topicIds: unknown[]): MindmapTopic | undefined {
   if (!isPlainObject(value) || typeof value.subject !== "string") return undefined;
+  topicIds.push(value.id);
   const topic: MindmapTopic = { text: value.subject };
   if (value.children === undefined) return topic;
   if (!Array.isArray(value.children)) return undefined;
 
   const children: MindmapTopic[] = [];
   for (const child of value.children) {
-    const decoded = decodeTopic(child);
+    const decoded = decodeTopic(child, topicIds);
     if (!decoded) return undefined;
     children.push(decoded);
   }
@@ -93,14 +96,24 @@ function decodeTopic(value: unknown): MindmapTopic | undefined {
   return topic;
 }
 
-export function decodeMindmapData(data: unknown): MindmapTree | undefined {
+function decodeMindmapData(data: unknown): { tree: MindmapTree; topicIds: unknown[] } | undefined {
   if (!isPlainObject(data) || !isPlainObject(data.data)) return undefined;
   const { sheets } = data.data;
   if (!Array.isArray(sheets) || sheets.length !== 1 || !isPlainObject(sheets[0])) {
     return undefined;
   }
-  const root = decodeTopic(sheets[0].root);
-  return root ? { schemaVersion: "1.0", root } : undefined;
+  const topicIds: unknown[] = [];
+  const root = decodeTopic(sheets[0].root, topicIds);
+  return root ? { tree: { schemaVersion: "1.0", root }, topicIds } : undefined;
+}
+
+export function verifyMindmapPluginPart(actualPart: AlidocsPackagePart, expected: PluginPartInit): string[] {
+  const actual = decodeMindmapData(actualPart.data);
+  const intended = decodeMindmapData(expected.data);
+  // 有序树与前序 ID 都应一致，以区分文字和子树相同的主题。
+  return actual && isDeepStrictEqual(actual, intended)
+    ? []
+    : [`回读插件 part（id=${expected.partId}）内嵌脑图主题树与预期不匹配`];
 }
 
 export function readMindmapCard(
@@ -115,7 +128,7 @@ export function readMindmapCard(
     return undefined;
   }
   const part = parts?.[metadata.id.trim()];
-  return part?.type === MINDMAP_PLUGIN_TYPE ? decodeMindmapData(part.data) : undefined;
+  return part?.type === MINDMAP_PLUGIN_TYPE ? decodeMindmapData(part.data)?.tree : undefined;
 }
 
 export function summarizeMindmap(root: MindmapTopic): string {

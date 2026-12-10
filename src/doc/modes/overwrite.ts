@@ -1,3 +1,4 @@
+import { MINDMAP_PLUGIN_TYPE } from "../../adapters/adoc/mindmap.js";
 import { getElementChildren } from "../../adapters/adoc/normalize.js";
 import { CliError } from "../../cli/errors.js";
 import type { CollabOperationEnvelope } from "../../transport/ws-client.js";
@@ -47,6 +48,9 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
           "未能从输入内容解析出任何可写入的文字文档块，请检查 Markdown 内容。",
       },
     );
+    if (pluginParts.some(({ partType }) => partType === MINDMAP_PLUGIN_TYPE)) {
+      throw new CliError("INVALID_ARGUMENT", "overwrite 模式不支持写入内嵌脑图，请使用 insert、append 或 replace。");
+    }
 
     const existingBlocks = current.document.blocks;
     const rawChildren = getElementChildren(current.document.body);

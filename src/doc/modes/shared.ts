@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { getElementAttrs } from "../../adapters/adoc/jsonml.js";
 import {
   applyUploadedImageResult,
@@ -6,7 +5,7 @@ import {
   type PendingLocalImage,
 } from "../../adapters/adoc/local-image.js";
 import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
-import { decodeMindmapData, MINDMAP_PLUGIN_TYPE } from "../../adapters/adoc/mindmap.js";
+import { MINDMAP_PLUGIN_TYPE, verifyMindmapPluginPart } from "../../adapters/adoc/mindmap.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
 import {
   WHITEBOARD_PLUGIN_TYPE,
@@ -430,11 +429,7 @@ export function verifyPluginPartsInReadBack(
       continue;
     }
     if (expected.partType === MINDMAP_PLUGIN_TYPE) {
-      const actualTree = decodeMindmapData(actualPart.data);
-      const expectedTree = decodeMindmapData(expected.data);
-      if (!actualTree || !isDeepStrictEqual(actualTree, expectedTree)) {
-        reasons.push(`回读插件 part（id=${expected.partId}）内嵌脑图主题树与预期不匹配`);
-      }
+      reasons.push(...verifyMindmapPluginPart(actualPart, expected));
       continue;
     }
     for (const [key, expectedVal] of Object.entries(expected.data)) {

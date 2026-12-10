@@ -611,6 +611,8 @@ function convertMarkdownBlocks(
 
   let activeListKind: ListKind | undefined;
   let activeListId: string | undefined;
+  // 空行会分隔列表 ID，后续缩进内容仍可能属于列表项。
+  let listContentIndent = 0;
   const startedOrderedLevels = new Set<string>();
 
   const resetListContext = (): void => {
@@ -619,7 +621,8 @@ function convertMarkdownBlocks(
     startedOrderedLevels.clear();
   };
 
-  const ensureListId = (kind: ListKind): string => {
+  const ensureListId = (kind: ListKind, line: string): string => {
+    listContentIndent ||= /^[ \t]*(?:[-*+]|\d+\.)\s+/.exec(line)?.[0].length ?? 0;
     if (activeListKind !== kind || !activeListId) {
       activeListKind = kind;
       activeListId = buildContext.generateUuid();
@@ -639,6 +642,8 @@ function convertMarkdownBlocks(
       i += 1;
       continue;
     }
+    const indent = line.length - line.trimStart().length;
+    if (indent < listContentIndent) listContentIndent = 0;
 
     // 1. 围栏代码块 ```lang ... ``` 或 ~~~lang ... ~~~
     const fenced = tryConsumeFencedCodeBlock(lines, i);
@@ -649,7 +654,8 @@ function convertMarkdownBlocks(
       i = nextIndex;
 
       const code = codeLines.join("\n");
-      if (!inCallout && syntax.toLowerCase() === "dingtalk-mindmap") {
+      const topLevel = !inCallout && listContentIndent === 0 && /^ {0,3}\S/.test(line);
+      if (topLevel && syntax.toLowerCase() === "dingtalk-mindmap") {
         blocks.push(createMindmapCardNode(code, buildContext));
         continue;
       }
@@ -719,7 +725,7 @@ function convertMarkdownBlocks(
     // 4. 任务列表 - [ ] / - [x]
     const taskMatch = TASK_LIST_RE.exec(line);
     if (taskMatch) {
-      const listId = ensureListId("task");
+      const listId = ensureListId("task", line);
       const level = computeIndentLevel(taskMatch[1] ?? "");
       const isChecked = (taskMatch[2] ?? "").toLowerCase() === "x";
       const itemText = taskMatch[3] ?? "";
@@ -744,7 +750,7 @@ function convertMarkdownBlocks(
     // 5. 无序列表 - / * / +
     const bulletMatch = BULLET_LIST_RE.exec(line);
     if (bulletMatch) {
-      const listId = ensureListId("bullet");
+      const listId = ensureListId("bullet", line);
       const level = computeIndentLevel(bulletMatch[1] ?? "");
       const itemText = bulletMatch[2] ?? "";
       blocks.push([
@@ -766,7 +772,7 @@ function convertMarkdownBlocks(
     // 6. 有序列表 1. / 2.
     const orderedMatch = ORDERED_LIST_RE.exec(line);
     if (orderedMatch) {
-      const listId = ensureListId("ordered");
+      const listId = ensureListId("ordered", line);
       const level = computeIndentLevel(orderedMatch[1] ?? "");
       const num = Number(orderedMatch[2] ?? "1");
       const itemText = orderedMatch[3] ?? "";
