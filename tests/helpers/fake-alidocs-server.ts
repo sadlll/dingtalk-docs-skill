@@ -17,7 +17,7 @@ import {
  * 复用 FakeAlidocsHttpServer 的纯 HTTP 三段读取链路，并在同一 http.Server 上挂载
  * /ws/editing/v3.2 WebSocket 端点，完整模拟：
  * - /create -> status: 200 + /limit/edit (editStatus: "edit")
- * - /s/delta -> 校验 contextVersion、将 t=1/6/7/9 操作直接应用到内存 JSONML 并递增修订版本，返回 ack
+ * - /s/delta -> 校验 contextVersion、将 t=1/2/6/7/9 操作直接应用到内存 JSONML 并递增修订版本，返回 ack
  * - 支持并发版本冲突注入、WS 认证/协议错误注入、以及写后回读不一致注入
  */
 
@@ -35,6 +35,7 @@ export interface CapturedWsConnection {
 
 export type FakeWsBehavior =
   | { kind: "ok" }
+  | { kind: "persist_then_disconnect" }
   | {
       kind: "create_error";
       status: number;
@@ -572,6 +573,11 @@ export async function startFakeAlidocsServer(
           doc.inlineDeltas = [];
           doc.collabDeltas = [];
           doc.gmtModified = Date.now();
+        }
+
+        if (wsBehavior.kind === "persist_then_disconnect") {
+          ws.close(1011, "connection interrupted");
+          return;
         }
 
         if (wsBehavior.kind === "collaborator_delta_push") {

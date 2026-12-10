@@ -519,6 +519,11 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     if (!parseBlockRangeLocator(locator)) {
       parseSingleBlockLocator(mode, locator);
     }
+  } else if (mode === "inline") {
+    if (blockIds.length !== 1 || !blockId?.trim() || blockId.includes(",")) {
+      throw new CliError("INVALID_ARGUMENT", "inline 模式需要一个非空、无逗号的 --block-id。");
+    }
+    locator.blockId = blockId.trim();
   } else if (blockId !== undefined || match !== undefined) {
     throw new CliError("INVALID_ARGUMENT", `${mode} 模式不接受目标块定位参数。`);
   }
@@ -673,7 +678,7 @@ async function resolveTextSource(params: {
   return fromStdin;
 }
 
-async function resolveUpdateMarkdownContent(
+async function resolveUpdateContent(
   parsedArgs: ParsedDocUpdateArgs,
   stdin: StdinInput | undefined,
 ): Promise<string> {
@@ -684,8 +689,7 @@ async function resolveUpdateMarkdownContent(
     content: parsedArgs.content,
     contentFile: parsedArgs.contentFile,
     stdin,
-    missingMessage:
-      "缺少更新内容：请通过 --content <text>、--content-file <path> 或标准输入（stdin）提供 Markdown 内容。",
+    missingMessage: `缺少更新内容，请通过 --content <text>、--content-file <path> 或标准输入（stdin）提供${parsedArgs.mode === "inline" ? "单行纯文本" : " Markdown 内容"}。`,
   });
 }
 
@@ -790,7 +794,7 @@ async function handleDocCommand(
       deps.updateModeRegistry.getOrThrow(parsedArgs.mode);
     }
 
-    const markdownContent = await resolveUpdateMarkdownContent(
+    const markdownContent = await resolveUpdateContent(
       parsedArgs,
       deps.stdin,
     );
@@ -994,7 +998,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { name: "auth status", summary: "纯 HTTP 检查本机网页会话或 DINGTALK_COOKIE 是否有效" },
       { name: "auth logout", summary: "删除本机保存的网页会话文件" },
       { name: "doc read", summary: "读取单篇文字文档内容、blockId 与 revision（支持 --summary）" },
-      { name: "doc update", summary: "执行 append / insert / replace / delete / overwrite 块级更新" },
+      { name: "doc update", summary: "执行块级正文更新或段内纯文本更新" },
       { name: "doc rename", summary: "纯 HTTP 修改文档标题（Document Title）" },
       { name: "whiteboard preview", summary: "离线验证白板规格、计算画布宽高与推荐 height，并可选导出 SVG" },
       { name: "version", summary: "查看 dtdoc 版本信息（同 --version / -V）" },
@@ -1037,7 +1041,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
     description: "钉钉文字文档（adoc）读取、正文更新与标题重命名。",
     commands: [
       { name: "doc read", summary: "读取文档 Markdown / JSON 结构、块清单与修订版本" },
-      { name: "doc update", summary: "单文档串行正文增量/区间/整篇更新与写后回读校验" },
+      { name: "doc update", summary: "单文档串行段内、块级或整篇更新与写后回读校验" },
       { name: "doc rename", summary: "纯 HTTP 修改文档元数据标题" },
     ],
   },
@@ -1054,20 +1058,20 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
   },
   "doc.update": {
     topic: "doc.update",
-    usage: "dtdoc doc update <url|nodeId> --mode <append|insert|replace|delete|overwrite> [options]",
-    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。",
+    usage: `dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [options]`,
+    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。inline 更新指定段落内的纯文本，提交后等待覆盖 ack 的压缩快照核验。",
     modes: VALID_UPDATE_MODES,
     flags: [
-      { flag: "--mode <mode>", description: "必填：append / insert / replace / delete / overwrite" },
-      { flag: "--block-id <id>", description: "目标块 ID（delete 可多次传入或逗号分隔）" },
+      { flag: "--mode <mode>", description: `必填，支持 ${VALID_UPDATE_MODES.join(" / ")}` },
+      { flag: "--block-id <id>", description: "目标块 ID。inline 必须指定一个段落块 ID，delete 可多次传入或逗号分隔。" },
       { flag: "--start-block-id <id>", description: "区间起点块 ID（用于 replace / delete）" },
       { flag: "--end-block-id <id>", description: "区间终点块 ID（用于 replace / delete）" },
-      { flag: "--match <text>", description: "按可编辑块文本子串唯一定位目标块" },
+      { flag: "--match <text>", description: "块级模式用文本子串唯一定位块。inline 在目标段落中唯一匹配原文，省略时向段尾追加。" },
       { flag: "--position <before|after>", description: "insert 模式必填：插入在目标块之前或之后" },
-      { flag: "--content <markdown>", description: "直接传入 Markdown / 声明式围栏内容" },
-      { flag: "--content-file <path>", description: "从 Markdown 文件读取内容（相对路径按文件目录解析本地图片）" },
-      { flag: "--revision <rev>", description: "期望文档修订号（乐观锁防并发覆盖）" },
-      { flag: "--dry-run", description: "仅预检差异、风险摘要与白板画布尺寸，零写入零上传" },
+      { flag: "--content <text>", description: "inline 传入非空单行纯文本，其他模式传入 Markdown 或声明式围栏内容。" },
+      { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，Markdown 中的本地图片路径相对于文件目录解析。" },
+      { flag: "--revision <rev>", description: "期望文档修订版本。inline 提交时必填，使用预检返回的 baseRevision。" },
+      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline 返回目标文字的前后对比。" },
       { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
       { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },
     ],

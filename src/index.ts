@@ -143,6 +143,7 @@ export {
   appendUpdateModeHandler,
   createDefaultUpdateModeRegistry,
   deleteUpdateModeHandler,
+  inlineUpdateModeHandler,
   insertUpdateModeHandler,
   overwriteUpdateModeHandler,
   replaceUpdateModeHandler,

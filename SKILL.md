@@ -1,6 +1,6 @@
 ---
 name: dingtalk-docs-skill
-description: 钉钉网页版文字文档（adoc）读写、文档标题重命名、安全更新与声明式内嵌白板、脑图、画布流程图和路线图。通过 dtdoc 纯 HTTP 读取或改名（doc rename），并执行 append/insert/replace/delete/overwrite 原子更新及离线白板 SVG 预检。适用于已知文档节点。
+description: 钉钉网页版文字文档（adoc）读写、文档标题重命名、安全更新与声明式内嵌白板、脑图、画布流程图和路线图。通过 dtdoc 纯 HTTP 读取或改名（doc rename），并执行 append/insert/replace/delete/overwrite/inline 原子更新及离线白板 SVG 预检。适用于已知文档节点。
 metadata:
   cli_version: ">=0.1.0"
   requires:
@@ -28,22 +28,24 @@ metadata:
 | 修改文档标题 | `dtdoc doc rename <url\|nodeId> --title <newTitle> [--expected-title <oldTitle>] [--dry-run] [--yes]` | 100% 纯 HTTP（`ADR-0006`），详见 `references/doc-rename.md` |
 | 离线校验与预览白板 | `dtdoc whiteboard preview [--content <text> \| --content-file <path>] [--svg-out <path>]` | 零网络校验白板 JSON，返回 `stageWidth`、`stageHeight` 与 `recommendedHeight` 并可输出 SVG |
 | 末尾追加内容 | `dtdoc doc update <url\|nodeId> --mode append <内容来源>` | 仅末尾新增；省略定位参数与 `--position` |
+| 段尾追加或替换段内原文 | `dtdoc doc update <url\|nodeId> --mode inline --block-id <id> [--match <原文>] --content <纯文本>` | 省略 `--match` 时追加默认样式文字。替换须唯一命中且继承统一样式。 |
 | 定点插入内容 | `dtdoc doc update <url\|nodeId> --mode insert (--block-id <id> \| --match <text>) --position <before\|after> <内容来源>` | `--position` 必填；用 `--block-id` 锚定保留块无需 `--force` |
 | 替换单块或连续区间 | `dtdoc doc update <url\|nodeId> --mode replace (--block-id <id> \| --match <text> \| --start-block-id <start> --end-block-id <end>) <内容来源>` | 三种定位选一；整块修改富文本或原生视觉块时使用 |
 | 删除块或清理空段落 | `dtdoc doc update <url\|nodeId> --mode delete (--block-id <id1,id2,...> \| --start-block-id <start> --end-block-id <end> \| --match <text>)` | 至少保留一个顶层块；拒绝内容参数并跳过 stdin |
 | 整篇覆写（高风险） | `dtdoc doc update <url\|nodeId> --mode overwrite <内容来源>` | 仅用于明确全文重写；含保留块须先确认并 `--force --yes` |
 
-`<内容来源>` 为 `--content <md>`、`--content-file <path>` 或标准输入（stdin）三选一；全部更新模式支持 `--revision <rev>`、`--dry-run`、`--yes`、`--force`。
+`<内容来源>` 为 `--content <text>`、`--content-file <path>` 或标准输入（stdin）三选一。块级写入使用 Markdown，行内更新使用非空单行纯文本。全部更新模式支持 `--revision <rev>`、`--dry-run` 和 `--yes`。
 
 ## 安全写入流程（正文 `doc update`）
 
 1. **会话确认（按需）**：首次操作或遇认证失败时运行 `dtdoc auth status` 核验 `data.authenticated === true`。
 2. **先读定锚**：运行 `dtdoc doc read <url|nodeId> --with-ids` 记录权威 `data.revision` 与目标 `blockId`（仅查全局结构可用 `--summary`）。
-3. **最小变更选路**：合表或连续重构用区间 `replace`，清理空段用一次批量 `delete`，禁止整篇 `overwrite` 清空重来。
+3. **最小变更选路**。在指定段落内补文字或更正唯一原文时用 `inline`。合表或连续重构用区间 `replace`，清理空段用一次批量 `delete`，禁止整篇 `overwrite` 清空重来。
 4. **`--dry-run` 预检与提交**：先带 `--revision <rev> --dry-run` 核对 `targetBlocks`、`addedBlocks`、`removedBlocks` 与 `riskSummary`：
+   - `inline` 核对 `data.inlineChange` 的块 ID 及前后正文，以 `data.baseRevision` 作为 `--revision` 提交。若返回定位、样式或锚点阻断，报告具体原因。修订冲突时先重新读取并预检。
    - 无歧义且 `affectsOpaqueBlocks: false` → 直接带 `--yes` 提交；
    - 命中保留块移除（`affectsOpaqueBlocks: true`）或范围存疑 → 展示影响摘要，获用户确认后再拉取最新 `revision` 并带 `--force --yes` 提交。
-5. **消费写后回读回执**：核验 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision`、`data.verification.snapshotCompacted`；若 `snapshotCompacted: false` 或需结构复查，补跑一次 `dtdoc doc read`。
+5. **核对写后回执**。行内更新按 `data.verificationStatus` 报告「已核验」或「已提交，待核验」。待核验、核验失败或提交结果不明确时只回读，详见 [回读核验](references/error-recovery.md#行内更新的回读核验)。块级更新核对 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 与 `data.verification.snapshotCompacted`，按需补跑 `dtdoc doc read`。
 
 ## 按需参考（分支上下文指针）
 

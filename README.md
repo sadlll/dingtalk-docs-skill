@@ -14,7 +14,7 @@
 - **日常读写零浏览器依赖**：
   - `dtdoc doc read`：100% 纯 HTTP 读取（`GET /i/nodes/<nodeId>` → `POST /api/document/data` → `GET /api/collab/v2/getDeltasWithVersion`），自动按版本升序折叠主文档 `body` 及同文档包插件 `part` 的未合并增量（`init_we_plugin` / `set_data`），计算权威**修订版本（Revision）**。
   - `dtdoc doc rename`：100% 纯 HTTP 修改单篇 `adoc` 的**文档标题（Document Title）**（`PUT /core/api/document/rename`，详见 [`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md) 与 [协议契约](docs/doc-rename-http-protocol.md)），兼容知识库与个人文档空间，提供 `--expected-title` 标题级乐观锁、同名零写幂等与写后纯 HTTP 回读核验，与正文 WebSocket 及修订版本解耦。
-  - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）和整篇覆写（`overwrite`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
+  - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）、整篇覆写（`overwrite`）及段内更新（`inline`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
 - **视觉与媒体块受控写入（`ADR-0005`）**：`dtdoc doc update` 支持本地 PNG 内联图片（`/tp`）、声明式内嵌白板（`/bb`）、内嵌脑图（`/nt`）、原生画布流程图（`/lct`）与内嵌路线图（`/lxt`）。写入后继续按**保留块（Opaque Block）**保护。
@@ -215,7 +215,7 @@ dtdoc doc rename "<nodeId>" --title "项目架构设计（终稿）"
 
 > 写后纯 HTTP 回读若发现服务端标题与预期不一致，将返回 `WRITE_VERIFICATION_FAILED`（退出码 `6`）；`doc rename` 仅修改文档节点元数据标题，不会自动修改正文 `# H1` 标题块。
 
-### 五种更新模式（`doc update`）
+### 更新模式（`doc update`）
 
 | 模式 | 定位参数 | 内容 | 保留块规则 |
 |---|---|---|---|
@@ -224,11 +224,31 @@ dtdoc doc rename "<nodeId>" --title "项目架构设计（终稿）"
 | `replace` | 单个 `--block-id`、唯一 `--match` 或 `--start-block-id` 与 `--end-block-id` | 必填 | 移除保留块须传 `--force` |
 | `delete` | 一个或多个 `--block-id`、唯一 `--match` 或 `--start-block-id` 与 `--end-block-id` | 拒绝内容参数，跳过标准输入 | 删除保留块须传 `--force`，且必须保留至少一个顶层块 |
 | `overwrite` | 省略定位 | 必填 | 文档含保留块时须传 `--force` |
+| `inline` | 单个 `--block-id`，替换时另传 `--match` | 非空单行纯文本 | 保留原块及改动范围外的内容，阻断触及链接、批注和脚注锚点的改动 |
 
-- 各模式共用 `--revision <rev>`、`--dry-run`、`--yes` 和 `--force`。只有 `insert` 接受 `--position`。
-- 定位方式互斥。`--match` 在可编辑块的纯文本中做子串匹配，须唯一命中。区间包含两端，起点必须在终点之前或与终点相同。`insert` 和单块 `replace` 的 `--block-id` 只接受一个非空、不含逗号的 ID。`delete` 支持逗号分隔、重复传入 `--block-id` 或将两种写法合用。遇到空 ID、重复 ID 或缺失目标时整体拒绝。
-- 写入内容时使用 `--content <md>`、`--content-file <path>` 或标准输入提供非空 Markdown，两个内容参数互斥。
+- 各模式共用 `--revision <rev>`、`--dry-run` 和 `--yes`。行内提交须使用预检返回的修订版本。`--position` 仅供 `insert` 使用。
+- 块级定位方式互斥。`--match` 在可编辑块的纯文本中做子串匹配，须唯一命中。区间包含两端，起点必须在终点之前或与终点相同。`insert` 和单块 `replace` 的 `--block-id` 只接受一个非空、不含逗号的 ID。`delete` 支持逗号分隔、重复传入 `--block-id` 或将两种写法合用。遇到空 ID、重复 ID 或缺失目标时整体拒绝。
+- 通过 `--content <text>`、`--content-file <path>` 或标准输入三选一提供内容。块级写入使用 Markdown，行内更新使用非空单行纯文本。
 - 用 `doc read --with-ids` 得到最新的 `revision` 和块 ID。使用相同的内容、定位参数与修订版本先带 `--dry-run` 预览，确认后改用 `--yes` 提交。以下示例中的修订版本和块 ID 均需换成实际读到的值。
+
+### 段内更新（`--mode inline`）
+
+```bash
+# 在指定段落末尾追加文字
+dtdoc doc update "<nodeId>" --mode inline --block-id "<blockId>" \
+  --content " 补充说明。" --dry-run
+
+# 预检唯一匹配的替换。正式提交使用预检返回的 baseRevision
+dtdoc doc update "<nodeId>" --mode inline --block-id "<blockId>" \
+  --match "12 月 12 日" --content "12 月 15 日" --dry-run
+
+dtdoc doc update "<nodeId>" --mode inline --block-id "<blockId>" \
+  --match "12 月 12 日" --content "12 月 15 日" --revision 12 --yes
+```
+
+追加采用段落默认样式，要求段尾存在原生文本 span。替换限于同一文本 span 中的统一样式，支持默认样式、加粗、斜体、删除线和单线下划线。命中零次、多处、跨不同样式或触及链接、批注、脚注锚点时，CLI 会指出原因并阻断提交。
+
+预检返回 `data.baseRevision` 及 `data.inlineChange`，包含块 ID、前后文字和可供回读核对的 `expectedRaw`。`--force` 对行内修订版本校验无效。提交后只有覆盖 `ackVersion` 的压缩快照核对通过才返回 `verificationStatus: "verified"`。如返回 `"pending"` 或提交结果不明确，用 `doc read --format json` 回读。核验方法见 [行内更新的回读核验](references/error-recovery.md#行内更新的回读核验)。
 
 ### 局部替换（`--mode replace`）
 
@@ -547,7 +567,7 @@ JSON 回读中可解析的流程图块带有 `opaqueSubtype: "flowchart"` 和 `f
 
 ## 内置安全护栏
 
-1. **修订版本校验（`--revision`）**：CLI 在规划前比对传入的修订版本与最新 HTTP 读取结果。`--force` 会跳过这一步，WebSocket 仍基于本次读取的 `contextVersion` 检测提交期间的并发冲突。使用 `--force` 前应重新读取并核对目标和修订版本。
+1. **修订版本校验（`--revision`）**：CLI 在规划前比对传入的修订版本与最新 HTTP 读取结果。块级更新的 `--force` 会跳过这一步，WebSocket 仍基于本次读取的 `contextVersion` 检测提交期间的并发冲突。使用 `--force` 前应重新读取并核对目标和修订版本。
 2. **保留块护栏**：`replace` 或 `delete` 会移除保留块时，实际提交默认返回 `OPAQUE_BLOCK_PROTECTED`。`overwrite` 保留原错误码 `UNSUPPORTED_OVERWRITE_RISK`。两类错误的 `details.affectedOpaqueBlocks` 均提供受影响的块 ID、类型及可用的子类型与摘要。确认移除后需带 `--force --yes`。
 3. **预览与确认（`--dry-run` / `--yes`）**。`--dry-run` 走纯 HTTP，零 STS/OSS 上传、零 WebSocket 建连、零写入。预览会校验修订版本、目标、本地 PNG、白板、脑图、画布流程图和路线图规格，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划。正式提交须带 `--yes`。
 4. **写后自动回读校验**。每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增、服务端快照压缩状态（`verification.snapshotCompacted`）以及新增块（含 PNG 媒体标识、白板节点与连线、脑图主题树、流程图泳道与分支、路线图阶段与日期）、移除块、插件内容和非目标块的完整性。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
