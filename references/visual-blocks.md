@@ -1,4 +1,4 @@
-# 富文本块与受控视觉块（`/tp`、`/bb`、`/nt`、`/lct`）参考指南
+# 富文本块与受控视觉块（`/tp`、`/bb`、`/nt`、`/lct`、`/lxt`）参考指南
 
 ## 一、四类双向无损富文本块（`ADR-0003`）
 
@@ -93,9 +93,13 @@
 - 泳道按声明顺序排列。泳道与节点的 ID 必须唯一，连线端点须引用已声明的节点。CLI 生成布局，并在 `addedBlocks[].flowchart` 预览泳道、节点归属和带标签的端点。
 - 用 `dtdoc doc read '<nodeId>' --format json --omit-raw` 核验 `opaqueSubtype: "flowchart"` 块的 `flowchart` 字段。网页原生编辑器可调整泳道、移动节点和修改分支。CLI 写入使用 `insert`、`append` 或整块 `replace`。
 
+### 5. 声明式内嵌路线图（`card`，`/lxt`）
+
+用 [路线图示例](../README.md#5-内嵌路线图lxt) 构造 Markdown 顶层的 `dingtalk-roadmap` 围栏，通过 `insert`、`append` 或 `replace` 提交。核对 `--dry-run` 的 `data.addedBlocks[].roadmap`，写后用 `doc read --format json --omit-raw` 核对 `data.blocks[].roadmap` 中的输入时区、阶段、事项和全局里程碑。网页端保存的日期在回读时按输入时区解释。
+
 ## 三、块级修订与保留块门禁
 
 - **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
-- **锚定与替换保留块（`/tp`、`/bb`、`/nt`、`/lct`）**
+- **锚定与替换保留块（`/tp`、`/bb`、`/nt`、`/lct`、`/lxt`）**
   - 以保留块作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**。
   - 对已有保留块执行 `replace` / `delete` 将触发 `OPAQUE_BLOCK_PROTECTED`，对含保留块的文档执行 `overwrite` 将触发 `UNSUPPORTED_OVERWRITE_RISK`；须向用户展示影响摘要并获明确确认后再带 `--force --yes` 提交。

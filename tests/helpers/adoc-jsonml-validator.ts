@@ -175,6 +175,12 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
       if (typeof attrs.metadata.type !== "string" || attrs.metadata.type.trim().length === 0) {
         violations.push(`${pathLabel}.card: missing attrs.metadata.type`);
       }
+      if (
+        attrs.metadata.type === "application/x-alidocs-plugin-roadmap" &&
+        typeof attrs.height === "number" && (attrs.height < 369 || attrs.height > 700)
+      ) {
+        violations.push(`${pathLabel}.card: expected roadmap height within 369..700`);
+      }
       if (attrs.metadata.type === "application/x-alidocs-plugin-mind" && attrs.height !== 402) {
         violations.push(`${pathLabel}.card: expected default mindmap height 402`);
       }
