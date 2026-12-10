@@ -285,7 +285,7 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 
 - **段尾追加。** 在最后一个文本 span 的末尾发出 `t: 2`，`txt` 为新增文字，`ms: []` 表示段落默认样式。样本的尾叶带斜体，压缩后新增文字成为同一 span 内的无标记叶，原尾叶继续保留斜体。
 - **段内替换。** 在同一个 `/s/delta` 提交内，先发出 `t: 7` 删除 `txt` 中的原文，再在同一 `p` 和 `o` 发出 `t: 2` 插入新文字。两项操作均带目标文字的 `ms`。加粗样本使用 `[{"t":"bold","d":{}}]`，压缩后替换文字保留加粗。网页编辑器发出的加粗插入也使用相同的 `t: 2` 和 `ms` 形态。
-- **复杂表格单元格替换。** 使用同一对操作，路径沿 `table → tr → tc → p → span[data-type="text"]`。样本命中可见第 1 行第 1 列的合并起点，保留了 `colSpan: 2`、`rowSpan: 2`、`bgcolor: "#FFF2CC"` 和后续行的 `vMerge: "continue"`。表格、行、单元格和段落的 UUID、其他单元格的正文与属性均一致。
+- **复杂表格单元格替换。** 使用同一对操作，路径沿 `table → tr → tc → p → span[data-type="text"]`。样本命中可见第 1 行第 1 列的合并起点，保留了 `colSpan: 2`、`rowSpan: 2`、`bgcolor: "#FFF2CC"` 和后续行的 `vMerge: "continue"`。表格、行、单元格和段落的 UUID、其他单元格的正文与属性均一致。 该样本的 `colsWidth` 含三列，网页编辑器的 `colgroup` 也渲染三列。压缩后的起点行和续占位行各有一个额外的尾部空 `tc`，浏览器中宽度为零。可见坐标按三列网格计算，额外空单元格在结构核验中保留。
 
 [脱敏协议样本](../tests/fixtures/adoc-inline-compaction.json) 收录了写前 JSONML、完整操作值、WebSocket `ack`、首次 HTTP 回读和压缩后的 JSONML。每次先从纯 HTTP 获得压缩的写前快照，写入后复读直至 `baseVersion === revision` 且 `appliedDeltaCount === 0`，再比对整棵正文树和其他文档部件。首次回读中的目标值可能来自本地增量折叠。
 
