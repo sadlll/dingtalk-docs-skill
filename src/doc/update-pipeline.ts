@@ -3,6 +3,7 @@ import {
   type ContentAdapterRegistry,
 } from "../adapters/registry.js";
 import type {
+  FlowchartGraph,
   NormalizedBlock,
   WhiteboardPreviewSummary,
 } from "../adapters/types.js";
@@ -64,6 +65,7 @@ export interface BlockPreview {
   markdown: string;
   image?: ImageBlockPreviewMeta;
   whiteboard?: WhiteboardPreviewSummary;
+  flowchart?: FlowchartGraph;
 }
 
 export interface UpdateRiskSummary {

@@ -25,6 +25,7 @@ import {
   wrapFencedCodeBlock,
   type OpaqueDetection,
 } from "./jsonml.js";
+import { readFlowchartCard } from "./flowchart.js";
 import { readMindmapCard } from "./mindmap.js";
 import { describeOpaqueBlock } from "./opaque-summary.js";
 import {
@@ -399,9 +400,11 @@ function buildOpaqueBlock(
   { parts, redactText }: BlockNormalizeContext,
 ): NormalizedBlock {
   const { type, reason } = detection;
-  const mindmap = raw[0] === "card" ? readMindmapCard(getElementAttrs(raw), parts) : undefined;
+  const attrs = raw[0] === "card" ? getElementAttrs(raw) : undefined;
+  const mindmap = attrs ? readMindmapCard(attrs, parts) : undefined;
+  const flowchart = attrs ? readFlowchartCard(attrs, parts) : undefined;
   const metadata = describeOpaqueBlock(
-    { raw, type, text, opaqueReason: reason, mindmap },
+    { raw, type, text, opaqueReason: reason, mindmap, flowchart },
     parts,
     (children) => extractPlainText(children, parts),
     redactText,
@@ -416,6 +419,7 @@ function buildOpaqueBlock(
     opaqueReason: reason,
     ...metadata,
     ...(mindmap ? { mindmap } : {}),
+    ...(flowchart ? { flowchart } : {}),
     markdown: formatOpaquePlaceholder(blockId, type, metadata),
     text,
     raw,

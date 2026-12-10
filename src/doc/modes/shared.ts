@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { FLOWCHART_PLUGIN_TYPE } from "../../adapters/adoc/flowchart.js";
 import { getElementAttrs } from "../../adapters/adoc/jsonml.js";
 import {
   applyUploadedImageResult,
@@ -161,6 +163,7 @@ export function parseNonEmptyAdocMarkdown(
 
   const addedBlocks = normalizedNew.blocks.map((blk, i) => {
     const preview = toBlockPreview(blk, options.startIndex + i);
+    if (blk.flowchart) preview.flowchart = blk.flowchart;
     const pendingImg = pendingImageByBlockId.get(blk.blockId);
     if (pendingImg) {
       preview.image = {
@@ -414,7 +417,8 @@ export function verifyPluginPartsInReadBack(
       );
       continue;
     }
-    if (actualPart.type !== expected.partType && (actualPart.type || expected.partType === MINDMAP_PLUGIN_TYPE)) {
+    const requiresPartType = expected.partType === MINDMAP_PLUGIN_TYPE || expected.partType === FLOWCHART_PLUGIN_TYPE;
+    if (actualPart.type !== expected.partType && (actualPart.type || requiresPartType)) {
       reasons.push(
         `回读插件 part（id=${expected.partId}）类型不匹配（预期 ${expected.partType}，实际 ${actualPart.type}）`,
       );
@@ -430,6 +434,12 @@ export function verifyPluginPartsInReadBack(
     }
     if (expected.partType === MINDMAP_PLUGIN_TYPE) {
       reasons.push(...verifyMindmapPluginPart(actualPart, expected));
+      continue;
+    }
+    if (expected.partType === FLOWCHART_PLUGIN_TYPE) {
+      if (!isDeepStrictEqual(actualPart.data.jsonData, expected.data.jsonData)) {
+        reasons.push(`回读插件 part（id=${expected.partId}）原生画布流程图与预期不匹配`);
+      }
       continue;
     }
     for (const [key, expectedVal] of Object.entries(expected.data)) {

@@ -1,6 +1,7 @@
 import { isPlainObject } from "../../utils/guards.js";
 import type { AlidocsPackagePart, JsonMlElement, NormalizedBlock } from "../types.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
+import { decodeHtmlEntities } from "./html-text.js";
 import { summarizeMindmap } from "./mindmap.js";
 import { extractWhiteboardSummaryLabels } from "./whiteboard.js";
 
@@ -19,30 +20,8 @@ function truncateSummary(text: string): string {
     : characters.slice(0, SUMMARY_LIMIT - 3).join("").trimEnd() + "...";
 }
 
-const HTML_ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  nbsp: " ",
-  quot: '"',
-};
-
-function decodeEntities(value: string): string {
-  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name: string) => {
-    if (name.startsWith("#")) {
-      const hex = name[1]?.toLowerCase() === "x";
-      const point = Number.parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
-      return point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
-        ? String.fromCodePoint(point)
-        : entity;
-    }
-    return Object.hasOwn(HTML_ENTITIES, name) ? HTML_ENTITIES[name]! : entity;
-  });
-}
-
 function plainNodeLabel(value: string): string {
-  return decodeEntities(decodeEntities(value).replace(/<\/?[a-z][^<>]*>/gi, " "));
+  return decodeHtmlEntities(decodeHtmlEntities(value).replace(/<\/?[a-z][^<>]*>/gi, " "));
 }
 
 function collectDiagramLabels(data: unknown): string[] {
@@ -125,7 +104,7 @@ function firstText(...values: unknown[]): string | undefined {
 }
 
 function urlLabel(input: string): string | undefined {
-  const value = decodeEntities(input).trim();
+  const value = decodeHtmlEntities(input).trim();
   if (/^(?:https?:)?\/\//i.test(value)) {
     try {
       const url = new URL(value.startsWith("//") ? `https:${value}` : value);
@@ -144,7 +123,7 @@ function urlLabel(input: string): string | undefined {
 function scrubSummaryUrls(text: string, media: boolean): string {
   return text.replace(/\S+/g, (word) => {
     // Keep entity-encoded quotes and whitespace inside the original URL token.
-    const token = decodeEntities(word);
+    const token = decodeHtmlEntities(word);
     const absoluteUrl = /(?:https?:)?\/\/[^\s<>"'?#]+(?:[?#][\s\S]*)?/gi;
     const withoutAbsoluteUrls = token.replace(absoluteUrl, (url) => urlLabel(url) ?? "");
     return withoutAbsoluteUrls
@@ -298,7 +277,7 @@ function summarizeOpaqueTable(
   return summarize(columns ? "columns" : "complex_table", dimensions + reasons.join("、") + preview);
 }
 
-type OpaqueBlockContent = Pick<NormalizedBlock, "raw" | "type" | "text" | "opaqueReason" | "mindmap">;
+type OpaqueBlockContent = Pick<NormalizedBlock, "raw" | "type" | "text" | "opaqueReason" | "mindmap" | "flowchart">;
 
 export function describeOpaqueBlock(
   block: OpaqueBlockContent,
@@ -326,7 +305,7 @@ function extractOpaqueMetadata(
   parts: Record<string, AlidocsPackagePart> | undefined,
   extractText: (children: unknown[]) => string,
 ): OpaqueMetadata {
-  const { raw, text, type, opaqueReason, mindmap } = block;
+  const { raw, text, type, opaqueReason, mindmap, flowchart } = block;
   if (opaqueReason === "comment_anchor") {
     return summarize("comment_anchored", text.trim() ? `含评论锚点 · ${text}` : "含评论锚点");
   }
@@ -334,6 +313,7 @@ function extractOpaqueMetadata(
     return summarize("footnote_anchored", text.trim() ? `含脚注引用 · ${text}` : "含脚注引用");
   }
   if (mindmap) return summarize("mindmap", summarizeMindmap(mindmap.root));
+  if (flowchart) return summarize("flowchart", flowchart.lanes.map(({ text }) => text).join(" · "));
   if (raw[0] === "table") {
     return summarizeOpaqueTable(raw, type === "columns", extractText);
   }

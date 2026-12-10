@@ -28,6 +28,7 @@ import {
   isBlockBoundaryLine,
   tryConsumeFencedCodeBlock,
 } from "./markdown-blocks.js";
+import { createFlowchartCardNode } from "./flowchart.js";
 import { createMindmapCardNode } from "./mindmap.js";
 import {
   buildSimpleTableBlock,
@@ -657,6 +658,10 @@ function convertMarkdownBlocks(
       const topLevel = !inCallout && listContentIndent === 0 && /^ {0,3}\S/.test(line);
       if (topLevel && syntax.toLowerCase() === "dingtalk-mindmap") {
         blocks.push(createMindmapCardNode(code, buildContext));
+        continue;
+      }
+      if (topLevel && syntax.toLowerCase() === "dingtalk-flowchart") {
+        blocks.push(createFlowchartCardNode(code, buildContext));
         continue;
       }
       if (!inCallout && isWhiteboardFenceLanguage(rawSyntax)) {

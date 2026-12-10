@@ -228,6 +228,34 @@
   - **关键实测陷阱**：子 XML 元素 `<mxGeometry>` 在 `mxCellMap[cellId]` 中的键名**必须是 `"-0-mxGeometry"`**（由插件反序列化器按 `"-"` 分隔索引与标签名还原，直接写 `"mxGeometry"` 会导致所有节点坐标坍缩重叠在 `(0,0)`）。
   - 节点（`vertex: "1"`）使用 `"-0-mxGeometry": { x, y, width, height, as: "geometry" }`；连线（`edge: "1"`, `source`, `target`, 可选 `value` 分支标签）使用 `"-0-mxGeometry": { relative: "1", as: "geometry" }`。
 
+**#39 泳道样本与压缩回读**
+
+- 泳道容器和子泳道的 `style` 均含 `swimlane`。容器的 `parent` 指向默认层，子泳道的 `parent` 指向容器，流程节点的 `parent` 指向所属子泳道。实测列从左到右为产品、开发、测试，子泳道几何坐标相对于容器。网页跨泳道移动节点后，回读中的节点 `parent` 指向目标泳道。
+- 跨泳道连线的 `parent` 指向共同泳道容器，`source` 和 `target` 指向节点。分支标签实测有两种存储方式。连线自身的 `value` 可存放标签，也可由 `parent` 指向连线的子 cell 存放标签。
+
+以下是脱敏后的 `mxCellMap` 字段节选，ID 使用可读名称代替。
+
+| cell | `parent` | `value` | `source` | `target` |
+| --- | --- | --- | --- | --- |
+| `pool` | `layer` | 流程图标题 | | |
+| `product` | `pool` | 产品 | | |
+| `development` | `pool` | 开发 | | |
+| `test` | `pool` | 测试验收 | | |
+| `decision` | `product` | 通过评审？ | | |
+| `develop` | `development` | 进入开发 | | |
+| `retest` | `test` | 补测 | | |
+| `end` | `test` | 结束 | | |
+| `yesEdge` | `pool` | 空 | `decision` | `develop` |
+| `yesLabel` | `yesEdge` | 是 | | |
+| `noEdge` | `pool` | 否 · 转补测 | `decision` | `retest` |
+
+使用钉钉网页生成的原生样本验证了纯 HTTP + 原生 WebSocket 定点插入。单次提交包含卡片插入和同包 `init_we_plugin` 两项操作。快照压缩后，卡片与插件 part 完整保留，原有 30 个文档块通过保留校验（`baseVersion === revision === 141`，`appliedDeltaCount === 0`）。重新加载网页后，原生编辑器可重命名和加宽泳道、跨泳道移动节点、改写分支标签及改接端点。再次保存并重新加载后，压缩快照（`baseVersion === revision === 150`，`appliedDeltaCount === 0`）保留了加宽至 240 的「测试验收」泳道、移入其中的「结束」节点，以及改接到「补测」的「否 · 转补测」分支。
+
+**正式 CLI 沙盒验收（#39）**
+
+- 使用 `dtdoc doc update --mode insert` 定点插入三泳道、六节点、五条连线。修订版本 150 的纯 HTTP 预览返回两项计划操作。提交后，快照压缩回读满足 `baseVersion === revision === 151` 且 `appliedDeltaCount === 0`。卡片、流程图插件 part、原有 31 个文档块和 10 个插件 part 均通过核对。
+- 网页硬刷新后，阅读态和原生编辑态均渲染三条泳道、六个节点和五条连线。在原生编辑器中将「测试」改名为「测试验收」并加宽（190 → 270），把「结束」从「开发」移入「测试验收」，将「否」改为「否 · 直接补测」，把该分支的目标从「测试验证」改接到「补测」。编辑器显示已保存。再次硬刷新后，网页与纯 HTTP 压缩回读一致（`baseVersion === revision === 156`，`appliedDeltaCount === 0`）。
+
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。

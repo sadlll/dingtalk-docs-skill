@@ -1,3 +1,4 @@
+import { FLOWCHART_PLUGIN_TYPE } from "../../adapters/adoc/flowchart.js";
 import { MINDMAP_PLUGIN_TYPE } from "../../adapters/adoc/mindmap.js";
 import { getElementChildren } from "../../adapters/adoc/normalize.js";
 import { CliError } from "../../cli/errors.js";
@@ -50,6 +51,10 @@ export const overwriteUpdateModeHandler: UpdateModeHandler = {
     );
     if (pluginParts.some(({ partType }) => partType === MINDMAP_PLUGIN_TYPE)) {
       throw new CliError("INVALID_ARGUMENT", "overwrite 模式不支持写入内嵌脑图，请使用 insert、append 或 replace。");
+    }
+
+    if (pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE)) {
+      throw new CliError("INVALID_ARGUMENT", "overwrite 模式不支持写入原生画布流程图，请使用 insert、append 或 replace。");
     }
 
     const existingBlocks = current.document.blocks;

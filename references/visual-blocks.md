@@ -1,4 +1,4 @@
-# 富文本块与受控视觉块（`/tp`、`/bb`、`/nt`）参考指南
+# 富文本块与受控视觉块（`/tp`、`/bb`、`/nt`、`/lct`）参考指南
 
 ## 一、四类双向无损富文本块（`ADR-0003`）
 
@@ -87,9 +87,15 @@
 - 一个顶层围栏承载一棵树。`schemaVersion` 为 `"1.0"`，每个主题须有非空白 `text`，可选 `children` 数组按声明顺序排列。叶子可省略 `children`。钉钉负责排版。
 - 用 `dtdoc doc read '<nodeId>' --format json --omit-raw` 核验 `data.blocks[]` 中 `opaqueSubtype: "mindmap"` 的块。在 `mindmap.root` 核对文字、父子关系和同级顺序。缺少 `mindmap` 字段时，仍以该块的 `blockId` 定位保留块。
 
+### 4. 声明式原生画布流程图（`card`，`/lct`）
+
+- 使用顶层 `dingtalk-flowchart` JSON 围栏，`schemaVersion` 为 `"1.0"`。字段包括 `lanes: [{ id, text }]`、`nodes: [{ id, laneId, type, text }]`、`edges: [{ source, target, label? }]`。节点类型为 `start`、`action`、`decision` 或 `end`。[三泳道示例](../README.md#4-原生画布流程图lct)
+- 泳道按声明顺序排列。泳道与节点的 ID 必须唯一，连线端点须引用已声明的节点。CLI 生成布局，并在 `addedBlocks[].flowchart` 预览泳道、节点归属和带标签的端点。
+- 用 `dtdoc doc read '<nodeId>' --format json --omit-raw` 核验 `opaqueSubtype: "flowchart"` 块的 `flowchart` 字段。网页原生编辑器可调整泳道、移动节点和修改分支。CLI 写入使用 `insert`、`append` 或整块 `replace`。
+
 ## 三、块级修订与保留块门禁
 
 - **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
-- **锚定与替换保留块（`/tp`、`/bb`、`/nt`）**
+- **锚定与替换保留块（`/tp`、`/bb`、`/nt`、`/lct`）**
   - 以保留块作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**。
   - 对已有保留块执行 `replace` / `delete` 将触发 `OPAQUE_BLOCK_PROTECTED`，对含保留块的文档执行 `overwrite` 将触发 `UNSUPPORTED_OVERWRITE_RISK`；须向用户展示影响摘要并获明确确认后再带 `--force --yes` 提交。

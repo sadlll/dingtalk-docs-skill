@@ -238,3 +238,16 @@ export function validateAdocBlocksSchema(
   }
   return violations;
 }
+
+export function validateCreatedFlowchartCard(block: JsonMlElement): string[] {
+  const violations = validateAdocBlocksSchema([block]);
+  const { cardType, metadata, height } = getAttrs(block);
+  if (block[0] !== "card" || cardType !== "hetu" || !isPlainObject(metadata) ||
+    metadata.type !== "application/x-alidocs-plugin-flowchart") {
+    violations.push("expected a native flowchart card");
+  }
+  if (height !== 402) {
+    violations.push("expected default flowchart height 402");
+  }
+  return violations;
+}
