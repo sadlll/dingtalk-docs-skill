@@ -64,7 +64,7 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
           after: readBack.document,
           targets: [],
           insertion: { startIndex: existingChildCount, nodes: newNodes },
-          preserveUnreferencedParts: hasFlowchart,
+          preserveParts: hasFlowchart ? "outsideTargets" : undefined,
         }),
       } : {}),
       extraData: {

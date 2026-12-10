@@ -3,6 +3,7 @@ import type { AlidocsPackagePart, JsonMlElement, NormalizedBlock } from "../type
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
 import { decodeHtmlEntities } from "./html-text.js";
 import { summarizeMindmap } from "./mindmap.js";
+import { readVisibleTableGrid } from "./table-grid.js";
 import { extractWhiteboardSummaryLabels } from "./whiteboard.js";
 
 interface OpaqueMetadata {
@@ -249,7 +250,7 @@ function summarizeOpaqueTable(
 ): OpaqueMetadata {
   const rows = taggedChildren(raw, "tr").map((row) => taggedChildren(row, "tc"));
   const cells = rows.flat();
-  const colCount = tableColumnCount(rows);
+  const colCount = readVisibleTableGrid(raw)?.columnCount ?? tableColumnCount(rows);
 
   const reasons: string[] = [];
   const cellAttrs = cells.map(getElementAttrs);

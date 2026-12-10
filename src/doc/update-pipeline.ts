@@ -119,6 +119,11 @@ export interface UpdatePlan {
   extraData?: Record<string, unknown>;
 }
 
+export interface TableCellCoordinate {
+  row: number;
+  column: number;
+}
+
 export interface UpdatePlanContext extends BlockLocatorOptions {
   nodeId: string;
   current: ReadDocumentNodeResult;
@@ -127,6 +132,7 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
   dryRun: boolean;
   force: boolean;
   position?: InsertPosition;
+  cell?: TableCellCoordinate;
   generateUuid?: () => string;
 }
 
@@ -200,6 +206,7 @@ export interface ExecuteDocumentUpdateOptions extends BlockLocatorOptions {
   yes: boolean;
   force: boolean;
   position?: InsertPosition;
+  cell?: TableCellCoordinate;
   httpClient: DingTalkHttpClient;
   adapterRegistry?: ContentAdapterRegistry;
   /** 可选：测试或调用方覆写模式处理器注册表；省略时通过命中的 ContentAdapter.planUpdate 调度 */
@@ -237,6 +244,7 @@ export async function executeDocumentUpdate(
     endBlockId,
     match,
     position,
+    cell,
     httpClient,
     adapterRegistry,
     modeRegistry,
@@ -252,6 +260,9 @@ export async function executeDocumentUpdate(
     modeRegistry.getOrThrow(mode);
   }
 
+  if (cell && mode !== "inline") {
+    throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 inline 模式的表格单元格替换。");
+  }
   if (mode === "inline" && !dryRun && yes && expectedRevision === undefined) {
     throw new CliError("INVALID_ARGUMENT", "inline 模式提交需要 --revision，请先预检并使用返回的 baseRevision。");
   }
@@ -304,6 +315,7 @@ export async function executeDocumentUpdate(
     endBlockId,
     match,
     position,
+    cell,
     generateUuid,
   };
 

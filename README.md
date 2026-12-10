@@ -224,7 +224,7 @@ dtdoc doc rename "<nodeId>" --title "项目架构设计（终稿）"
 | `replace` | 单个 `--block-id`、唯一 `--match` 或 `--start-block-id` 与 `--end-block-id` | 必填 | 移除保留块须传 `--force` |
 | `delete` | 一个或多个 `--block-id`、唯一 `--match` 或 `--start-block-id` 与 `--end-block-id` | 拒绝内容参数，跳过标准输入 | 删除保留块须传 `--force`，且必须保留至少一个顶层块 |
 | `overwrite` | 省略定位 | 必填 | 文档含保留块时须传 `--force` |
-| `inline` | 单个 `--block-id`，替换时另传 `--match` | 非空单行纯文本 | 保留原块及改动范围外的内容，阻断触及链接、批注和脚注锚点的改动 |
+| `inline` | 单个 `--block-id`；替换时传 `--match`，表格单元格另传 `--row` 与 `--column` | 非空单行纯文本 | 保留原块及改动范围外的内容，阻断触及链接、批注和脚注锚点的改动 |
 
 - 各模式共用 `--revision <rev>`、`--dry-run` 和 `--yes`。行内提交须使用预检返回的修订版本。`--position` 仅供 `insert` 使用。
 - 块级定位方式互斥。`--match` 在可编辑块的纯文本中做子串匹配，须唯一命中。区间包含两端，起点必须在终点之前或与终点相同。`insert` 和单块 `replace` 的 `--block-id` 只接受一个非空、不含逗号的 ID。`delete` 支持逗号分隔、重复传入 `--block-id` 或将两种写法合用。遇到空 ID、重复 ID 或缺失目标时整体拒绝。
@@ -244,11 +244,17 @@ dtdoc doc update "<nodeId>" --mode inline --block-id "<blockId>" \
 
 dtdoc doc update "<nodeId>" --mode inline --block-id "<blockId>" \
   --match "12 月 12 日" --content "12 月 15 日" --revision 12 --yes
+
+# 预检表格单元格替换，按可见行列定位，合并单元格用左上角
+dtdoc doc update "<nodeId>" --mode inline --block-id "<tableBlockId>" \
+  --row 2 --column 3 --match "12 月 12 日" --content "12 月 15 日" --dry-run
 ```
 
 追加采用段落默认样式，要求段尾存在原生文本 span。替换限于同一文本 span 中的统一样式，支持默认样式、加粗、斜体、删除线和单线下划线。命中零次、多处、跨不同样式或触及链接、批注、脚注锚点时，CLI 会指出原因并阻断提交。
 
-预检返回 `data.baseRevision` 及 `data.inlineChange`，包含块 ID、前后文字和可供回读核对的 `expectedRaw`。`--force` 对行内修订版本校验无效。提交后只有覆盖 `ackVersion` 的压缩快照核对通过才返回 `verificationStatus: "verified"`。如返回 `"pending"` 或提交结果不明确，用 `doc read --format json` 回读。核验方法见 [行内更新的回读核验](references/error-recovery.md#行内更新的回读核验)。
+表格单元格的 `--row` 和 `--column` 从 1 开始。原文须在指定单元格内唯一命中。段内替换保留表格标识、合并范围、底色、其他单元格和改动范围外的行内对象。表格整体的块级操作仍受保留块门禁约束。[表格定位示例](references/visual-blocks.md#三表格单元格内替换)
+
+预检返回 `data.baseRevision` 及 `data.inlineChange`，包含块 ID、前后文字和可供回读核对的 `expectedRaw`。表格单元格替换还返回命中的行列。`--force` 对段内更新的修订版本校验无效。提交后只有覆盖 `ackVersion` 的压缩快照核对通过才返回 `verificationStatus: "verified"`。如返回 `"pending"` 或提交结果不明确，用 `doc read --format json` 回读。核验方法见 [行内更新的回读核验](references/error-recovery.md#行内更新的回读核验)。
 
 ### 局部替换（`--mode replace`）
 
