@@ -69,7 +69,7 @@ export function verifyTargetedBodyReadBack({ before, after, targets, insertion }
     const { startIndex, nodes } = insertion;
     const inserted = remainingReadBack.splice(startIndex, nodes.length);
     if (!isDeepStrictEqual(inserted, nodes)) {
-      reasons.push(`替换后的新块在索引 ${startIndex} 处的原始 JSONML 或顺序不匹配`);
+      reasons.push(`写入的新块在索引 ${startIndex} 处的原始 JSONML 或顺序不匹配`);
     }
   }
   if (remainingReadBack.length !== remainingChildren.length) {

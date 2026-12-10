@@ -175,6 +175,9 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
       if (typeof attrs.metadata.type !== "string" || attrs.metadata.type.trim().length === 0) {
         violations.push(`${pathLabel}.card: missing attrs.metadata.type`);
       }
+      if (attrs.metadata.type === "application/x-alidocs-plugin-mind" && attrs.height !== 402) {
+        violations.push(`${pathLabel}.card: expected default mindmap height 402`);
+      }
     }
     if (!hasValidTextLeafChild(node)) {
       violations.push(

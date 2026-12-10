@@ -44,6 +44,16 @@ export interface WhiteboardPreviewSummary {
   stages?: string[];
 }
 
+export interface MindmapTopic {
+  text: string;
+  children?: MindmapTopic[];
+}
+
+export interface MindmapTree {
+  schemaVersion: "1.0";
+  root: MindmapTopic;
+}
+
 export interface PluginPartPreview {
   whiteboard?: WhiteboardPreviewSummary;
 }
@@ -83,6 +93,8 @@ export interface NormalizedBlock {
   opaqueSubtype?: string;
   /** 保留块的只读纯文本摘要 */
   opaqueSummary?: string;
+  /** 可解码的单树内嵌脑图，仅通过 CLI 的 JSON 块读取输出。 */
+  mindmap?: MindmapTree;
   /** 该块渲染后的 Markdown 文本（保留块为占位注释） */
   markdown: string;
   /** 该块提取出的纯文本内容 */

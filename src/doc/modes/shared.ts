@@ -5,6 +5,7 @@ import {
   type PendingLocalImage,
 } from "../../adapters/adoc/local-image.js";
 import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
+import { MINDMAP_PLUGIN_TYPE, verifyMindmapPluginPart } from "../../adapters/adoc/mindmap.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
 import {
   WHITEBOARD_PLUGIN_TYPE,
@@ -413,7 +414,7 @@ export function verifyPluginPartsInReadBack(
       );
       continue;
     }
-    if (actualPart.type && actualPart.type !== expected.partType) {
+    if (actualPart.type !== expected.partType && (actualPart.type || expected.partType === MINDMAP_PLUGIN_TYPE)) {
       reasons.push(
         `回读插件 part（id=${expected.partId}）类型不匹配（预期 ${expected.partType}，实际 ${actualPart.type}）`,
       );
@@ -425,6 +426,10 @@ export function verifyPluginPartsInReadBack(
     }
     if (expected.partType === WHITEBOARD_PLUGIN_TYPE) {
       reasons.push(...verifyWhiteboardPluginPart(actualPart, expected));
+      continue;
+    }
+    if (expected.partType === MINDMAP_PLUGIN_TYPE) {
+      reasons.push(...verifyMindmapPluginPart(actualPart, expected));
       continue;
     }
     for (const [key, expectedVal] of Object.entries(expected.data)) {

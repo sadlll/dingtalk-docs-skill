@@ -17,7 +17,7 @@
   - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）和整篇覆写（`overwrite`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
-- **两类视觉/媒体块受控写入（`ADR-0005`）**：在统一 `dtdoc doc update` 安全管线下支持**本地 PNG 内联图片（`/tp`）**（纯 HTTP 两步 STS + Aliyun OSS V1 上传）与**声明式内嵌白板（`/bb`）**（`swimlane` 泳道图与 `flow` 流程图自动布局、磁吸箭头及只读摘要提取）；写入后仍按**保留块（Opaque Block）**受防误删保护。
+- **视觉与媒体块受控写入（`ADR-0005`）**：`dtdoc doc update` 支持本地 PNG 内联图片（`/tp`）、声明式内嵌白板（`/bb`）和原生可编辑的内嵌脑图（`/nt`）。写入后继续按**保留块（Opaque Block）**保护。
 - **明确的产品边界（`ADR-0002` / `ADR-0006`）**：
   - 仅支持通过已知 URL（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）或 `nodeId` 操作单篇**已有**文字文档（`adoc`），包括正文读取（`doc read`）、修改**文档标题（Document Title）**（`doc rename`）与块级正文更新（`doc update`）。
   - 不支持单条命令同时修改标题与正文、自动同步正文 `# H1` 标题块、知识库空间枚举、目录树浏览/新建/复制/移动/删除、协作者权限与分享管理，也不包含电子表格（`axls`）、多维表（`able`）、脑图（`amind`）、白板（`adraw`）等非 `adoc` 内容类型（已通过**内容适配器（Content Adapter）**预留后续扩展边界）。
@@ -363,9 +363,9 @@ dtdoc doc update "<nodeId>" \
 
 ---
 
-## 受控写入视觉与媒体块：本地 PNG（`/tp`）与内嵌白板（`/bb`）（`ADR-0005`）
+## 受控写入视觉与媒体块（`ADR-0005`）
 
-遵循 [`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)，`dtdoc` 通过统一的 `dtdoc doc update`（`insert` / `append` / `replace`，可与标题、段落及上述四类无损富文本块在同一次更新中原子混合提交）支持以下两类高频视觉块。由于图片与可协作拖拽编辑的白板均无法与标准 Markdown 100% 双向无损往返，它们在写入后**继续归类为受保护的保留块（Opaque Block）**：
+`dtdoc doc update` 的 `insert`、`append` 和 `replace` 可以在同一次更新中原子提交普通 Markdown 块和以下视觉与媒体块。这些视觉与媒体块在写入后继续归类为**受保护的保留块（Opaque Block）**。[ADR-0005](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)
 
 - 以它们作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**；
 - 后续 `replace` / `delete` 命中它们会返回 `OPAQUE_BLOCK_PROTECTED`（退出码 `4`），`overwrite` 命中含它们的文档会返回 `UNSUPPORTED_OVERWRITE_RISK`（退出码 `4`），须展示受影响保留块并经用户确认后传 `--force --yes` 才放行。
@@ -443,7 +443,39 @@ EOF
 - **只读摘要与写后回读校验**：
   - `dtdoc doc read --with-ids` / `--format json` 会将 `application/x-alidocs-plugin-draw` 卡片规范化为 `opaqueSubtype: "whiteboard"`，并自动从画布图元提取标题与节点文案生成可读 `opaqueSummary`（截断至约 100 字符）。
   - 正式 `--yes` 提交后自动执行写后纯 HTTP 回读校验（含等待服务端快照压缩 `snapshotCompacted`），核验卡片位置、插件 `part` 类型、区域框与标题的位置、预期节点文本、连接线锚点及 `ArrowMarker` 箭头。
-- **能力边界**：高亮块内不可嵌套白板；不支持画布内节点级局部增量编辑子命令（修订请先读回并经确认后整块 `replace` 或 `delete`）；内嵌脑图（`/nt`）、路线图（`/lxt`）与 Draw.io 画布型流程图（`/lct`）暂不在本期写入范围内。
+- 将白板放在 Markdown 顶层。可在钉钉网页内编辑图元，也可用 `doc update` 经确认后替换整个白板块。
+
+### 3. 内嵌脑图（`/nt`）
+
+把下面的 Markdown 保存为 `mindmap.md`。每个顶层 `dingtalk-mindmap` 围栏生成一张脑图，钉钉按 `children` 顺序自动排版。`schemaVersion` 为 `"1.0"`，每个主题的 `text` 必须包含非空白字符。省略 `children` 或传空数组都表示叶子，同名主题可以重复。
+
+````markdown
+```dingtalk-mindmap
+{
+  "schemaVersion": "1.0",
+  "root": {
+    "text": "发布计划",
+    "children": [
+      { "text": "准备", "children": [{ "text": "核对清单" }] },
+      { "text": "发布" }
+    ]
+  }
+}
+```
+````
+
+先用 `--with-ids` 获取锚点的 `blockId` 和最新 `revision`，核对预览的 `addedBlocks` 后将 `--dry-run` 改为 `--yes` 提交。
+
+```bash
+dtdoc doc read '<nodeId>' --with-ids
+dtdoc doc update '<nodeId>' --mode insert --block-id '<blockId>' --position after \
+  --revision '<revision>' --content-file ./mindmap.md --dry-run
+dtdoc doc read '<nodeId>' --format json --omit-raw
+```
+
+JSON 读取的 `data.blocks[]` 中，脑图块的 `opaqueSubtype` 为 `"mindmap"`，`mindmap` 返回与输入同形的有序主题树。Markdown 占位符、`--with-ids` 和 `--summary` 提供短摘要。插件数据缺失或无法解析时，仍可用块 ID 定位该保留块。
+
+写后纯 HTTP 回读核对主题文字、父子关系和同级顺序。可以在钉钉网页中编辑单个主题，或经确认后使用 `--mode replace --force --yes` 替换整张脑图。
 
 ---
 
@@ -451,8 +483,8 @@ EOF
 
 1. **修订版本校验（`--revision`）**：CLI 在规划前比对传入的修订版本与最新 HTTP 读取结果。`--force` 会跳过这一步，WebSocket 仍基于本次读取的 `contextVersion` 检测提交期间的并发冲突。使用 `--force` 前应重新读取并核对目标和修订版本。
 2. **保留块护栏**：`replace` 或 `delete` 会移除保留块时，实际提交默认返回 `OPAQUE_BLOCK_PROTECTED`。`overwrite` 保留原错误码 `UNSUPPORTED_OVERWRITE_RISK`。两类错误的 `details.affectedOpaqueBlocks` 均提供受影响的块 ID、类型及可用的子类型与摘要。确认移除后需带 `--force --yes`。
-3. **预览与确认（`--dry-run` / `--yes`）**：`--dry-run` 走纯 HTTP，零 STS/OSS 上传、零 WebSocket 建连、零写入。它会执行修订版本、本地 PNG 与白板规格及目标校验，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划，即使该计划须用 `--force` 才能提交。正式提交通过写前检查后仍须带 `--yes`。
-4. **写后自动回读校验**：每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增、服务端快照压缩状态（`verification.snapshotCompacted`）以及新增块（含 PNG `src`/`resourceId` 与白板插件 `part` 节点/连线）、移除块、插件内容和非目标块的完整性。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
+3. **预览与确认（`--dry-run` / `--yes`）**。`--dry-run` 走纯 HTTP，零 STS/OSS 上传、零 WebSocket 建连、零写入。预览会校验修订版本、目标、本地 PNG、白板和脑图规格，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划。正式提交须带 `--yes`。
+4. **写后自动回读校验**。每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增、服务端快照压缩状态（`verification.snapshotCompacted`）以及新增块（含 PNG 媒体标识、白板节点与连线、脑图主题树）、移除块、插件内容和非目标块的完整性。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
 5. **全局凭据脱敏**：`stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor`，保护 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken`、STS 临时凭据与 WS `token` 等凭据。
 
 ### 错误码与退出码
@@ -551,4 +583,4 @@ npm run smoke:live:write -- --allow-write
 - **Cursor**：
   - 将仓库目录链接或复制到 `~/.cursor/skills/dingtalk-docs-skill`（或当前工作区的 `.cursor/skills/dingtalk-docs-skill`），确保目录内包含 `SKILL.md`。
 
-挂载完成后，直接向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图，Agent 将自动遵循 `SKILL.md` 中的安全读写、四类无损富文本块、受控写入视觉块（本地 PNG `/tp` 与声明式内嵌白板 `/bb`）及防魔改契约调用 `dtdoc`。
+挂载完成后，向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图。Agent 按 `SKILL.md` 调用 `dtdoc` 读写普通 Markdown、富文本、本地 PNG、内嵌白板和内嵌脑图。

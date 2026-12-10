@@ -1,4 +1,4 @@
-# 富文本块与受控视觉块（`/tp`、`/bb`）参考指南
+# 富文本块与受控视觉块（`/tp`、`/bb`、`/nt`）参考指南
 
 ## 一、四类双向无损富文本块（`ADR-0003`）
 
@@ -11,7 +11,7 @@
 | 简单高亮块（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | 支持多段落、列表、行内格式与公式，按语义映射底色；普通 `> ...` 为标准引用；嵌套图片/复杂表格等保留元素时整块降级为保留块 |
 | 数学公式 | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$` | 自动跳过普通货币与孤立 `$`（`$100`、`\$`）；可用于段落、简单表格单元格与简单高亮块 |
 
-## 二、两类受控写入视觉块（`ADR-0005`）
+## 二、受控写入视觉块（`ADR-0005`）
 
 经统一 `dtdoc doc update`（`insert` / `append` / `replace`）写入；因不可与纯 Markdown 100% 双向无损往返，落盘后仍归为**受保护的保留块**：
 
@@ -74,9 +74,22 @@
 }
 ```
 
+### 3. 声明式内嵌脑图（`card`，`/nt`）
+
+把示例保存为 `mindmap.md`，按主技能的安全写入流程预检和提交。
+
+````markdown
+```dingtalk-mindmap
+{"schemaVersion":"1.0","root":{"text":"发布计划","children":[{"text":"准备","children":[{"text":"核对清单"}]},{"text":"发布"}]}}
+```
+````
+
+- 一个顶层围栏承载一棵树。`schemaVersion` 为 `"1.0"`，每个主题须有非空白 `text`，可选 `children` 数组按声明顺序排列。叶子可省略 `children`。钉钉负责排版。
+- 用 `dtdoc doc read '<nodeId>' --format json --omit-raw` 核验 `data.blocks[]` 中 `opaqueSubtype: "mindmap"` 的块。在 `mindmap.root` 核对文字、父子关系和同级顺序。缺少 `mindmap` 字段时，仍以该块的 `blockId` 定位保留块。
+
 ## 三、块级修订与保留块门禁
 
 - **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
-- **锚定与替换保留块（`/tp`、`/bb`）**：
+- **锚定与替换保留块（`/tp`、`/bb`、`/nt`）**
   - 以保留块作为 `--mode insert --block-id <id> --position before|after` 锚点时**无需 `--force`**。
   - 对已有保留块执行 `replace` / `delete` 将触发 `OPAQUE_BLOCK_PROTECTED`，对含保留块的文档执行 `overwrite` 将触发 `UNSUPPORTED_OVERWRITE_RISK`；须向用户展示影响摘要并获明确确认后再带 `--force --yes` 提交。

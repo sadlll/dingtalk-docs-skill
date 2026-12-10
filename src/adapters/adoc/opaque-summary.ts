@@ -1,6 +1,7 @@
 import { isPlainObject } from "../../utils/guards.js";
 import type { AlidocsPackagePart, JsonMlElement, NormalizedBlock } from "../types.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
+import { summarizeMindmap } from "./mindmap.js";
 import { extractWhiteboardSummaryLabels } from "./whiteboard.js";
 
 interface OpaqueMetadata {
@@ -88,6 +89,7 @@ const CARD_SUBTYPES: Readonly<Record<string, string>> = {
   whiteboard: "whiteboard",
   board: "whiteboard",
   draw: "whiteboard",
+  mind: "mindmap",
   mindmap: "mindmap",
   roadmap: "roadmap",
   embeddedsheet: "embedded_sheet",
@@ -296,7 +298,7 @@ function summarizeOpaqueTable(
   return summarize(columns ? "columns" : "complex_table", dimensions + reasons.join("、") + preview);
 }
 
-type OpaqueBlockContent = Pick<NormalizedBlock, "raw" | "type" | "text" | "opaqueReason">;
+type OpaqueBlockContent = Pick<NormalizedBlock, "raw" | "type" | "text" | "opaqueReason" | "mindmap">;
 
 export function describeOpaqueBlock(
   block: OpaqueBlockContent,
@@ -324,13 +326,14 @@ function extractOpaqueMetadata(
   parts: Record<string, AlidocsPackagePart> | undefined,
   extractText: (children: unknown[]) => string,
 ): OpaqueMetadata {
-  const { raw, text, type, opaqueReason } = block;
+  const { raw, text, type, opaqueReason, mindmap } = block;
   if (opaqueReason === "comment_anchor") {
     return summarize("comment_anchored", text.trim() ? `含评论锚点 · ${text}` : "含评论锚点");
   }
   if (opaqueReason === "footnote_ref") {
     return summarize("footnote_anchored", text.trim() ? `含脚注引用 · ${text}` : "含脚注引用");
   }
+  if (mindmap) return summarize("mindmap", summarizeMindmap(mindmap.root));
   if (raw[0] === "table") {
     return summarizeOpaqueTable(raw, type === "columns", extractText);
   }

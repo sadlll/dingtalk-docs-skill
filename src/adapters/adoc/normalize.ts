@@ -25,6 +25,7 @@ import {
   wrapFencedCodeBlock,
   type OpaqueDetection,
 } from "./jsonml.js";
+import { readMindmapCard } from "./mindmap.js";
 import { describeOpaqueBlock } from "./opaque-summary.js";
 import {
   FORMULA_PLUGIN_TYPE,
@@ -398,8 +399,9 @@ function buildOpaqueBlock(
   { parts, redactText }: BlockNormalizeContext,
 ): NormalizedBlock {
   const { type, reason } = detection;
+  const mindmap = raw[0] === "card" ? readMindmapCard(getElementAttrs(raw), parts) : undefined;
   const metadata = describeOpaqueBlock(
-    { raw, type, text, opaqueReason: reason },
+    { raw, type, text, opaqueReason: reason, mindmap },
     parts,
     (children) => extractPlainText(children, parts),
     redactText,
@@ -413,6 +415,7 @@ function buildOpaqueBlock(
     opaque: true,
     opaqueReason: reason,
     ...metadata,
+    ...(mindmap ? { mindmap } : {}),
     markdown: formatOpaquePlaceholder(blockId, type, metadata),
     text,
     raw,
