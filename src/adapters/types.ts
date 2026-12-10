@@ -54,6 +54,33 @@ export interface MindmapTree {
   root: MindmapTopic;
 }
 
+export type FlowchartNodeType = "start" | "action" | "decision" | "end";
+
+export interface FlowchartLane {
+  id: string;
+  text: string;
+}
+
+export interface FlowchartNode {
+  id: string;
+  laneId: string;
+  type: FlowchartNodeType;
+  text: string;
+}
+
+export interface FlowchartEdge {
+  source: string;
+  target: string;
+  label?: string;
+}
+
+export interface FlowchartGraph {
+  schemaVersion: "1.0";
+  lanes: FlowchartLane[];
+  nodes: FlowchartNode[];
+  edges: FlowchartEdge[];
+}
+
 export interface PluginPartPreview {
   whiteboard?: WhiteboardPreviewSummary;
 }
@@ -95,6 +122,8 @@ export interface NormalizedBlock {
   opaqueSummary?: string;
   /** 可解码的单树内嵌脑图，仅通过 CLI 的 JSON 块读取输出。 */
   mindmap?: MindmapTree;
+  /** 原生画布流程图的泳道、节点和连线。 */
+  flowchart?: FlowchartGraph;
   /** 该块渲染后的 Markdown 文本（保留块为占位注释） */
   markdown: string;
   /** 该块提取出的纯文本内容 */

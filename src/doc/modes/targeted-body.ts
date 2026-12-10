@@ -39,21 +39,37 @@ function verifyPreservedPluginParts(
   preservedBlocks: readonly NormalizedBlock[],
   before: NormalizedDocument,
   after: NormalizedDocument,
+  targets: readonly NormalizedBlock[],
+  preserveUnreferencedParts: boolean,
 ): string[] {
   const partIds = new Set<string>();
   for (const block of preservedBlocks) {
     collectReferencedPartIds(block.raw, partIds);
   }
+  if (preserveUnreferencedParts) {
+    const targetPartIds = new Set<string>();
+    for (const target of targets) {
+      collectReferencedPartIds(target.raw, targetPartIds);
+    }
+    for (const id of Object.keys(before.parts ?? {})) {
+      if (!targetPartIds.has(id)) partIds.add(id);
+    }
+  }
   return [...partIds].filter((id) =>
     id !== before.mainPartId && !isDeepStrictEqual(before.parts?.[id], after.parts?.[id]),
-  ).map((id) => `非目标文档块引用的插件 part（id=${id}）发生变更`);
+  ).map((id) => preserveUnreferencedParts
+    ? `既有插件 part（id=${id}）发生变更`
+    : `非目标文档块引用的插件 part（id=${id}）发生变更`);
 }
 
-export function verifyTargetedBodyReadBack({ before, after, targets, insertion }: {
+export function verifyTargetedBodyReadBack({
+  before, after, targets, insertion, preserveUnreferencedParts = false,
+}: {
   before: NormalizedDocument;
   after: NormalizedDocument;
   targets: readonly NormalizedBlock[];
   insertion?: { startIndex: number; nodes: readonly JsonMlElement[] };
+  preserveUnreferencedParts?: boolean;
 }): ExtraReadBackCheckResult {
   const targetIndices = new Set(targets.map((block) => block.index));
   const preservedBlocks = before.blocks.filter((block) => !targetIndices.has(block.index));
@@ -97,7 +113,7 @@ export function verifyTargetedBodyReadBack({ before, after, targets, insertion }
       reasons.push(`旧目标块 uuid=${uuid} 仍存在于回读文档中`);
     }
   }
-  reasons.push(...verifyPreservedPluginParts(preservedBlocks, before, after));
+  reasons.push(...verifyPreservedPluginParts(preservedBlocks, before, after, targets, preserveUnreferencedParts));
 
   return {
     reasons,

@@ -17,7 +17,7 @@
   - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）和整篇覆写（`overwrite`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
-- **视觉与媒体块受控写入（`ADR-0005`）**：`dtdoc doc update` 支持本地 PNG 内联图片（`/tp`）、声明式内嵌白板（`/bb`）和原生可编辑的内嵌脑图（`/nt`）。写入后继续按**保留块（Opaque Block）**保护。
+- **视觉与媒体块受控写入（`ADR-0005`）**：`dtdoc doc update` 支持本地 PNG 内联图片（`/tp`）、声明式内嵌白板（`/bb`）、内嵌脑图（`/nt`）与原生画布流程图（`/lct`）。写入后继续按**保留块（Opaque Block）**保护。
 - **明确的产品边界（`ADR-0002` / `ADR-0006`）**：
   - 仅支持通过已知 URL（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）或 `nodeId` 操作单篇**已有**文字文档（`adoc`），包括正文读取（`doc read`）、修改**文档标题（Document Title）**（`doc rename`）与块级正文更新（`doc update`）。
   - 不支持单条命令同时修改标题与正文、自动同步正文 `# H1` 标题块、知识库空间枚举、目录树浏览/新建/复制/移动/删除、协作者权限与分享管理，也不包含电子表格（`axls`）、多维表（`able`）、脑图（`amind`）、白板（`adraw`）等非 `adoc` 内容类型（已通过**内容适配器（Content Adapter）**预留后续扩展边界）。
@@ -477,14 +477,56 @@ JSON 读取的 `data.blocks[]` 中，脑图块的 `opaqueSubtype` 为 `"mindmap"
 
 写后纯 HTTP 回读核对主题文字、父子关系和同级顺序。可以在钉钉网页中编辑单个主题，或经确认后使用 `--mode replace --force --yes` 替换整张脑图。
 
+### 4. 原生画布流程图（`/lct`）
+
+把下面的 Markdown 保存为 `flowchart.md`。每个顶层 `dingtalk-flowchart` 围栏生成一张流程图。泳道按声明顺序从左到右排列，节点与连线由 CLI 自动布局。
+
+````markdown
+```dingtalk-flowchart
+{
+  "schemaVersion": "1.0",
+  "lanes": [
+    { "id": "product", "text": "产品" },
+    { "id": "development", "text": "开发" },
+    { "id": "test", "text": "测试" }
+  ],
+  "nodes": [
+    { "id": "start", "laneId": "test", "type": "start", "text": "提交验收" },
+    { "id": "review", "laneId": "test", "type": "decision", "text": "验收通过？" },
+    { "id": "fix", "laneId": "development", "type": "action", "text": "修复问题" },
+    { "id": "end", "laneId": "product", "type": "end", "text": "确认发布" }
+  ],
+  "edges": [
+    { "source": "start", "target": "review" },
+    { "source": "review", "target": "end", "label": "是" },
+    { "source": "review", "target": "fix", "label": "否" },
+    { "source": "fix", "target": "review" }
+  ]
+}
+```
+````
+
+`lanes` 和 `nodes` 至少各有一项，泳道与节点的 `id` 必须唯一，`text` 为非空白纯文本。节点类型为 `start`、`action`、`decision` 或 `end`。每个节点的 `laneId` 引用泳道，连线的 `source` 和 `target` 引用节点，`label` 可省略。
+
+先读取锚点和修订版本。检查 `addedBlocks[].flowchart` 中的泳道、节点归属及分支，再把 `--dry-run` 改为 `--yes` 提交。
+
+```bash
+dtdoc doc read '<nodeId>' --with-ids
+dtdoc doc update '<nodeId>' --mode insert --block-id '<blockId>' --position after \
+  --revision '<revision>' --content-file ./flowchart.md --dry-run
+dtdoc doc read '<nodeId>' --format json --omit-raw
+```
+
+JSON 回读中可解析的流程图块带有 `opaqueSubtype: "flowchart"` 和 `flowchart` 字段。以同一次回读的 ID 核对连线端点和泳道归属。网页编辑器保存时可能重新分配 ID。可在网页编辑器中调整泳道、移动节点和修改分支。CLI 支持 `append`、`insert` 与整块 `replace`，替换已有流程图须先确认保留块风险，再使用 `--force --yes`。
+
 ---
 
 ## 内置安全护栏
 
 1. **修订版本校验（`--revision`）**：CLI 在规划前比对传入的修订版本与最新 HTTP 读取结果。`--force` 会跳过这一步，WebSocket 仍基于本次读取的 `contextVersion` 检测提交期间的并发冲突。使用 `--force` 前应重新读取并核对目标和修订版本。
 2. **保留块护栏**：`replace` 或 `delete` 会移除保留块时，实际提交默认返回 `OPAQUE_BLOCK_PROTECTED`。`overwrite` 保留原错误码 `UNSUPPORTED_OVERWRITE_RISK`。两类错误的 `details.affectedOpaqueBlocks` 均提供受影响的块 ID、类型及可用的子类型与摘要。确认移除后需带 `--force --yes`。
-3. **预览与确认（`--dry-run` / `--yes`）**。`--dry-run` 走纯 HTTP，零 STS/OSS 上传、零 WebSocket 建连、零写入。预览会校验修订版本、目标、本地 PNG、白板和脑图规格，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划。正式提交须带 `--yes`。
-4. **写后自动回读校验**。每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增、服务端快照压缩状态（`verification.snapshotCompacted`）以及新增块（含 PNG 媒体标识、白板节点与连线、脑图主题树）、移除块、插件内容和非目标块的完整性。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
+3. **预览与确认（`--dry-run` / `--yes`）**。`--dry-run` 走纯 HTTP，零 STS/OSS 上传、零 WebSocket 建连、零写入。预览会校验修订版本、目标、本地 PNG、白板、脑图和画布流程图规格，并返回 `targetBlocks`、`addedBlocks`、适用时的 `removedBlocks` / `removedBlockCount` 与风险计划。正式提交须带 `--yes`。
+4. **写后自动回读校验**。每次 WebSocket 提交收到 `ack` 后，通过 HTTP 核对修订版本递增、服务端快照压缩状态（`verification.snapshotCompacted`）以及新增块（含 PNG 媒体标识、白板节点与连线、脑图主题树、流程图泳道与分支）、移除块、插件内容和非目标块的完整性。成功返回 `data.applied: true`、`data.verified: true` 和 `data.newRevision`。
 5. **全局凭据脱敏**：`stdout`、`stderr`、错误详情与堆栈均经过 `SecretRedactor`，保护 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken`、STS 临时凭据与 WS `token` 等凭据。
 
 ### 错误码与退出码
@@ -583,4 +625,4 @@ npm run smoke:live:write -- --allow-write
 - **Cursor**：
   - 将仓库目录链接或复制到 `~/.cursor/skills/dingtalk-docs-skill`（或当前工作区的 `.cursor/skills/dingtalk-docs-skill`），确保目录内包含 `SKILL.md`。
 
-挂载完成后，向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图。Agent 按 `SKILL.md` 调用 `dtdoc` 读写普通 Markdown、富文本、本地 PNG、内嵌白板和内嵌脑图。
+挂载完成后，向 Agent 提供钉钉文字文档链接（`https://alidocs.dingtalk.com/i/nodes/<nodeId>`）并描述读取或修改意图。Agent 按 `SKILL.md` 调用 `dtdoc` 读写普通 Markdown、富文本、本地 PNG、内嵌白板、内嵌脑图和原生画布流程图。

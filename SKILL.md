@@ -1,6 +1,6 @@
 ---
 name: dingtalk-docs-skill
-description: 钉钉网页版文字文档（adoc）读写、文档标题重命名、安全更新与声明式内嵌白板和脑图。通过 dtdoc 纯 HTTP 读取或改名（doc rename），并执行 append/insert/replace/delete/overwrite 原子更新及离线白板 SVG 预检。适用于已知文档节点。
+description: 钉钉网页版文字文档（adoc）读写、文档标题重命名、安全更新与声明式原生白板、脑图与画布流程图。通过 dtdoc 纯 HTTP 读取或改名（doc rename），并执行 append/insert/replace/delete/overwrite 原子更新及离线白板 SVG 预检。适用于已知文档节点。
 metadata:
   cli_version: ">=0.1.0"
   requires:
@@ -15,7 +15,7 @@ metadata:
 - 统一使用 `dtdoc`；stdout 始终为单行结构化 JSON（`ok: true/false`），按真实返回字段判定状态，不凭退出码宣称成功。
 - 严格复用命令返回的真实 `nodeId`、`blockId` 与 `revision`，不猜测参数、块标识或修订版本；随时可运行 `dtdoc <cmd> --help` 获取完整参数结构。
 - **凭据零暴露**：绝不读取、打印或索要 Cookie、`doc_atoken`、`XSRF-TOKEN`、`accessToken` 或 `DINGTALK_COOKIE` 原文；需认证时只引导用户在本机终端运行 `dtdoc auth login`。
-- **工具边界与防魔改纪律**：遇到尚未支持的块类型（画布型流程图 `/lct`、路线图 `/lxt`、复杂合并/着色表格、分栏布局、非 PNG 图片或附件等）时，必须直接向用户说明能力边界或改用受支持的 Markdown / 声明式语法；**严禁复制、临时魔改 `dtdoc` 本机源码，或绕过 CLI 私自拼接未验证的私有 JSONML 协议载荷**。
+- **工具边界与防魔改纪律**：遇到尚未支持的块类型（路线图 `/lxt`、复杂合并/着色表格、分栏布局、非 PNG 图片或附件等）时，必须直接向用户说明能力边界或改用受支持的 Markdown / 声明式语法；**严禁复制、临时魔改 `dtdoc` 本机源码，或绕过 CLI 私自拼接未验证的私有 JSONML 协议载荷**。
 - **写入与确认门禁**：同一文档串行维护；原请求已明确目标、动作与范围且 `affectsOpaqueBlocks: false`、无歧义时，预检后直接带 `--yes` 提交；命中保留块移除（`affectsOpaqueBlocks: true`）、高风险 `overwrite` 或范围不明时，先向用户展示影响摘要，获确认后再加 `--force --yes` 执行。
 
 ## Golden Route（唯一命令路由）
@@ -29,7 +29,7 @@ metadata:
 | 离线校验与预览白板 | `dtdoc whiteboard preview [--content <text> \| --content-file <path>] [--svg-out <path>]` | 零网络校验白板 JSON，返回 `stageWidth`、`stageHeight` 与 `recommendedHeight` 并可输出 SVG |
 | 末尾追加内容 | `dtdoc doc update <url\|nodeId> --mode append <内容来源>` | 仅末尾新增；省略定位参数与 `--position` |
 | 定点插入内容 | `dtdoc doc update <url\|nodeId> --mode insert (--block-id <id> \| --match <text>) --position <before\|after> <内容来源>` | `--position` 必填；用 `--block-id` 锚定保留块无需 `--force` |
-| 替换单块或连续区间 | `dtdoc doc update <url\|nodeId> --mode replace (--block-id <id> \| --match <text> \| --start-block-id <start> --end-block-id <end>) <内容来源>` | 三种定位选一；整块修改富文本/白板时必用 |
+| 替换单块或连续区间 | `dtdoc doc update <url\|nodeId> --mode replace (--block-id <id> \| --match <text> \| --start-block-id <start> --end-block-id <end>) <内容来源>` | 三种定位选一；整块修改富文本或原生视觉块时使用 |
 | 删除块或清理空段落 | `dtdoc doc update <url\|nodeId> --mode delete (--block-id <id1,id2,...> \| --start-block-id <start> --end-block-id <end> \| --match <text>)` | 至少保留一个顶层块；拒绝内容参数并跳过 stdin |
 | 整篇覆写（高风险） | `dtdoc doc update <url\|nodeId> --mode overwrite <内容来源>` | 仅用于明确全文重写；含保留块须先确认并 `--force --yes` |
 
@@ -47,11 +47,11 @@ metadata:
 
 ## 按需参考（分支上下文指针）
 
-- **写入或修改表格、Mermaid、高亮块、公式、本地 PNG（`/tp`）、内嵌白板（`/bb`）或内嵌脑图（`/nt`）**。先读 [references/visual-blocks.md](references/visual-blocks.md)。
+- **写入或修改表格、Mermaid、高亮块、公式、本地 PNG（`/tp`）、内嵌白板（`/bb`）、内嵌脑图（`/nt`）或原生画布流程图（`/lct`）**。先读 [references/visual-blocks.md](references/visual-blocks.md)。
 - **修改文档标题（`dtdoc doc rename`，`ADR-0006`）**：先读 [references/doc-rename.md](references/doc-rename.md)。
 - **遇到非零退出码或协议错误（13 个标准错误码恢复路径）**：先读 [references/error-recovery.md](references/error-recovery.md)。
 
 ## 产品边界
 
-- **支持**：单篇已有文字文档（`adoc`）的正文读取、纯 HTTP 标题重命名（`doc rename`）、块级正文更新（标准 Markdown、四类无损富文本块、本地 PNG `/tp`、声明式白板 `/bb` 和脑图 `/nt`）；兼容知识库与个人文档空间。
-- **不支持**：单条命令同时改标题与正文、自动同步正文 `# H1` 标题、空间/目录树枚举与新建/移动/删除文档节点、权限分享、评论、非 PNG 图片或附件上传、远程图片 URL 抓取、非 `adoc` 内容类型（`axls`/`able`/`amind`/`adraw`/`appt`）及画布型流程图 `/lct`、路线图 `/lxt` 等保留块的写入编辑。
+- **支持**：单篇已有文字文档（`adoc`）的正文读取、纯 HTTP 标题重命名（`doc rename`）、块级正文更新（标准 Markdown、四类无损富文本块、本地 PNG `/tp`、声明式白板 `/bb`、脑图 `/nt` 与原生画布流程图 `/lct`）；兼容知识库与个人文档空间。
+- **不支持**：单条命令同时改标题与正文、自动同步正文 `# H1` 标题、空间/目录树枚举与新建/移动/删除文档节点、权限分享、评论、非 PNG 图片或附件上传、远程图片 URL 抓取、非 `adoc` 内容类型（`axls`/`able`/`amind`/`adraw`/`appt`）及路线图 `/lxt` 等保留块的写入编辑。

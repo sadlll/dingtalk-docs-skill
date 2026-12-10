@@ -1,3 +1,4 @@
+import { FLOWCHART_PLUGIN_TYPE } from "../../adapters/adoc/flowchart.js";
 import { getElementChildren } from "../../adapters/adoc/jsonml.js";
 import { MINDMAP_PLUGIN_TYPE } from "../../adapters/adoc/mindmap.js";
 import type {
@@ -37,7 +38,8 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
     );
 
     const bodyOperations = buildBlockInsertionOperations(current.document, newNodes, existingChildCount);
-    const hasMindmap = pluginParts.some(({ partType }) => partType === MINDMAP_PLUGIN_TYPE);
+    const hasFlowchart = pluginParts.some(({ partType }) => partType === FLOWCHART_PLUGIN_TYPE);
+    const verifyPreservedBlocks = hasFlowchart || pluginParts.some(({ partType }) => partType === MINDMAP_PLUGIN_TYPE);
 
     return buildAdocUpdatePlan({
       mode: "append",
@@ -53,12 +55,13 @@ export const appendUpdateModeHandler: UpdateModeHandler = {
         summary: `仅在文档末尾（索引 ${existingChildCount} 起）追加 ${addedBlocks.length} 个新文档块，不改动或删除任何已有文档块及保留块。`,
       },
       readBackBlockLabel: "新增块",
-      ...(hasMindmap ? {
+      ...(verifyPreservedBlocks ? {
         verifyExtraReadBack: ({ readBack }) => verifyTargetedBodyReadBack({
           before: current.document,
           after: readBack.document,
           targets: [],
           insertion: { startIndex: existingChildCount, nodes: newNodes },
+          preserveUnreferencedParts: hasFlowchart,
         }),
       } : {}),
       extraData: {
