@@ -1,0 +1,265 @@
+{
+  "paragraphAppend": {
+    "beforeSnapshot": {"revision":178,"baseVersion":178,"appliedDeltaCount":0},
+    "websocket": {"path":"/s/delta","status":200,"type":"ack","version":179},
+    "firstHttpRead": {"revision":179,"baseVersion":178,"appliedDeltaCount":1},
+    "compactedHttpRead": {"revision":179,"baseVersion":179,"appliedDeltaCount":0},
+    "topLevelBlockIndex": 39,
+    "operationValues": [{"t":2,"p":[39,2],"o":5,"txt":" 后续文字","ms":[],"v":1,"rt":"body"}],
+    "before": [
+      "p",
+      {"uuid":"sample-p-1"},
+      [
+        "span",
+        {"data-type":"text"},
+        ["span",{"data-type":"leaf"},"DTDOC45 锚点实测 "],
+        ["span",{"bold":true,"data-type":"leaf"},"原始值"],
+        ["span",{"commentIds":{"value":["sample-comment-1"]},"data-type":"leaf"}," 评论片段乙"],
+        ["span",{"refs":{"value":["sample-footnote-1"]},"data-type":"leaf"},"[1]"]
+      ],
+      [
+        "a",
+        {"uuid":"sample-a-2","href":"https://example.com/spec"},
+        ["span",{"data-type":"text"},["span",{"data-type":"leaf"},"锚点链接"]]
+      ],
+      ["span",{"data-type":"text"},["span",{"italic":true,"data-type":"leaf"}," 结尾样式"]]
+    ],
+    "after": [
+      "p",
+      {"uuid":"sample-p-1"},
+      [
+        "span",
+        {"data-type":"text"},
+        ["span",{"data-type":"leaf"},"DTDOC45 锚点实测 "],
+        ["span",{"bold":true,"data-type":"leaf"},"原始值"],
+        ["span",{"commentIds":{"value":["sample-comment-1"]},"data-type":"leaf"}," 评论片段乙"],
+        ["span",{"refs":{"value":["sample-footnote-1"]},"data-type":"leaf"},"[1]"]
+      ],
+      [
+        "a",
+        {"uuid":"sample-a-2","href":"https://example.com/spec"},
+        ["span",{"data-type":"text"},["span",{"data-type":"leaf"},"锚点链接"]]
+      ],
+      ["span",{"data-type":"text"},["span",{"italic":true,"data-type":"leaf"}," 结尾样式"],["span",{"data-type":"leaf"}," 后续文字"]]
+    ],
+    "entireBodyAndPartsMatched": true
+  },
+  "paragraphReplace": {
+    "beforeSnapshot": {"revision":179,"baseVersion":179,"appliedDeltaCount":0},
+    "websocket": {"path":"/s/delta","status":200,"type":"ack","version":180},
+    "firstHttpRead": {"revision":180,"baseVersion":179,"appliedDeltaCount":1},
+    "compactedHttpRead": {"revision":180,"baseVersion":180,"appliedDeltaCount":0},
+    "topLevelBlockIndex": 39,
+    "operationValues": [
+      {"t":7,"p":[39,0],"o":13,"txt":"原始值","ms":[{"t":"bold","d":{}}],"v":1,"rt":"body"},
+      {"t":2,"p":[39,0],"o":13,"txt":"新内容乙","ms":[{"t":"bold","d":{}}],"v":1,"rt":"body"}
+    ],
+    "before": [
+      "p",
+      {"uuid":"sample-p-1"},
+      [
+        "span",
+        {"data-type":"text"},
+        ["span",{"data-type":"leaf"},"DTDOC45 锚点实测 "],
+        ["span",{"bold":true,"data-type":"leaf"},"原始值"],
+        ["span",{"commentIds":{"value":["sample-comment-1"]},"data-type":"leaf"}," 评论片段乙"],
+        ["span",{"refs":{"value":["sample-footnote-1"]},"data-type":"leaf"},"[1]"]
+      ],
+      [
+        "a",
+        {"uuid":"sample-a-2","href":"https://example.com/spec"},
+        ["span",{"data-type":"text"},["span",{"data-type":"leaf"},"锚点链接"]]
+      ],
+      ["span",{"data-type":"text"},["span",{"italic":true,"data-type":"leaf"}," 结尾样式"],["span",{"data-type":"leaf"}," 后续文字"]]
+    ],
+    "after": [
+      "p",
+      {"uuid":"sample-p-1"},
+      [
+        "span",
+        {"data-type":"text"},
+        ["span",{"data-type":"leaf"},"DTDOC45 锚点实测 "],
+        ["span",{"bold":true,"data-type":"leaf"},"新内容乙"],
+        ["span",{"commentIds":{"value":["sample-comment-1"]},"data-type":"leaf"}," 评论片段乙"],
+        ["span",{"refs":{"value":["sample-footnote-1"]},"data-type":"leaf"},"[1]"]
+      ],
+      [
+        "a",
+        {"uuid":"sample-a-2","href":"https://example.com/spec"},
+        ["span",{"data-type":"text"},["span",{"data-type":"leaf"},"锚点链接"]]
+      ],
+      ["span",{"data-type":"text"},["span",{"italic":true,"data-type":"leaf"}," 结尾样式"],["span",{"data-type":"leaf"}," 后续文字"]]
+    ],
+    "entireBodyAndPartsMatched": true
+  },
+  "mergedCellReplace": {
+    "visibleCoordinate": {"row":1,"column":1},
+    "beforeSnapshot": {"revision":174,"baseVersion":174,"appliedDeltaCount":0},
+    "websocket": {"path":"/s/delta","status":200,"type":"ack","version":175},
+    "firstHttpRead": {"revision":175,"baseVersion":174,"appliedDeltaCount":1},
+    "compactedHttpRead": {"revision":175,"baseVersion":175,"appliedDeltaCount":0},
+    "topLevelBlockIndex": 37,
+    "operationValues": [
+      {"t":7,"p":[37,0,0,0,0],"o":11,"txt":"原值","ms":[],"v":1,"rt":"body"},
+      {"t":2,"p":[37,0,0,0,0],"o":11,"txt":"更新值","ms":[],"v":1,"rt":"body"}
+    ],
+    "before": [
+      "table",
+      {"uuid":"sample-table-1","colsWidth":[140,140,140],"styleId":0,"tblLook":0},
+      [
+        "tr",
+        {"uuid":"sample-tr-2"},
+        [
+          "tc",
+          {"uuid":"sample-tc-3","colSpan":2,"rowSpan":2,"bgcolor":"#FFF2CC"},
+          ["p",{"uuid":"sample-p-4"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"DTDOC45 表格 原值"]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-5","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-6"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"右上"]]]
+        ],
+        ["tc",{"uuid":"sample-tc-7"},["p",{"uuid":"sample-p-8"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]]
+      ],
+      [
+        "tr",
+        {"uuid":"sample-tr-9"},
+        [
+          "tc",
+          {"uuid":"sample-tc-10","colSpan":2,"rowSpan":1,"vMerge":"continue"},
+          ["p",{"uuid":"sample-p-11"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-12","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-13"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"右下"]]]
+        ],
+        ["tc",{"uuid":"sample-tc-14"},["p",{"uuid":"sample-p-15"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]]
+      ],
+      [
+        "tr",
+        {"uuid":"sample-tr-16"},
+        [
+          "tc",
+          {"uuid":"sample-tc-17","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-18"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"左下"]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-19","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-20"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"中下"]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-21","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-22"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"右侧"]]]
+        ]
+      ]
+    ],
+    "after": [
+      "table",
+      {"uuid":"sample-table-1","colsWidth":[140,140,140],"styleId":0,"tblLook":0},
+      [
+        "tr",
+        {"uuid":"sample-tr-2"},
+        [
+          "tc",
+          {"uuid":"sample-tc-3","colSpan":2,"rowSpan":2,"bgcolor":"#FFF2CC"},
+          ["p",{"uuid":"sample-p-4"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"DTDOC45 表格 更新值"]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-5","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-6"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"右上"]]]
+        ],
+        ["tc",{"uuid":"sample-tc-7"},["p",{"uuid":"sample-p-8"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]]
+      ],
+      [
+        "tr",
+        {"uuid":"sample-tr-9"},
+        [
+          "tc",
+          {"uuid":"sample-tc-10","colSpan":2,"rowSpan":1,"vMerge":"continue"},
+          ["p",{"uuid":"sample-p-11"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-12","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-13"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"右下"]]]
+        ],
+        ["tc",{"uuid":"sample-tc-14"},["p",{"uuid":"sample-p-15"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]]
+      ],
+      [
+        "tr",
+        {"uuid":"sample-tr-16"},
+        [
+          "tc",
+          {"uuid":"sample-tc-17","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-18"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"左下"]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-19","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-20"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"中下"]]]
+        ],
+        [
+          "tc",
+          {"uuid":"sample-tc-21","colSpan":1,"rowSpan":1},
+          ["p",{"uuid":"sample-p-22"},["span",{"data-type":"text"},["span",{"data-type":"leaf"},"右侧"]]]
+        ]
+      ]
+    ],
+    "entireBodyAndPartsMatched": true
+  },
+  "compactedNoOps": [
+    {
+      "description": "text ops targeting the raw string child",
+      "beforeSnapshot": {"revision":168,"baseVersion":168,"appliedDeltaCount":0},
+      "websocket": {"path":"/s/delta","status":200,"type":"ack","version":169},
+      "firstHttpRead": {"revision":169,"baseVersion":168,"appliedDeltaCount":1},
+      "compactedHttpRead": {"revision":169,"baseVersion":169,"appliedDeltaCount":0},
+      "topLevelBlockIndex": 37,
+      "operationValues": [
+        {"t":7,"p":[37,0,0,0,0,0,0],"o":11,"txt":"原值","v":1,"rt":"body"},
+        {"t":1,"p":[37,0,0,0,0,0,0],"o":11,"txt":"更新值","v":1,"rt":"body"}
+      ],
+      "blockUnchanged": true
+    },
+    {
+      "description": "text ops targeting the leaf element",
+      "beforeSnapshot": {"revision":169,"baseVersion":169,"appliedDeltaCount":0},
+      "websocket": {"path":"/s/delta","status":200,"type":"ack","version":170},
+      "firstHttpRead": {"revision":170,"baseVersion":169,"appliedDeltaCount":1},
+      "compactedHttpRead": {"revision":170,"baseVersion":170,"appliedDeltaCount":0},
+      "topLevelBlockIndex": 37,
+      "operationValues": [
+        {"t":7,"p":[37,0,0,0,0,0],"o":11,"txt":"原值","v":1,"rt":"body"},
+        {"t":1,"p":[37,0,0,0,0,0],"o":11,"txt":"更新值","v":1,"rt":"body"}
+      ],
+      "blockUnchanged": true
+    },
+    {
+      "description": "remove and reinsert the leaf node",
+      "beforeSnapshot": {"revision":170,"baseVersion":170,"appliedDeltaCount":0},
+      "websocket": {"path":"/s/delta","status":200,"type":"ack","version":171},
+      "firstHttpRead": {"revision":171,"baseVersion":170,"appliedDeltaCount":1},
+      "compactedHttpRead": {"revision":171,"baseVersion":171,"appliedDeltaCount":0},
+      "topLevelBlockIndex": 37,
+      "operationValues": [
+        {"t":6,"p":[37,0,0,0,0,0],"v":1,"rt":"body"},
+        {"t":1,"p":[37,0,0,0,0,0],"n":["span",{"data-type":"leaf"},"DTDOC45 表格 更新值"],"v":1,"rt":"body"}
+      ],
+      "blockUnchanged": true
+    },
+    {
+      "description": "insert a plain leaf node",
+      "beforeSnapshot": {"revision":171,"baseVersion":171,"appliedDeltaCount":0},
+      "websocket": {"path":"/s/delta","status":200,"type":"ack","version":172},
+      "firstHttpRead": {"revision":172,"baseVersion":171,"appliedDeltaCount":1},
+      "compactedHttpRead": {"revision":172,"baseVersion":172,"appliedDeltaCount":0},
+      "topLevelBlockIndex": 35,
+      "operationValues": [{"t":1,"p":[35,2,1],"n":["span",{"data-type":"leaf"}," 后续文字"],"v":1,"rt":"body"}],
+      "blockUnchanged": true
+    }
+  ]
+}

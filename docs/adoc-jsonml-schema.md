@@ -278,6 +278,29 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 
 流程图写入在压缩快照核验通过后返回 `verified: true`。若 WebSocket 已确认提交但在有限次数复读后仍未取得压缩快照，则返回 `WRITE_VERIFICATION_FAILED` 和 `details.snapshotCompacted: false`。请稍后用 `dtdoc doc read` 只读复查，避免重复提交。
 
+
+### 7. 段内文字与复杂表格单元格（#45）
+
+协同增量发往主文档部件（`targetId` 为文档包的 `main`，`targetType` 为 `application/x-alidocs-word`，外层 `version: 1`）。局部文字操作的 `value` 使用 `v: 1`、`rt: "body"`。路径 `p` 从 JSONML `root` 开始按各级子节点的零基索引计算，跳过标签和属性对象，终点是 `span[data-type="text"]`。偏移 `o` 从这个 span 的文字开头算起，计入前面所有叶子的文字。
+
+- **段尾追加。** 在最后一个文本 span 的末尾发出 `t: 2`，`txt` 为新增文字，`ms: []` 表示段落默认样式。样本的尾叶带斜体，压缩后新增文字成为同一 span 内的无标记叶，原尾叶继续保留斜体。
+- **段内替换。** 在同一个 `/s/delta` 提交内，先发出 `t: 7` 删除 `txt` 中的原文，再在同一 `p` 和 `o` 发出 `t: 2` 插入新文字。两项操作均带目标文字的 `ms`。加粗样本使用 `[{"t":"bold","d":{}}]`，压缩后替换文字保留加粗。网页编辑器发出的加粗插入也使用相同的 `t: 2` 和 `ms` 形态。
+- **复杂表格单元格替换。** 使用同一对操作，路径沿 `table → tr → tc → p → span[data-type="text"]`。样本命中可见第 1 行第 1 列的合并起点，保留了 `colSpan: 2`、`rowSpan: 2`、`bgcolor: "#FFF2CC"` 和后续行的 `vMerge: "continue"`。表格、行、单元格和段落的 UUID、其他单元格的正文与属性均一致。
+
+[脱敏协议样本](../tests/fixtures/adoc-inline-compaction.json) 收录了写前 JSONML、完整操作值、WebSocket `ack`、首次 HTTP 回读和压缩后的 JSONML。每次先从纯 HTTP 获得压缩的写前快照，写入后复读直至 `baseVersion === revision` 且 `appliedDeltaCount === 0`，再比对整棵正文树和其他文档部件。首次回读中的目标值可能来自本地增量折叠。
+
+| 操作 | 写前修订版本 | 服务端确认 | 首次回读 `baseVersion / appliedDeltaCount` | 压缩回读 `baseVersion / appliedDeltaCount` |
+| --- | ---: | ---: | --- | --- |
+| 合并且着色的单元格替换 | 174 | 175 | 174 / 1 | 175 / 0 |
+| 带链接及锚点的段尾追加 | 178 | 179 | 178 / 1 | 179 / 0 |
+| 带链接及锚点的段内加粗替换 | 179 | 180 | 179 / 1 | 180 / 0 |
+
+两次段落实测均保留段落 UUID、链接、其他文字及样式、独立叶子上的批注和脚注锚点。锚点 ID 来自沙盒探针。服务端将写入样本中的数组形态压缩为 `commentIds: {"value":[...]}` 和 `refs: {"value":[...]}`，两次更新都原样保留了这一结构。这里核验的是锚点在正文 JSONML 中的保真，浏览器能否打开对应批注或脚注未核验。
+
+**已实测的无效形态。** 把 `t: 7` / `t: 1` 的文字操作指向 JSONML 字符串或其叶子、使用 `t: 6` / `t: 1` 删除并重插所测叶子，以及使用 `t: 1` 新增所测普通叶子，均收到 `ack`。修订版本 169 至 172 的纯 HTTP 压缩快照显示目标内容原样保留，预期变更均未生效。以上结果也列于脱敏样本。
+
+实测范围为单个文本 span 内的纯文本改动，覆盖默认样式追加、统一加粗样式替换以及合并并着色的单元格内默认样式替换。样本的改动范围避开链接、批注和脚注。跨 span、触及锚点及其他样式形态需独立取证。
+
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。
