@@ -9,7 +9,7 @@ import {
 import { markdownToAdoc } from "../../adapters/adoc/markdown-to-jsonml.js";
 import { MINDMAP_PLUGIN_TYPE, verifyMindmapPluginPart } from "../../adapters/adoc/mindmap.js";
 import { normalizeAdocBody } from "../../adapters/adoc/normalize.js";
-import { ROADMAP_PLUGIN_TYPE } from "../../adapters/adoc/roadmap.js";
+import { ROADMAP_PLUGIN_TYPE, verifyRoadmapPluginPart } from "../../adapters/adoc/roadmap.js";
 import {
   WHITEBOARD_PLUGIN_TYPE,
   verifyWhiteboardPluginPart,
@@ -422,7 +422,9 @@ export function verifyPluginPartsInReadBack(
       );
       continue;
     }
-    const requiresPartType = expected.partType === MINDMAP_PLUGIN_TYPE || expected.partType === FLOWCHART_PLUGIN_TYPE;
+    const requiresPartType = expected.partType === MINDMAP_PLUGIN_TYPE ||
+      expected.partType === FLOWCHART_PLUGIN_TYPE ||
+      expected.partType === ROADMAP_PLUGIN_TYPE;
     if (actualPart.type !== expected.partType && (actualPart.type || requiresPartType)) {
       reasons.push(
         `回读插件 part（id=${expected.partId}）类型不匹配（预期 ${expected.partType}，实际 ${actualPart.type}）`,
@@ -447,7 +449,10 @@ export function verifyPluginPartsInReadBack(
       }
       continue;
     }
-    if (expected.partType === ROADMAP_PLUGIN_TYPE) continue;
+    if (expected.partType === ROADMAP_PLUGIN_TYPE) {
+      reasons.push(...verifyRoadmapPluginPart(actualPart, expected));
+      continue;
+    }
     for (const [key, expectedVal] of Object.entries(expected.data)) {
       const actualVal = actualPart.data[key];
       if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {

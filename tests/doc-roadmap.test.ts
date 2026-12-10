@@ -64,6 +64,8 @@ it("定点预览并原子插入路线图，从压缩快照读取同样的阶段�
 it.each([
   [{ ...roadmap, timeZone: "Mars/Olympus" }, "timeZone"],
   [{ ...roadmap, timeZone: "+08:00" }, "timeZone"],
+  [{ ...roadmap, timeZone: "PST" }, "timeZone"],
+  [{ ...roadmap, timeZone: "SystemV/EST5" }, "timeZone"],
   [{ ...roadmap, timeZone: undefined }, "timeZone"],
   [{ ...roadmap, milestones: [{ title: "上线", date: "2026-02-29" }] }, "milestones[0].date"],
   [{
@@ -107,7 +109,7 @@ it("保留既有块和 Mermaid，经确认后整块替换成同日事项", async
   expect(after[3]).toMatchObject({ type: "text_diagram", markdown: expect.stringContaining("A --> B") });
 });
 
-it.each(["card", "part", "date", "timeZone"] as const)("压缩回读发现 %s 丢失或改变时校验失败", async (field) => {
+it.each(["card", "part", "date", "timeZone", "timelineScale", "startTime", "theme"] as const)("压缩回读发现 %s 丢失或改变时校验失败", async (field) => {
   const { server, update } = await setup();
   server.setWsBehavior({
     kind: "ack_mutate_persisted_document",
@@ -116,10 +118,14 @@ it.each(["card", "part", "date", "timeZone"] as const)("压缩回读发现 %s �
       if (field === "card") body.pop();
       if (field === "part") delete parts[partId];
       if (field === "timeZone") delete part.data!.dtdocTimeZone;
-      if (field === "date") {
-        const diagram = part.data!.diagramData as { items: [{ endTime: number }] };
-        diagram.items[0].endTime = 1797163200000;
+      if (field === "timelineScale") {
+        const diagram = part.data!.diagramData as { timelineScale?: string };
+        delete diagram.timelineScale;
       }
+      const diagram = part.data!.diagramData as { items: [{ startTime: number; endTime: number; theme?: string }] };
+      if (field === "date") diagram.items[0].endTime = 1797163200000;
+      if (field === "startTime") diagram.items[0].startTime = 1796882400000;
+      if (field === "theme") delete diagram.items[0].theme;
     },
   });
   const result = await update(["--mode", "append", "--content", fence(roadmap), "--yes"]);
@@ -181,7 +187,7 @@ it("同一次追加中预览并回读路线图、原生画布流程图和 Mermai
   const content = [
     fence(roadmap),
     `\`\`\`dingtalk-flowchart\n${JSON.stringify(flowchart)}\n\`\`\``,
-    "\`\`\`mermaid\nflowchart LR\n  A --> B\n\`\`\`",
+    "```mermaid\nflowchart LR\n  A --> B\n```",
   ].join("\n\n");
   const args = ["--mode", "append", "--revision", "5", "--content", content];
 
@@ -210,5 +216,18 @@ it("同一次追加中预览并回读路线图、原生画布流程图和 Mermai
       { opaqueSubtype: "flowchart", flowchart },
       { type: "text_diagram", markdown: expect.stringContaining("A --> B") },
     ] },
+  });
+});
+
+it("只读到未压缩增量时，路线图写入仍待核验", async () => {
+  const { server, update } = await setup();
+  server.setWsBehavior({ kind: "ack_pending_compaction" });
+
+  const result = await update(["--mode", "append", "--revision", "5", "--content", fence(roadmap), "--yes"]);
+  expect(result.response).toMatchObject({
+    ok: false,
+    errorCode: "WRITE_VERIFICATION_FAILED",
+    message: expect.stringContaining("dtdoc doc read"),
+    details: { readBackRevision: 6, readBackBaseVersion: 5, readBackAppliedDeltaCount: 1, snapshotCompacted: false },
   });
 });

@@ -1,18 +1,35 @@
 import { CliError } from "../../cli/errors.js";
 import { isPlainObject } from "../../utils/guards.js";
-import type { AlidocsPackagePart, JsonMlElement, Roadmap, RoadmapPhase } from "../types.js";
+import type { AlidocsPackagePart, JsonMlElement, PluginPartInit, Roadmap, RoadmapPhase } from "../types.js";
 import type { AdocBuildContext } from "./jsonml.js";
 
 export const ROADMAP_PLUGIN_TYPE = "application/x-alidocs-plugin-roadmap";
 
 const HOUR_MS = 3_600_000;
+const INITIAL_TIMELINE_SCALE = "month";
+
+// IANA tzdb 的 backward、etcetera 和 factory 保留的无斜线名称。
+const IANA_SHORT_ZONE_NAMES = new Set([
+  "CET", "CST6CDT", "CUBA", "EET", "EGYPT", "EIRE", "EST", "EST5EDT", "FACTORY",
+  "GB", "GB-EIRE", "GMT", "GMT+0", "GMT-0", "GMT0", "GREENWICH", "HONGKONG",
+  "HST", "ICELAND", "IRAN", "ISRAEL", "JAMAICA", "JAPAN", "KWAJALEIN", "LIBYA",
+  "MET", "MST", "MST7MDT", "NAVAJO", "NZ", "NZ-CHAT", "POLAND", "PORTUGAL", "PRC",
+  "PST8PDT", "ROC", "ROK", "SINGAPORE", "TURKEY", "UCT", "UNIVERSAL", "UTC", "W-SU",
+  "WET", "ZULU",
+]);
+const NON_IANA_REGION_NAMES = /^(?:SystemV\/|US\/Pacific-New$|Canada\/East-Saskatchewan$)/i;
 
 function invalidRoadmap(message: string): never {
   throw new CliError("INVALID_ARGUMENT", `内嵌路线图规格无效：${message}`);
 }
 
-function calendarFor(timeZone: unknown): Intl.DateTimeFormat | undefined {
-  if (typeof timeZone !== "string" || !/^[A-Za-z][A-Za-z0-9_/+-]*$/.test(timeZone)) {
+function createDateFormatter(timeZone: unknown): Intl.DateTimeFormat | undefined {
+  // Intl 也接受 PST 一类 ICU 兼容简称，输入规格只接受 IANA 名称。
+  if (
+    typeof timeZone !== "string" ||
+    !/^[A-Za-z][A-Za-z0-9_/+-]*$/.test(timeZone) ||
+    (timeZone.includes("/") ? NON_IANA_REGION_NAMES.test(timeZone) : !IANA_SHORT_ZONE_NAMES.has(timeZone.toUpperCase()))
+  ) {
     return undefined;
   }
   try {
@@ -85,7 +102,7 @@ interface RowLinks {
   nextId: string | null;
 }
 
-function linked<T extends { id: string }>(rows: T[]): Array<T & RowLinks> {
+function linkRows<T extends { id: string }>(rows: T[]): Array<T & RowLinks> {
   return rows.map((row, index) => ({
     ...row,
     prevId: rows[index - 1]?.id ?? null,
@@ -105,7 +122,7 @@ export function createRoadmapCardNode(
   }
   const spec = record(value, "路线图");
   const timeZone = spec.timeZone;
-  const calendar = calendarFor(timeZone);
+  const calendar = createDateFormatter(timeZone);
   if (!calendar) invalidRoadmap("timeZone 必须是有效的 IANA 时区名。");
 
   const lanes: Array<{ id: string; laneGroupId: string } & RowLinks> = [];
@@ -120,7 +137,7 @@ export function createRoadmapCardNode(
       id: generateUuid(),
       laneGroupId: id,
     }));
-    lanes.push(...linked(phaseLanes));
+    lanes.push(...linkRows(phaseLanes));
     for (const [itemIndex, entry] of phaseItems.entries()) {
       const itemPath = `${path}.items[${itemIndex}]`;
       const item = record(entry, itemPath);
@@ -156,7 +173,7 @@ export function createRoadmapCardNode(
     data: {
       isWideScreen: false,
       dtdocTimeZone: timeZone,
-      diagramData: { timelineScale: "month", laneGroups: linked(laneGroups), lanes, items, markers },
+      diagramData: { timelineScale: INITIAL_TIMELINE_SCALE, laneGroups: linkRows(laneGroups), lanes, items, markers },
     },
   });
   return [
@@ -182,7 +199,7 @@ function groupRows(rows: NativeRow[], field: string): Map<unknown, NativeRow[]> 
   return groups;
 }
 
-function orderRows(rows: NativeRow[]): NativeRow[] | undefined {
+function orderLinkedRows(rows: NativeRow[]): NativeRow[] | undefined {
   if (rows.length === 0) return [];
   const byId = new Map(rows.map((row) => [row.id, row]));
   const head = rows.find((row) => row.prevId === null);
@@ -215,12 +232,12 @@ export function readRoadmapCard(
   if (part?.type !== ROADMAP_PLUGIN_TYPE || !isPlainObject(part.data)) return undefined;
   const { dtdocTimeZone, diagramData } = part.data;
   if (typeof dtdocTimeZone !== "string" || !isPlainObject(diagramData)) return undefined;
-  const calendar = calendarFor(dtdocTimeZone);
+  const calendar = createDateFormatter(dtdocTimeZone);
   const groups = nativeRows(diagramData.laneGroups);
   const lanes = nativeRows(diagramData.lanes);
   const items = nativeRows(diagramData.items);
   const markers = nativeRows(diagramData.markers);
-  const orderedGroups = groups && orderRows(groups);
+  const orderedGroups = groups && orderLinkedRows(groups);
   if (!calendar || !orderedGroups || !lanes || !items || !markers) return undefined;
 
   const lanesByGroup = groupRows(lanes, "laneGroupId");
@@ -233,7 +250,7 @@ export function readRoadmapCard(
 
   const phases: RoadmapPhase[] = [];
   for (const group of orderedGroups) {
-    const orderedLanes = orderRows(lanesByGroup.get(group.id) ?? []);
+    const orderedLanes = orderLinkedRows(lanesByGroup.get(group.id) ?? []);
     if (!orderedLanes || typeof group.title !== "string") return undefined;
     const phase: RoadmapPhase = { title: group.title, items: [] };
     for (const lane of orderedLanes) {
@@ -253,4 +270,34 @@ export function readRoadmapCard(
     milestones.push({ title: marker.title, date });
   }
   return { timeZone: dtdocTimeZone, phases, milestones };
+}
+
+function matchesNativeRows(actual: unknown, expected: unknown): boolean {
+  const actualRows = nativeRows(actual);
+  const expectedRows = nativeRows(expected);
+  if (!actualRows || !expectedRows || actualRows.length !== expectedRows.length) return false;
+  const actualById = new Map(actualRows.map((row) => [row.id, row]));
+  return expectedRows.every((row) => {
+    const stored = actualById.get(row.id);
+    return stored && Object.entries(row).every(([key, value]) => stored[key] === value);
+  });
+}
+
+export function verifyRoadmapPluginPart(part: AlidocsPackagePart, expected: PluginPartInit): string[] {
+  const diagram = part.data?.diagramData;
+  const intended = expected.data.diagramData;
+  const message = `回读插件 part（id=${expected.partId}）内嵌路线图`;
+  if (!isPlainObject(diagram) || !isPlainObject(intended)) return [`${message}缺少 diagramData`];
+
+  const reasons: string[] = [];
+  if (diagram.timelineScale !== intended.timelineScale || part.data?.isWideScreen !== expected.data.isWideScreen) {
+    reasons.push(`${message}的时间轴刻度或显示设置与预期不匹配`);
+  }
+  // 校验原生时间戳和所有已写入的行字段，允许服务端补充属性或调整存储顺序。
+  for (const field of ["laneGroups", "lanes", "items", "markers"]) {
+    if (!matchesNativeRows(diagram[field], intended[field])) {
+      reasons.push(`${message}的 ${field} 与预期不匹配`);
+    }
+  }
+  return reasons;
 }
