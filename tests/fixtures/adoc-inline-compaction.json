@@ -261,5 +261,71 @@
       "operationValues": [{"t":1,"p":[35,2,1],"n":["span",{"data-type":"leaf"}," 后续文字"],"v":1,"rt":"body"}],
       "blockUnchanged": true
     }
+  ],
+  "additionalStyleReplacements": [
+    {
+      "beforeSnapshot": {"revision":182,"baseVersion":182,"appliedDeltaCount":0},
+      "websocket": {"path":"/s/delta","status":200,"type":"ack","version":183},
+      "firstHttpRead": {"revision":183,"baseVersion":182,"appliedDeltaCount":1},
+      "compactedHttpRead": {"revision":183,"baseVersion":183,"appliedDeltaCount":0},
+      "topLevelBlockIndex": 40,
+      "operationValues": [
+        {"t":7,"p":[40,0],"o":13,"txt":"斜体新","ms":[{"t":"italic","d":{}}],"v":1,"rt":"body"},
+        {"t":2,"p":[40,0],"o":13,"txt":"斜体原","ms":[{"t":"italic","d":{}}],"v":1,"rt":"body"},
+        {"t":7,"p":[40,0],"o":16,"txt":"划线新","ms":[{"t":"strike","d":{}}],"v":1,"rt":"body"},
+        {"t":2,"p":[40,0],"o":16,"txt":"划线原","ms":[{"t":"strike","d":{}}],"v":1,"rt":"body"},
+        {"t":7,"p":[40,0],"o":19,"txt":"下划新","ms":[{"t":"underline","d":{}}],"v":1,"rt":"body"},
+        {"t":2,"p":[40,0],"o":19,"txt":"下划原","ms":[{"t":"underline","d":{}}],"v":1,"rt":"body"}
+      ],
+      "before":
+        ["p",{"uuid":"sample-p-1"},
+          ["span",{"data-type":"text"},
+            ["span",{"data-type":"leaf"},"DTDOC44 样式实测 "],
+            ["span",{"italic":true,"data-type":"leaf"},"斜体新"],
+            ["span",{"strike":true,"data-type":"leaf"},"划线新"],
+            ["span",{"underline":{"value":"single"},"data-type":"leaf"},"下划新"]
+          ]
+        ],
+      "after":
+        ["p",{"uuid":"sample-p-1"},
+          ["span",{"data-type":"text"},
+            ["span",{"data-type":"leaf"},"DTDOC44 样式实测 "],
+            ["span",{"italic":true,"data-type":"leaf"},"斜体原"],
+            ["span",{"strike":true,"data-type":"leaf"},"划线原"],
+            ["span",{"underline":{"value":"single"},"data-type":"leaf"},"下划原"]
+          ]
+        ],
+      "entireBodyAndPartsMatched": true
+    },
+    {
+      "beforeSnapshot": {"revision":184,"baseVersion":184,"appliedDeltaCount":0},
+      "websocket": {"path":"/s/delta","status":200,"type":"ack","version":185},
+      "firstHttpRead": {"revision":185,"baseVersion":184,"appliedDeltaCount":1},
+      "compactedHttpRead": {"revision":185,"baseVersion":185,"appliedDeltaCount":0},
+      "topLevelBlockIndex": 41,
+      "operationValues": [
+        {"t":7,"p":[41,0],"o":15,"txt":"复合原","ms":[{"t":"bold","d":{}},{"t":"italic","d":{}}],"v":1,"rt":"body"},
+        {"t":2,"p":[41,0],"o":15,"txt":"复合新","ms":[{"t":"bold","d":{}},{"t":"italic","d":{}}],"v":1,"rt":"body"},
+        {"t":7,"p":[41,0],"o":18,"txt":"叠加原","ms":[{"t":"bold","d":{}},{"t":"strike","d":{}},{"t":"underline","d":{}}],"v":1,"rt":"body"},
+        {"t":2,"p":[41,0],"o":18,"txt":"叠加新","ms":[{"t":"bold","d":{}},{"t":"strike","d":{}},{"t":"underline","d":{}}],"v":1,"rt":"body"}
+      ],
+      "before":
+        ["p",{"uuid":"sample-p-1"},
+          ["span",{"data-type":"text"},
+            ["span",{"data-type":"leaf"},"DTDOC44 组合样式实测 "],
+            ["span",{"bold":true,"italic":true,"data-type":"leaf"},"复合原"],
+            ["span",{"bold":true,"strike":true,"underline":{"value":"single"},"data-type":"leaf"},"叠加原"]
+          ]
+        ],
+      "after":
+        ["p",{"uuid":"sample-p-1"},
+          ["span",{"data-type":"text"},
+            ["span",{"data-type":"leaf"},"DTDOC44 组合样式实测 "],
+            ["span",{"bold":true,"italic":true,"data-type":"leaf"},"复合新"],
+            ["span",{"bold":true,"strike":true,"underline":{"value":"single"},"data-type":"leaf"},"叠加新"]
+          ]
+        ],
+      "entireBodyAndPartsMatched": true
+    }
   ]
 }
