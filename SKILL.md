@@ -35,7 +35,7 @@ metadata:
 | 删除块或清理空段落 | `dtdoc doc update <url\|nodeId> --mode delete (--block-id <id1,id2,...> \| --start-block-id <start> --end-block-id <end> \| --match <text>)` | 至少保留一个顶层块；拒绝内容参数并跳过 stdin |
 | 整篇覆写（高风险） | `dtdoc doc update <url\|nodeId> --mode overwrite <内容来源>` | 仅用于明确全文重写；含保留块须先确认并 `--force --yes` |
 
-`<内容来源>` 为 `--content <text>`、`--content-file <path>` 或标准输入（stdin）三选一。块级写入使用 Markdown，行内更新使用非空单行纯文本。全部更新模式支持 `--revision <rev>`、`--dry-run` 和 `--yes`。
+`<内容来源>` 为 `--content <text>`、`--content-file <path>` 或标准输入（stdin）三选一。块级写入使用 Markdown，段内更新使用非空单行纯文本。全部更新模式支持 `--revision <rev>`、`--dry-run` 和 `--yes`。
 
 ## 安全写入流程（正文 `doc update`）
 
@@ -46,7 +46,7 @@ metadata:
    - `inline` 核对 `data.inlineChange` 的块 ID、单元格行列（如适用）及前后文字，以 `data.baseRevision` 作为 `--revision` 提交。若返回定位、样式或锚点阻断，报告原因。修订冲突时重新读取并预检。
    - 无歧义且 `affectsOpaqueBlocks: false` → 直接带 `--yes` 提交；
    - 命中保留块移除（`affectsOpaqueBlocks: true`）或范围存疑 → 展示影响摘要，获用户确认后再拉取最新 `revision` 并带 `--force --yes` 提交。
-5. **核对写后回执**。行内更新按 `data.verificationStatus` 报告「已核验」或「已提交，待核验」。待核验、核验失败或提交结果不明确时只回读，详见 [回读核验](references/error-recovery.md#行内更新的回读核验)。块级更新核对 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 与 `data.verification.snapshotCompacted`，按需补跑 `dtdoc doc read`。
+5. **核对写后回执**。段内更新按 `data.verificationStatus` 报告「已核验」或「已提交，待核验」。待核验或提交结果不明确时，只读回查压缩版本，并将 `data.contentFingerprint` 与预期指纹比对。核验失败时回读检查差异。详见 [回读核验](references/error-recovery.md#段内更新的回读核验)。块级更新核对 `ok: true`、`data.applied: true`、`data.verified: true`、`data.newRevision > data.baseRevision` 与 `data.verification.snapshotCompacted`，按需补跑 `dtdoc doc read`。
 
 ## 按需参考（分支上下文指针）
 

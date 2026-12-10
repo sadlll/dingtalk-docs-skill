@@ -145,15 +145,23 @@ it("压缩快照改变表格中未编辑对象的插件部件时返回核验失�
   const id = "sample-cell-formula-part";
   const type = "application/x-alidocs-plugin-formula";
   mergedCell(table).push(["p", { uuid: "sample-cell-formula-p" }, ["tag", {
-    uuid: "sample-cell-formula", type: "formula", metadata: { id, type },
+    uuid: "sample-cell-formula", tagType: "hetu", metadata: { id, type },
   }]]);
-  const { server, update } = await setup(table, {
-    extraParts: { [id]: { id, type, version: 1, data: { latex: "x^2" } } },
+  const { server, update, read } = await setup(table, {
+    extraParts: { [id]: { id, type, version: 1, data: { formula: "x^2" } } },
   });
+  const preview = await update([...replaceMergedCell, "--dry-run"]);
+  if (!preview.response.ok) throw new Error(preview.stdout);
+  const { expectedContentFingerprint, expectedRaw } = preview.response.data.inlineChange as {
+    expectedContentFingerprint: string;
+    expectedRaw: JsonMlElement;
+  };
+  expect(expectedContentFingerprint).toMatch(/^[a-f0-9]{64}$/);
+
   server.setWsBehavior({
     kind: "ack_mutate_persisted_document",
     mutateDocument({ parts }) {
-      parts[id]!.data = { latex: "x^3" };
+      parts[id]!.data = { formula: "x^3" };
     },
   });
 
@@ -163,6 +171,15 @@ it("压缩快照改变表格中未编辑对象的插件部件时返回核验失�
     errorCode: "WRITE_VERIFICATION_FAILED",
     details: { snapshotCompacted: true, reasons: expect.arrayContaining([expect.stringContaining(id)]) },
   });
+
+  const altered = await read();
+  expect(altered.response).toMatchObject({
+    ok: true,
+    data: { baseVersion: 175, appliedDeltaCount: 0, blocks: [{ raw: keep }, { raw: expectedRaw }] },
+  });
+  if (!altered.response.ok) throw new Error(altered.stdout);
+  expect(altered.response.data.contentFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(altered.response.data.contentFingerprint).not.toBe(expectedContentFingerprint);
 });
 
 function tableWithRichCell(paragraph: unknown): JsonMlElement {
@@ -228,6 +245,16 @@ it("同一单元格的其他段落有相同原文时阻断替换", async () => {
   expect(server.wsConnections).toHaveLength(0);
 });
 
+it("同一单元格的原生代码块含相同文字时拒绝替换", async () => {
+  const table = structuredClone(sample.before) as JsonMlElement;
+  mergedCell(table).push(["code", { uuid: "sample-cell-code", syntax: "text", code: "输出原值" }]);
+  const { server, update } = await setup(table);
+
+  const result = await update([...replaceMergedCell, "--dry-run"]);
+  expect(result.response, result.stdout).toMatchObject({ ok: false, errorCode: "AMBIGUOUS_MATCH" });
+  expect(server.wsConnections).toHaveLength(0);
+});
+
 it("原文只在单元格内的非段落块中出现时阻断替换", async () => {
   const table = structuredClone(sample.before) as JsonMlElement;
   mergedCell(table).push(["h2", { uuid: "sample-cell-heading" }, "小标题"]);
@@ -237,7 +264,7 @@ it("原文只在单元格内的非段落块中出现时阻断替换", async () =
   expect(result.response, result.stdout).toMatchObject({
     ok: false,
     errorCode: "INVALID_ARGUMENT",
-    message: expect.stringContaining("不支持行内更新的单元格内容"),
+    message: expect.stringContaining("不支持段内更新的单元格内容"),
   });
   expect(server.wsConnections).toHaveLength(0);
 });

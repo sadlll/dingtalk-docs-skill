@@ -58,7 +58,11 @@ export function hasCommentAnchorAttr(attrs: Record<string, unknown>): boolean {
 }
 
 export function hasFootnoteRefAttr(attrs: Record<string, unknown>): boolean {
-  return Array.isArray(attrs.refs) && attrs.refs.length > 0;
+  const { refs } = attrs;
+  if (Array.isArray(refs)) return refs.length > 0;
+  if (!isPlainObject(refs)) return false;
+  if (Array.isArray(refs.value)) return refs.value.length > 0;
+  return Object.keys(refs).length > 0;
 }
 
 export function wrapFencedCodeBlock(codeText: string, syntax: string): string {

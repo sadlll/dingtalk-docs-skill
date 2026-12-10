@@ -16,9 +16,11 @@
 | `PROTOCOL_ERROR` (6) | 网络异常、WS 超时或协议响应异常 | 读/预览阶段可重试一次；写提交阶段必须先 `doc read --with-ids` 确认是否已落地再决定下一步 |
 | `INVALID_ARGUMENT` (2) | 命令、参数组合或白板/标题输入非法 | 执行 `dtdoc <group> <command> --help` 核对正确参数后修正重试（`-` 开头标题改用 `--title=<值>`） |
 
-## 行内更新的回读核验
+## 段内更新的回读核验
 
-- `data.verificationStatus: "verified"` 表示压缩快照已核对目标和既有结构，可报告「已核验」。
-- `data.verificationStatus: "pending"` 表示服务端已确认接收，可报告「已提交，待核验」。用 `dtdoc doc read <url|nodeId> --format json` 回读，等 `data.appliedDeltaCount === 0` 且 `data.baseVersion >= ackVersion` 后，用原块 ID 找到 `data.blocks[].raw`，与回执的 `data.inlineChange.expectedRaw` 核对。单元格替换时核对整张表，包括合并范围、底色及其他单元格。需要确认非目标块时，核对写入前后的 JSON 回读。若压缩快照有差异，报告核验失败及差异。
-- `details.submissionStatus: "unknown"` 表示增量已发出但接收结果不明确。先以同样的只读命令回读。核对压缩快照的 `baseVersion > details.baseRevision` 且目标结构等于 `details.inlineChange.expectedRaw` 时，可报告压缩快照中已看到预期改动。若证据不足，报告提交结果仍不明确。
-- 待核验、核验失败及提交结果不明确时，回读不得再次执行 `doc update --yes`。旧修订版本冲突时，回到读、预检、提交的顺序。
+用 `dtdoc doc read <url|nodeId> --format json` 回读同一文档。仅当 `data.appliedDeltaCount === 0` 且 `data.baseVersion === data.revision` 时，以该压缩快照核验。比较回读的 `data.contentFingerprint` 和预期的 `inlineChange.expectedContentFingerprint`。指纹覆盖完整正文 JSONML 和所有非主文档部件。
+
+- `data.verificationStatus: "verified"` 表示 CLI 已根据压缩快照核对预期改动和保真范围，可报告「已核验」。
+- `data.verificationStatus: "pending"` 表示服务端已确认接收，可报告「已提交，待核验」。等压缩快照的 `baseVersion >= data.ackVersion` 后，比对提交回执的 `data.inlineChange.expectedContentFingerprint`。相同可报告「已核验」。有差异则报告当前压缩快照核验失败。
+- `details.submissionStatus: "unknown"` 表示增量已发出但接收结果不明确。仅当压缩快照的 `baseVersion > details.baseRevision` 且指纹与 `details.inlineChange.expectedContentFingerprint` 相同，可报告压缩快照中已看到预期改动且保真范围一致。证据不足时，报告提交结果仍不明确。
+- 可通过块 ID 找到回读的 `data.blocks[].raw`，与 `inlineChange.expectedRaw` 比较以定位段落或整张表的差异。待核验、核验失败及提交结果不明确时，只回读，避免重复追加。修订冲突时回到读、预检、提交的顺序。

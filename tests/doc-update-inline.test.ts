@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import type { JsonMlElement } from "../src/adapters/types.js";
-import { runCli } from "../src/cli/run-cli.js";
+import { runCli, type CliDependencies } from "../src/cli/run-cli.js";
 import fixture from "./fixtures/adoc-inline-compaction.json";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
 import type { FakeAlidocsServer } from "./helpers/fake-alidocs-server.js";
@@ -15,13 +15,17 @@ afterEach(() => harness.cleanup());
 const nodeId = "nodeInlineText01";
 const keep: JsonMlElement = ["p", { uuid: "untouched" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "其他段落"]]];
 
-async function setup(paragraph = fixture.paragraphAppend.before as JsonMlElement) {
+async function setup(
+  paragraph = fixture.paragraphAppend.before as JsonMlElement,
+  packageOptions?: Parameters<typeof buildAdocPackage>[1],
+) {
   const server = await harness.startServer();
-  server.setDocument({ nodeId, title: "测试文字文档", baseVersion: 178, packageContent: buildAdocPackage([keep, paragraph]) });
+  server.setDocument({ nodeId, title: "测试文字文档", baseVersion: 178, packageContent: buildAdocPackage([keep, paragraph], packageOptions) });
   const env = harness.createTestEnv(server);
   return {
     server,
-    update: (args: string[]) => runCli(["doc", "update", nodeId, "--mode", "inline", "--block-id", "sample-p-1", ...args], { env }),
+    update: (args: string[], fetchImpl?: CliDependencies["fetchImpl"]) =>
+      runCli(["doc", "update", nodeId, "--mode", "inline", "--block-id", "sample-p-1", ...args], { env, fetchImpl }),
     read: () => runCli(["doc", "read", nodeId, "--format", "json"], { env }),
   };
 }
@@ -150,6 +154,7 @@ it("确认接收后仅回读，未压缩的追加结果保持待核验", async (
   const { server, update, read } = await setup();
   server.setWsBehavior({ kind: "ack_pending_compaction" });
 
+  const preview = await update(["--content", " 后续文字", "--dry-run"]);
   const written = await update(["--content", " 后续文字", "--revision", "178", "--yes"]);
   expect(written.response, written.stdout).toMatchObject({
     ok: true,
@@ -159,9 +164,18 @@ it("确认接收后仅回读，未压缩的追加结果保持待核验", async (
       verified: false,
       verificationStatus: "pending",
       verification: { snapshotCompacted: false, readBackBaseVersion: 178, readBackAppliedDeltaCount: 1 },
-      inlineChange: { expectedRaw: fixture.paragraphAppend.after },
+      inlineChange: {
+        expectedRaw: fixture.paragraphAppend.after,
+        expectedContentFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
     },
   });
+
+  if (!written.response.ok) throw new Error(written.stdout);
+  const { expectedContentFingerprint } = written.response.data.inlineChange as {
+    expectedContentFingerprint: string;
+  };
+  expect(preview.response).toMatchObject({ ok: true, data: { inlineChange: { expectedContentFingerprint } } });
 
   for (let i = 0; i < 2; i += 1) {
     expect((await read()).response).toMatchObject({
@@ -169,14 +183,77 @@ it("确认接收后仅回读，未压缩的追加结果保持待核验", async (
       data: { revision: 179, baseVersion: 178, appliedDeltaCount: 1, blocks: [{ raw: keep }, { raw: fixture.paragraphAppend.after }] },
     });
   }
+  // Object property order can differ after compaction.
+  const reordered = JSON.parse(JSON.stringify(fixture.paragraphAppend.after, (_key, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).reverse())
+      : value,
+  )) as JsonMlElement;
   server.setDocument({
     nodeId,
     baseVersion: 179,
-    packageContent: buildAdocPackage([keep, fixture.paragraphAppend.after as JsonMlElement]),
+    packageContent: buildAdocPackage([keep, reordered]),
   });
   expect((await read()).response).toMatchObject({
     ok: true,
-    data: { revision: 179, baseVersion: 179, appliedDeltaCount: 0, blocks: [{ raw: keep }, { raw: fixture.paragraphAppend.after }] },
+    data: {
+      revision: 179,
+      baseVersion: 179,
+      appliedDeltaCount: 0,
+      contentFingerprint: expectedContentFingerprint,
+      blocks: [{ raw: keep }, { raw: fixture.paragraphAppend.after }],
+    },
+  });
+  server.setDocument({ nodeId, baseVersion: 180, packageContent: buildAdocPackage([reordered]) });
+  const altered = await read();
+  expect(altered.response).toMatchObject({
+    ok: true,
+    data: { appliedDeltaCount: 0, blocks: [{ raw: fixture.paragraphAppend.after }] },
+  });
+  if (!altered.response.ok) throw new Error(altered.stdout);
+  expect(altered.response.data.contentFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(altered.response.data.contentFingerprint).not.toBe(expectedContentFingerprint);
+  expect(submittedDeltas(server)).toHaveLength(1);
+});
+
+it.each([
+  [1, "verified"],
+  [3, "pending"],
+] as const)("已确认提交的 HTTP 回读中断 %s 次，状态为 %s", async (interruptions, status) => {
+  const { server, update, read } = await setup();
+  let documentDataRequests = 0;
+  const fetchImpl: typeof fetch = (input, init) => {
+    if (String(input).endsWith("/api/document/data")) {
+      documentDataRequests += 1;
+      if (documentDataRequests > 1 && documentDataRequests <= interruptions + 1) {
+        return Promise.resolve(new Response(new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError("测试响应流中断"));
+          },
+        })));
+      }
+    }
+    return fetch(input, init);
+  };
+
+  const written = await update(["--content", " 后续文字", "--revision", "178", "--yes"], fetchImpl);
+  expect(written.response, written.stdout).toMatchObject({
+    ok: true,
+    data: {
+      applied: true,
+      ackVersion: 179,
+      verified: status === "verified",
+      verificationStatus: status,
+      verification: {
+        snapshotCompacted: status === "verified",
+        ...(status === "pending" ? { readBackError: expect.stringContaining("测试响应流中断") } : {}),
+      },
+    },
+  });
+  expect(documentDataRequests).toBe(status === "pending" ? 4 : 3);
+  expect((await read()).response).toMatchObject({
+    ok: true,
+    data: { baseVersion: 179, appliedDeltaCount: 0, blocks: [{ raw: keep }, { raw: fixture.paragraphAppend.after }] },
   });
   expect(submittedDeltas(server)).toHaveLength(1);
 });
@@ -223,9 +300,14 @@ it("提交后连接断开且无 ack 时先回读，追加只写入一次", async
       inlineChange: { expectedRaw: fixture.paragraphAppend.after },
     },
   });
+  if (written.response.ok || !written.response.details) throw new Error(written.stdout);
+  const { expectedContentFingerprint } = written.response.details.inlineChange as {
+    expectedContentFingerprint: string;
+  };
+  expect(expectedContentFingerprint).toMatch(/^[a-f0-9]{64}$/);
   expect((await read()).response).toMatchObject({
     ok: true,
-    data: { revision: 179, baseVersion: 179, appliedDeltaCount: 0, blocks: [{ raw: keep }, { raw: fixture.paragraphAppend.after }] },
+    data: { revision: 179, baseVersion: 179, appliedDeltaCount: 0, contentFingerprint: expectedContentFingerprint, blocks: [{ raw: keep }, { raw: fixture.paragraphAppend.after }] },
   });
   expect(submittedDeltas(server)).toHaveLength(1);
 });
@@ -245,6 +327,38 @@ it("替换统一组合样式的局部文字，保留叶子其余文本", async (
       "p", { uuid: "sample-p-1" },
       ["span", { "data-type": "text" }, ["span", style, "前😀**新值**后"]],
     ] }] },
+  });
+});
+
+it("段落内公式参与原文唯一性判定，普通文字仍按所属文本 span 的偏移替换", async () => {
+  const id = "sample-inline-formula-part";
+  const type = "application/x-alidocs-plugin-formula";
+  const formula = ["tag", {
+    uuid: "sample-inline-formula", tagType: "hetu", metadata: { id, type },
+  }];
+  const paragraph = (text: string): JsonMlElement => [
+    "p", { uuid: "sample-p-1" }, formula,
+    ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, text]],
+  ];
+  const { server, update, read } = await setup(paragraph("x^2：旧值"), {
+    extraParts: { [id]: { id, type, version: 1, data: { formula: "x^2" } } },
+  });
+
+  const duplicate = await update(["--match", "x^2", "--content", "y", "--dry-run"]);
+  expect(duplicate.response, duplicate.stdout).toMatchObject({ ok: false, errorCode: "AMBIGUOUS_MATCH" });
+  expect(server.wsConnections).toHaveLength(0);
+
+  const result = await update(["--match", "旧值", "--content", "新值", "--revision", "178", "--yes"]);
+  expect(result.response, result.stdout).toMatchObject({
+    ok: true,
+    data: {
+      verified: true,
+      inlineChange: { beforeText: "x^2x^2：旧值", afterText: "x^2x^2：新值" },
+    },
+  });
+  expect((await read()).response).toMatchObject({
+    ok: true,
+    data: { blocks: [{ raw: keep }, { raw: paragraph("x^2：新值") }] },
   });
 });
 

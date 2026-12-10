@@ -178,7 +178,7 @@ function resolveOpaqueBlockClassification(
   return { type: tag, reason: `unsupported_block_tag:${tag}` };
 }
 
-function extractPlainText(
+export function extractPlainText(
   children: unknown[],
   parts?: Record<string, AlidocsPackagePart>,
 ): string {

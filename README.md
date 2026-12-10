@@ -226,9 +226,9 @@ dtdoc doc rename "<nodeId>" --title "项目架构设计（终稿）"
 | `overwrite` | 省略定位 | 必填 | 文档含保留块时须传 `--force` |
 | `inline` | 单个 `--block-id`；替换时传 `--match`，表格单元格另传 `--row` 与 `--column` | 非空单行纯文本 | 保留原块及改动范围外的内容，阻断触及链接、批注和脚注锚点的改动 |
 
-- 各模式共用 `--revision <rev>`、`--dry-run` 和 `--yes`。行内提交须使用预检返回的修订版本。`--position` 仅供 `insert` 使用。
+- 各模式共用 `--revision <rev>`、`--dry-run` 和 `--yes`。段内更新提交须使用预检返回的修订版本。`--position` 仅供 `insert` 使用。
 - 块级定位方式互斥。`--match` 在可编辑块的纯文本中做子串匹配，须唯一命中。区间包含两端，起点必须在终点之前或与终点相同。`insert` 和单块 `replace` 的 `--block-id` 只接受一个非空、不含逗号的 ID。`delete` 支持逗号分隔、重复传入 `--block-id` 或将两种写法合用。遇到空 ID、重复 ID 或缺失目标时整体拒绝。
-- 通过 `--content <text>`、`--content-file <path>` 或标准输入三选一提供内容。块级写入使用 Markdown，行内更新使用非空单行纯文本。
+- 通过 `--content <text>`、`--content-file <path>` 或标准输入三选一提供内容。块级写入使用 Markdown，段内更新使用非空单行纯文本。
 - 用 `doc read --with-ids` 得到最新的 `revision` 和块 ID。使用相同的内容、定位参数与修订版本先带 `--dry-run` 预览，确认后改用 `--yes` 提交。以下示例中的修订版本和块 ID 均需换成实际读到的值。
 
 ### 段内更新（`--mode inline`）
@@ -254,7 +254,7 @@ dtdoc doc update "<nodeId>" --mode inline --block-id "<tableBlockId>" \
 
 表格单元格的 `--row` 和 `--column` 从 1 开始。原文须在指定单元格内唯一命中。段内替换保留表格标识、合并范围、底色、其他单元格和改动范围外的行内对象。表格整体的块级操作仍受保留块门禁约束。[表格定位示例](references/visual-blocks.md#三表格单元格内替换)
 
-预检返回 `data.baseRevision` 及 `data.inlineChange`，包含块 ID、前后文字和可供回读核对的 `expectedRaw`。表格单元格替换还返回命中的行列。`--force` 对段内更新的修订版本校验无效。提交后只有覆盖 `ackVersion` 的压缩快照核对通过才返回 `verificationStatus: "verified"`。如返回 `"pending"` 或提交结果不明确，用 `doc read --format json` 回读。核验方法见 [行内更新的回读核验](references/error-recovery.md#行内更新的回读核验)。
+预检返回 `data.baseRevision` 及 `data.inlineChange`，包含块 ID、前后文字、目标块的预期 JSONML（`expectedRaw`）和完整正文与非主文档部件的预期指纹（`expectedContentFingerprint`）。表格单元格替换还返回命中的行列。`--force` 对段内更新的修订版本校验无效。提交后只有覆盖 `ackVersion` 的压缩快照核对通过才返回 `verificationStatus: "verified"`。如返回 `"pending"` 或提交结果不明确，用 `doc read --format json` 回读。核验方法见 [段内更新的回读核验](references/error-recovery.md#段内更新的回读核验)。
 
 ### 局部替换（`--mode replace`）
 

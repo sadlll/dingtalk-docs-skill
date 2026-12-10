@@ -21,6 +21,7 @@ import {
   resolveRuntimeConfig,
   type RuntimeConfig,
 } from "../config/runtime.js";
+import { fingerprintDocumentContent } from "../doc/content-fingerprint.js";
 import { readDocumentNode } from "../doc/http-reader.js";
 import type { UpdateModeRegistry } from "../doc/modes/index.js";
 import {
@@ -526,7 +527,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
   let cell: TableCellCoordinate | undefined;
   if (row !== undefined || column !== undefined) {
     if (mode !== "inline" || row === undefined || column === undefined) {
-      throw new CliError("INVALID_ARGUMENT", "参数 --row 与 --column 必须成对传入，且仅适用于 inline 模式的表格单元格替换。");
+      throw new CliError("INVALID_ARGUMENT", "参数 --row 与 --column 必须成对传入，且仅适用于 段内更新（--mode inline）的表格单元格替换。");
     }
     cell = { row, column };
   }
@@ -544,7 +545,7 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
     }
   } else if (mode === "inline") {
     if (blockIds.length !== 1 || !blockId?.trim() || blockId.includes(",")) {
-      throw new CliError("INVALID_ARGUMENT", "inline 模式需要一个非空、无逗号的 --block-id。");
+      throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）需要一个非空、无逗号的 --block-id。");
     }
     locator.blockId = blockId.trim();
   } else if (blockId !== undefined || match !== undefined) {
@@ -776,6 +777,9 @@ async function handleDocCommand(
         withIds: parsedArgs.withIds,
       });
       if (parsedArgs.format === "json") {
+        if (result.document.contentType === "adoc") {
+          baseData.contentFingerprint = fingerprintDocumentContent(result.document);
+        }
         baseData.blocks = parsedArgs.omitRaw
           ? result.document.blocks.map(({ raw: _raw, ...rest }) => rest)
           : result.document.blocks;
@@ -1023,7 +1027,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { name: "auth status", summary: "纯 HTTP 检查本机网页会话或 DINGTALK_COOKIE 是否有效" },
       { name: "auth logout", summary: "删除本机保存的网页会话文件" },
       { name: "doc read", summary: "读取单篇文字文档内容、blockId 与 revision（支持 --summary）" },
-      { name: "doc update", summary: "执行块级正文更新或段内纯文本更新" },
+      { name: "doc update", summary: "执行块级正文更新或段内更新" },
       { name: "doc rename", summary: "纯 HTTP 修改文档标题（Document Title）" },
       { name: "whiteboard preview", summary: "离线验证白板规格、计算画布宽高与推荐 height，并可选导出 SVG" },
       { name: "version", summary: "查看 dtdoc 版本信息（同 --version / -V）" },
@@ -1066,14 +1070,14 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
     description: "钉钉文字文档（adoc）读取、正文更新与标题重命名。",
     commands: [
       { name: "doc read", summary: "读取文档 Markdown / JSON 结构、块清单与修订版本" },
-      { name: "doc update", summary: "单文档串行段内、块级或整篇更新与写后回读校验" },
+      { name: "doc update", summary: "单文档段内更新、块级更新与写后回读校验" },
       { name: "doc rename", summary: "纯 HTTP 修改文档元数据标题" },
     ],
   },
   "doc.read": {
     topic: "doc.read",
     usage: "dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw] [--summary]",
-    description: "纯 HTTP 读取单篇 adoc 文档。",
+    description: "纯 HTTP 读取单篇 adoc 文档。详细 JSON 输出提供完整正文和非主文档部件的 contentFingerprint。",
     flags: [
       { flag: "--format <markdown|json>", description: "输出格式（默认 markdown；json 额外返回结构化 blocks）" },
       { flag: "--with-ids", description: "在 Markdown 与 blocks 中附带稳定 blockId 与块类型" },
@@ -1084,7 +1088,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
   "doc.update": {
     topic: "doc.update",
     usage: `dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [options]`,
-    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。inline 在既有段落或表格单元格内更新纯文本，保留原块和改动范围外的内容。跨样式或触及链接、批注、脚注锚点的替换会在预检阻断。提交后用覆盖 ack 的压缩快照核验；待核验时先用 doc read --format json 回读。",
+    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。段内更新（--mode inline）在既有段落或表格单元格内更新纯文本，保留原块和改动范围外的内容。跨样式或触及链接、批注、脚注锚点的替换会在预检阻断。提交后用覆盖 ack 的压缩快照核验；待核验时用 doc read --format json 回读并核对 contentFingerprint 与预期指纹。",
     modes: VALID_UPDATE_MODES,
     flags: [
       { flag: "--mode <mode>", description: `必填，支持 ${VALID_UPDATE_MODES.join(" / ")}` },
@@ -1098,7 +1102,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { flag: "--content <text>", description: "inline 传入非空单行纯文本，其他模式传入 Markdown 或声明式围栏内容。" },
       { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，Markdown 中的本地图片路径相对于文件目录解析。" },
       { flag: "--revision <rev>", description: "期望文档修订版本。inline 提交时必填，使用预检返回的 baseRevision。" },
-      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline 返回目标文字的前后对比、命中的单元格坐标（如适用）和 baseRevision。" },
+      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。段内更新返回目标文字前后对比、单元格坐标（如适用）、baseRevision 和 expectedContentFingerprint。" },
       { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
       { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },
     ],

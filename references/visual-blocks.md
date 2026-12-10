@@ -112,7 +112,7 @@ dtdoc doc update "<nodeId>" --mode inline --block-id "<tableBlockId>" \
 
 原文须在指定单元格内唯一命中，范围须落在一个段落的同一文本 span 内，并采用统一样式。替换继承默认、加粗、斜体、删除线或单线下划线样式，支持这些样式的组合。输入为非空单行纯文本。触及链接、批注或脚注锚点，或无法确定表格网格时，预检会阻断并给出原因。
 
-段内替换保留表格及子项 UUID、合并范围、底色、其他单元格和改动范围外的行内对象。收到 `verificationStatus: "pending"` 时，通过只读回读核对整张表的 `raw` 与 `data.inlineChange.expectedRaw`。见 [行内更新的回读核验](error-recovery.md#行内更新的回读核验)。
+段内替换保留表格及子项 UUID、合并范围、底色、其他单元格和改动范围外的行内对象。收到 `verificationStatus: "pending"` 时，只读核对压缩快照的正文与非主文档部件指纹。可比对整张表的 `raw` 和 `data.inlineChange.expectedRaw` 定位表格差异。见 [段内更新的回读核验](error-recovery.md#段内更新的回读核验)。
 
 ## 四、块级修订与保留块门禁
 

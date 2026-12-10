@@ -261,10 +261,10 @@ export async function executeDocumentUpdate(
   }
 
   if (cell && mode !== "inline") {
-    throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 inline 模式的表格单元格替换。");
+    throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 段内更新（--mode inline）的表格单元格替换。");
   }
   if (mode === "inline" && !dryRun && yes && expectedRevision === undefined) {
-    throw new CliError("INVALID_ARGUMENT", "inline 模式提交需要 --revision，请先预检并使用返回的 baseRevision。");
+    throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）提交需要 --revision，请先预检并使用返回的 baseRevision。");
   }
 
   // 0.5 在发起任何网络请求前通过已注册内容适配器执行同步 Fail-Fast 预检（如本地 PNG 校验）
@@ -420,7 +420,7 @@ export async function executeDocumentUpdate(
     );
   }
 
-  // 8. 写后自动纯 HTTP 回读。行内更新等待覆盖 ack 的压缩快照，再比较目标结构。
+  // 8. 写后自动纯 HTTP 回读。段内更新等待覆盖 ack 的压缩快照，再比较目标结构。
   const acknowledgedWrite = {
     mode: plan.mode,
     dryRun: false,
@@ -435,7 +435,7 @@ export async function executeDocumentUpdate(
     ...(plan.extraData ?? {}),
   };
   let readBack: ReadDocumentNodeResult | undefined;
-  let readBackError: CliError | undefined;
+  let readBackError: string | undefined;
   let snapshotCompacted = false;
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -444,8 +444,10 @@ export async function executeDocumentUpdate(
       snapshotCompacted = readBack.appliedDeltaCount === 0 &&
         (!isInline || readBack.baseVersion >= wsResult.ackVersion);
     } catch (error) {
-      if (!isInline || !(error instanceof CliError)) throw error;
-      readBackError = error;
+      if (!isInline) throw error;
+      readBackError = httpClient.redactor.redactString(
+        error instanceof Error ? error.message : String(error),
+      );
     }
     if (snapshotCompacted || !(attempt < readBackMaxSettleRetries)) break;
     if (readBackSettleMs > 0) {
@@ -473,7 +475,7 @@ export async function executeDocumentUpdate(
         verification: {
           ...verificationSnapshot,
           readBackTransport: "http",
-          ...(readBackError ? { readBackError: readBackError.message } : {}),
+          ...(readBackError ? { readBackError } : {}),
         },
       },
     };
