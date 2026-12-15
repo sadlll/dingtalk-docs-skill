@@ -303,6 +303,111 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 
 实测范围为单个文本 span 内的纯文本改动，覆盖默认样式追加、已验证样式的统一文字替换，以及合并并着色的单元格内默认样式替换。样本的改动范围避开链接、批注和脚注。跨 span、触及锚点及其他样式形态需独立取证。
 
+### 8. 表格单元格底色与文字颜色（#50）
+
+本节记录真实钉钉沙盒文档经纯 HTTP 读取、原生 WebSocket 协同增量提交、服务端快照压缩（`baseVersion === revision`、`appliedDeltaCount === 0`）与网页端阅读态/编辑态硬刷新渲染双验收后的表格着色协议规范，完整脱敏样本见 [adoc-table-style-compaction.json](../tests/fixtures/adoc-table-style-compaction.json)。
+
+#### 8.1 单元格底色（`tc.fill` 与 `t: 9` `pr.data`）
+
+- **真实生效属性键名是 `fill`，而非 `bgcolor`。** 实测表明，仅在 `tc` 上写 `bgcolor: "#FFF2CC"` 虽可保留在 JSONML 中，但钉钉网页端阅读态与编辑态均不渲染底色（`computedStyle.backgroundColor === "rgba(0, 0, 0, 0)"`）；钉钉原生调色板（`bi-toolbar-table-fill`）与网页渲染实际读取并渲染的是 `tc[1].fill`（`"#RRGGBB"` 十六进制字符串）。
+- **原地设置底色（`t: 9`）。** 路径 `p` 指向目标 `tc`（`[tableBlockIndex, trIndex, tcIndex]`），属性必须包裹在 `pr.data` 与 `ppr.data` 中，并携带既有单元格属性（如 `uuid`、`colSpan`、`rowSpan`、`vMerge`）与 `ppr.type: "table-cell"`：
+
+```json
+{
+  "t": 9,
+  "p": [42, 0, 1],
+  "pr": { "data": { "uuid": "<tcUuid>", "colSpan": 1, "rowSpan": 1, "fill": "#E8F2FE" } },
+  "ppr": { "data": { "uuid": "<tcUuid>", "colSpan": 1, "rowSpan": 1 }, "type": "table-cell" },
+  "v": 1,
+  "rt": "body"
+}
+```
+
+- **原地清除底色（推荐省略 `fill` 键）。** 在 `pr.data` 中省略 `fill` 键（`ppr.data` 保留原 `fill`），服务端压缩后会从 `tc[1]` 中**彻底删除** `fill` 属性，使无其他复杂特性的简单表格可干净回归纯简单表格 JSONML。
+- **钉钉网页端清色残留兼容。** 钉钉网页编辑器点击「无颜色」时发出 `pr.data.fill = null`，压缩后会留下 `"fill": null`。读侧解析与白名单校验必须将 `fill: null` 或 `fill: ""` 均视为「无底色」。
+
+#### 8.2 单元格文字颜色（`leaf.color` 与 `t: 0` / `t: 5`）
+
+- **压缩后叶子属性形态。** 文字颜色压缩在 `span[data-type="leaf"]` 的 `color` 属性上，取值为**纯字符串 `"#RRGGBB"`**（例如 `["span", { "bold": true, "color": "#646568", "data-type": "leaf" }, "加粗"]`），不是 `{ "value": "#..." }` 对象。
+- **原地设置与覆盖文字颜色（`t: 0` 添加标记）。** 路径 `p` 指向 `span[data-type="text"]`（`[tableBlockIndex, trIndex, tcIndex, pIndex, spanIndex]`，若位于 `inlineCode` 或 `a` 内则继续下钻到其子 `span[data-type="text"]`），`o` 为字符偏移、`l` 为字符长度，`m` 为 `{"t":"color","d":{"value":"#RRGGBB"}}`：
+
+```json
+{
+  "t": 0,
+  "p": [42, 0, 1, 0, 0],
+  "o": 0,
+  "l": 6,
+  "m": { "t": "color", "d": { "value": "#1564DC" } },
+  "v": 1,
+  "rt": "body"
+}
+```
+
+  - 单条 `t: 0` 即可直接设置或覆盖已有文字颜色（实测 `#1564DC` → `#123456` 单步压缩生效），且原位保留同一文本 span 内各叶子的 `bold`、`italic`、`strike`、`underline` 与锚点属性，无需删插文本。
+- **原地清除文字颜色（`t: 5` 移除标记）。** 使用 `t: 5` 并**必须传入与目标叶子当前颜色完全一致的 `m.d.value`**（若单格内含混合文字色，需按各带色叶子分段分别发出对应 `o`、`l` 与当前色值的 `t: 5`）：
+
+```json
+{
+  "t": 5,
+  "p": [42, 0, 1, 0, 0],
+  "o": 0,
+  "l": 6,
+  "m": { "t": "color", "d": { "value": "#123456" } },
+  "v": 1,
+  "rt": "body"
+}
+```
+
+  - 单独发送精确匹配的 `t: 5` 即可在压缩后**彻底移除** `leaf[1].color` 键，并完整保留 `bold`/`italic`/`strike` 等其他样式。
+  - **钉钉网页端清色残留兼容。** 钉钉网页编辑器点击「默认」时先发 `t: 5` 再发一条 `t: 0`（`m.d.value: ""`），压缩后会在叶子上留下 `"color": ""`。读侧解析与简单表格白名单校验必须将 `color: ""` 视为「无自定义文字颜色」。
+
+#### 8.3 钉钉原生色板与 `#RRGGBB` 兼容性
+
+从钉钉网页编辑器 `bi-toolbar-table-fill`（表格底色）与 `bi-toolbar-color`（文字颜色，默认色 `#2C2C2B`）采集到内置两套完整色卡：**「标准色卡」**（7×10，共 70 色）与**「艺术色卡」**（6×10 有效色块，共 60 色），完整色卡矩阵见 [adoc-table-style-compaction.json](../tests/fixtures/adoc-table-style-compaction.json) 的 `nativePalettes` 字段。
+
+七组语义色的权威原生映射（全部取自上述钉钉原生色卡，确保同类语义色底字搭配具备良好可读对比度）：
+
+| 语义色名 | 底色浅色值（`fill`） | 原生色卡来源 | 文字可读前景色（`color`） | 原生色卡来源 | 对比度（字/底 · 字/白） |
+| --- | --- | --- | --- | --- | --- |
+| `gray` | `#F5F6F7` | 艺术色卡 R2C2 | `#646568` | 艺术色卡 R4C1 | 5.39:1 · 5.83:1 |
+| `blue` | `#E8F2FE` | 艺术色卡 R2C7 | `#1564DC` | 艺术色卡 R6C7 | 4.77:1 · 5.40:1 |
+| `green` | `#ECF9F0` | 艺术色卡 R2C6 | `#0F7B6C` | 艺术色卡 R1C6 | 4.76:1 · 5.16:1 |
+| `yellow` | `#FFF3CE` | 标准色卡 R3C8 | `#7F6100` | 标准色卡 R7C8 | 5.25:1 · 5.81:1 |
+| `orange` | `#FEF6E9` | 艺术色卡 R2C4 | `#C65A14` | 标准色卡 R6C6 | 4.02:1 · 4.31:1 |
+| `red` | `#FEF3F3` | 艺术色卡 R2C10 | `#BB2626` | 艺术色卡 R6C10 | 5.65:1 · 6.14:1 |
+| `purple` | `#F0EBF7` | 艺术色卡 R2C8 | `#6940A5` | 艺术色卡 R1C8 | 6.23:1 · 7.30:1 |
+
+- **任意 `#RRGGBB` 十六进制色值兼容性结论：服务端压缩与网页渲染均完整支持，无固定色板白名单限制。** 实测非色卡色值 `#E6F7FF`（单元格底色）与 `#123456`（文字颜色）均通过服务端快照压缩（`baseVersion === revision`、`appliedDeltaCount === 0`），且在新开无缓存 Chrome 硬刷新后的阅读态与编辑态中分别精确渲染为 `rgb(230, 247, 255)` 与 `rgb(18, 52, 86)`（与钉钉界面提供「其他颜色」自定义取色器一致）。
+
+#### 8.4 复杂表格保真、链接文字色表现与实测记录
+
+在含 `colSpan: 2, rowSpan: 2` / `vMerge: "continue"` 合并单元格、双段落、`bold`/`italic`/`strike`、`inlineCode`、数学公式（`application/x-alidocs-plugin-formula`）、行内链接（`a[href]`）、空单元格及未触及既有底色单元格（`#FFF3CE`）的复杂表格样例上执行单次原子提交与清色回读：
+
+| 实测项 | 写前修订版本 | 服务端确认 | 首次回读 `baseVersion / appliedDeltaCount` | 压缩回读 `baseVersion / appliedDeltaCount` | 结果 |
+| --- | ---: | ---: | --- | --- | --- |
+| 原生色板设置底色（`t: 9` `pr.data.fill`） | 208 | 209 | 207 / 2 | 209 / 0 | `tc.fill = "#E8F2FE"` |
+| 任意十六进制设置底色（`#E6F7FF`） | 211 | 212 | 210 / 2 | 212 / 0 | `tc.fill = "#E6F7FF"` |
+| 省略键清除底色（`pr.data` 去除 `fill`） | 212 | 213 | 212 / 1 | 213 / 0 | `tc.fill` 键彻底移除 |
+| 原生色板设置文字颜色（`t: 0`） | 214 | 215 | 213 / 2 | 215 / 0 | `leaf.color = "#1564DC"` |
+| 任意十六进制覆盖文字颜色（单步 `t: 0`） | 215 | 216 | 215 / 1 | 216 / 0 | `leaf.color = "#123456"` |
+| 精确值清除文字颜色（单步 `t: 5`） | 217 | 218 | 217 / 1 | 218 / 0 | `leaf.color` 键彻底移除 |
+| 复杂表格单次原子批量着色 | 219 | 220 | 219 / 1 | 220 / 0 | 整表与其余 42 块 / 14 非主部件全保真 |
+| 合并单元格多段多样式原子清色 | 220 | 221 | 220 / 1 | 221 / 0 | `fill`/`color` 清空，富文本与公式全保留 |
+
+- **网页硬刷新（阅读态 & 编辑态）核验**：
+  - 合并单元格 `(1,1)` 精确渲染 `rgb(245, 246, 247)` 底色与 `rgb(100, 101, 104)` 文字色；加粗（`font-weight: 700`）、斜体（`italic`）、删除线（`line-through`）、公式（`E=mc^2`）与未触及单元格 `(3,3)` 的 `#FFF3CE` 底色均完整保留；空单元格 `(2,3)` 正常渲染 `#FEF3F3` 底色。
+  - **链接内文字设色的钉钉原生表现**：对 `a > span[data-type="text"]` 执行 `t: 0` 设色（实测 `(3,1)` 设为 `#BB2626`、`(1,1)` 设为 `#646568`）后，压缩快照完整保留 `a.href` 并在链接内叶子写入 `color`；钉钉网页端在**阅读态与编辑态均会将该颜色同时应用到 `<a>` 元素及其内部 `<span>` 上**（覆盖默认链接蓝，实测渲染为 `rgb(187, 38, 38)` 与 `rgb(100, 101, 104)`），点击链接语义不受破坏。
+  - **`inlineCode` 内文字设色表现**：对 `inlineCode > span[data-type="text"]` 执行 `t: 0` 设色后，压缩快照保留 `inlineCode` 结构，网页端保留 `<code>` 容器并在其内部 `<span>` 渲染目标文字颜色。
+
+#### 8.5 已实测的无效形态与实现注意事项
+
+以下操作均收到 WebSocket `ack`，但经服务端快照压缩（`appliedDeltaCount === 0`）后**静默失效（目标节点原样不变）**，均已收录于脱敏样本的 `compactedNoOps`：
+1. 对 `tc` 发出不带 `pr.data` 包装的扁平 `t: 9`（`pr: { fill: "#ECF9F0" }, ppr: {}`，修订版本 209→210）。
+2. 直接对 `span[data-type="leaf"]` 节点路径发出 `t: 9`（修订版本 207→208，随 209 压缩确认叶子未变）。
+3. 对 `span[data-type="text"]` 发出 `m.d: {}`（未提供当前色值）的 `t: 5` 清除颜色（修订版本 216→217）。
+
+> 工程实现提示：现有本地增量折叠器 `src/doc/delta-folder.ts` 尚未把 `t: 9` 的 `pr.data` 展平到节点属性对象上，也尚未实现 `t: 0` / `t: 5` 标记增删折叠；后续落地 `--mode table-style` 与仿真服务回归测试时需同步补齐这两类操作的本地折叠语义，使其与上述真实服务端压缩结果一致。
+
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。
