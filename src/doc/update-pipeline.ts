@@ -1,4 +1,3 @@
-import { parseTableStyleSpec } from "../adapters/adoc/table-style.js";
 import {
   createDefaultContentAdapterRegistry,
   type ContentAdapterRegistry,
@@ -25,17 +24,17 @@ import type { BlockLocatorOptions } from "./modes/target.js";
 
 /**
  * 共享文档安全写入管线：
- * 供 append、insert、replace、delete、overwrite、inline 更新模式共同复用。
+ * 供 append、insert、replace、delete、overwrite、inline、table-style 更新模式共同复用。
  *
  * 强制安全执行顺序：
  * 1. 纯 HTTP 读取目标文字文档，获取最新修订版本（Revision）、docKey、accessToken 与规范化块列表
- * 2. 乐观锁校验：inline 提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
+ * 2. 乐观锁校验：inline 与 table-style 提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
  * 3. 调用对应更新模式（Update Mode）处理器生成变更计划（OT 操作序列、目标块、新增块、风险评估、回读校验器）
  * 4. --dry-run 门禁：直接返回变更计划，零 WebSocket 建连、零远端写入
  * 5. 模式级写前硬护栏（如 overwrite 的 UNSUPPORTED_OVERWRITE_RISK）
  * 6. --yes 确认门禁：未显式传入 --yes 时拒绝提交，返回 CONFIRMATION_REQUIRED
  * 7. 原生 WebSocket /ws/editing/v3.2 提交 /create -> /s/delta -> ack
- * 8. 纯 HTTP 回读校验。inline 收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
+ * 8. 纯 HTTP 回读校验。inline 与 table-style 收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
  */
 
 export const VALID_UPDATE_MODES = [
@@ -144,6 +143,7 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
   force: boolean;
   position?: InsertPosition;
   cell?: TableCellCoordinate;
+  redactText?: (text: string) => string;
   generateUuid?: () => string;
 }
 
@@ -274,18 +274,29 @@ export async function executeDocumentUpdate(
   if (cell && mode !== "inline") {
     throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 段内更新（--mode inline）的表格单元格替换。");
   }
-  if (mode === "inline" && !dryRun && yes && expectedRevision === undefined) {
-    throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）提交需要 --revision，请先预检并使用返回的 baseRevision。");
+  if (
+    (mode === "inline" || mode === "table-style") &&
+    !dryRun &&
+    yes &&
+    expectedRevision === undefined
+  ) {
+    const modeLabel =
+      mode === "inline"
+        ? "段内更新（--mode inline）"
+        : "表格着色（--mode table-style）";
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `${modeLabel}提交需要 --revision，请先预检并使用返回的 baseRevision。`,
+      { field: "revision" },
+    );
   }
 
   // 0.5 在发起任何网络请求前执行同步 Fail-Fast 预检（如 table-style 声明式规则校验、本地 PNG 校验）
   const resolvedAdapterRegistry =
     adapterRegistry ?? createDefaultContentAdapterRegistry();
-  if (mode === "table-style") {
-    parseTableStyleSpec(markdownContent);
-  } else if (mode !== "delete" && mode !== "inline") {
+  if (mode !== "delete" && mode !== "inline") {
     for (const adapter of resolvedAdapterRegistry.listAdapters()) {
-      adapter.preflightUpdateContent?.(markdownContent, { contentBaseDir });
+      adapter.preflightUpdateContent?.(markdownContent, { mode, contentBaseDir });
     }
   }
 
@@ -330,6 +341,7 @@ export async function executeDocumentUpdate(
     match,
     position,
     cell,
+    redactText: (text) => httpClient.redactor.redactString(text),
     generateUuid,
   };
 

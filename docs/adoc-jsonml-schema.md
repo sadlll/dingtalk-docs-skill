@@ -406,7 +406,7 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 2. 直接对 `span[data-type="leaf"]` 节点路径发出 `t: 9`（修订版本 207→208，随 209 压缩确认叶子未变）。
 3. 对 `span[data-type="text"]` 发出 `m.d: {}`（未提供当前色值）的 `t: 5` 清除颜色（修订版本 216→217）。
 
-> 工程实现提示：现有本地增量折叠器 `src/doc/delta-folder.ts` 尚未把 `t: 9` 的 `pr.data` 展平到节点属性对象上，也尚未实现 `t: 0` / `t: 5` 标记增删折叠；后续落地 `--mode table-style` 与仿真服务回归测试时需同步补齐这两类操作的本地折叠语义，使其与上述真实服务端压缩结果一致。
+> 工程实现说明：本地增量折叠器 `src/doc/delta-folder.ts` 已实现 `t: 9` 的 `pr.data` 展平与 `t: 0` / `t: 5` 标记增删折叠，并通过 `tests/doc-table-style-schema-and-compaction.test.ts` 与 `tests/doc-update-table-style.test.ts` 基于 #50 实测压缩样本验证与上述真实服务端压缩结果一致。
 
 ## 配套确定性校验与沙盒回归
 

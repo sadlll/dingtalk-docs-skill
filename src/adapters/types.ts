@@ -231,7 +231,7 @@ export interface ContentAdapter {
   /** 可选：写前同步 Fail-Fast 内容预检（在发起任何远端 HTTP/WS 请求之前执行） */
   preflightUpdateContent?(
     content: string,
-    options: { contentBaseDir?: string },
+    options: { mode?: UpdateMode; contentBaseDir?: string },
   ): void;
   /** 可选：为该内容类型规划写前 OT 操作序列、风险摘要与写后回读校验器 */
   planUpdate?(input: AdapterUpdatePlanInput): UpdatePlan;

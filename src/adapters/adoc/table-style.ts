@@ -4,8 +4,13 @@ import { isPlainObject } from "../../utils/guards.js";
 import type { AlidocsPackagePart, JsonMlElement } from "../types.js";
 import { applyTextSpanMarkDelta, isTextSpan, readTextLeaves } from "./inline-text.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
-import { readVisibleTableGrid, type PositionedCell } from "./table-grid.js";
 import {
+  listPhysicalTableCells,
+  readVisibleTableGrid,
+  type PositionedCell,
+} from "./table-grid.js";
+import {
+  SKIPPED_TEXT_COLOR_TAGS,
   formatCellTextPreview,
   isCellBackgroundAttrKey,
   readCellBackgroundColor,
@@ -131,7 +136,6 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set(["rules"]);
 const ALLOWED_RULE_KEYS = new Set(["cell", "row", "column", "range", "background", "textColor"]);
 const ALLOWED_CELL_KEYS = new Set(["row", "column"]);
 const ALLOWED_RANGE_KEYS = new Set(["startRow", "endRow", "startColumn", "endColumn"]);
-const SKIPPED_TEXT_COLOR_TAGS = new Set(["tag", "br", "img", "card"]);
 const SEMANTIC_COLOR_NAMES = Object.keys(TABLE_STYLE_SEMANTIC_COLORS);
 
 function invalidRule(
@@ -413,6 +417,18 @@ function hasAnyLegacyBackgroundAttr(attrs: Record<string, unknown>): boolean {
   return Object.keys(attrs).some((key) => key !== "fill" && isCellBackgroundAttrKey(key));
 }
 
+function cloneWithoutBackgroundAttrs(
+  tcAttrs: Record<string, unknown>,
+): Record<string, unknown> {
+  const nextAttrs = structuredClone(tcAttrs);
+  for (const key of Object.keys(nextAttrs)) {
+    if (isCellBackgroundAttrKey(key)) {
+      delete nextAttrs[key];
+    }
+  }
+  return nextAttrs;
+}
+
 function buildNextTcAttrsForBackground(
   tcAttrs: Record<string, unknown>,
   action: TableStyleColorAction,
@@ -422,13 +438,7 @@ function buildNextTcAttrsForBackground(
     if (currentBg === null) {
       return { changed: false, nextAttrs: structuredClone(tcAttrs) };
     }
-    const nextAttrs = structuredClone(tcAttrs);
-    for (const key of Object.keys(nextAttrs)) {
-      if (isCellBackgroundAttrKey(key)) {
-        delete nextAttrs[key];
-      }
-    }
-    return { changed: true, nextAttrs };
+    return { changed: true, nextAttrs: cloneWithoutBackgroundAttrs(tcAttrs) };
   }
 
   const exactFillMatches =
@@ -439,12 +449,7 @@ function buildNextTcAttrsForBackground(
     return { changed: false, nextAttrs: structuredClone(tcAttrs) };
   }
 
-  const nextAttrs = structuredClone(tcAttrs);
-  for (const key of Object.keys(nextAttrs)) {
-    if (isCellBackgroundAttrKey(key)) {
-      delete nextAttrs[key];
-    }
-  }
+  const nextAttrs = cloneWithoutBackgroundAttrs(tcAttrs);
   nextAttrs.fill = action.hex;
   return { changed: true, nextAttrs };
 }
@@ -630,13 +635,7 @@ export function planTableStyleUpdates(params: {
     );
   }
 
-  const physicalCells: PositionedCell[] = [];
-  for (const [rowIndex, row] of grid.rows.entries()) {
-    const rowPhysical = row.cells
-      .filter((cell) => cell.rowIndex === rowIndex)
-      .sort((left, right) => left.startColumn - right.startColumn);
-    physicalCells.push(...rowPhysical);
-  }
+  const physicalCells = listPhysicalTableCells(grid);
 
   interface CellIntent {
     cell: PositionedCell;

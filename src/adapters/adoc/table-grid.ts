@@ -99,3 +99,17 @@ export function readVisibleTableGrid(table: JsonMlElement): TableGrid | undefine
 
   return rows.length && columnCount ? { rows, columnCount } : undefined;
 }
+
+/**
+ * 按可见行优先、列递增顺序列出所有物理单元格（去重纵向合并跨行延续引用）。
+ */
+export function listPhysicalTableCells(grid: TableGrid): PositionedCell[] {
+  const physicalCells: PositionedCell[] = [];
+  for (const [rowIndex, row] of grid.rows.entries()) {
+    const rowPhysical = row.cells
+      .filter((cell) => cell.rowIndex === rowIndex)
+      .sort((left, right) => left.startColumn - right.startColumn);
+    physicalCells.push(...rowPhysical);
+  }
+  return physicalCells;
+}

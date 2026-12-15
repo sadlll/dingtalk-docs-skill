@@ -24,7 +24,14 @@ import { verifyTargetedBodyReadBack } from "./targeted-body.js";
 
 export const tableStyleUpdateModeHandler: UpdateModeHandler = {
   mode: "table-style",
-  plan({ current, blockId, markdownContent }) {
+  plan({ current, blockId, match, markdownContent, redactText }) {
+    if (match !== undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "表格着色（--mode table-style）不支持模糊匹配 --match，请使用 --block-id 精确指定目标表格块。",
+        { field: "match" },
+      );
+    }
     if (!blockId) {
       throw new CliError(
         "INVALID_ARGUMENT",
@@ -55,6 +62,7 @@ export const tableStyleUpdateModeHandler: UpdateModeHandler = {
       spec,
       parts: document.parts,
       extractPlainText,
+      redactText,
     });
 
     const expectedBody = document.body.slice() as JsonMlElement;

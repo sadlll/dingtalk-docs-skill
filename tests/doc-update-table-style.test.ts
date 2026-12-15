@@ -3,7 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { JsonMlElement } from "../src/adapters/types.js";
+import { CliError } from "../src/cli/errors.js";
 import { runCli, type CliDependencies } from "../src/cli/run-cli.js";
+import { resolveRuntimeConfig } from "../src/config/runtime.js";
+import { executeDocumentUpdate } from "../src/doc/update-pipeline.js";
+import { SecretRedactor } from "../src/security/redaction.js";
+import { DingTalkHttpClient } from "../src/transport/http-client.js";
 import tableStyleFixture from "./fixtures/adoc-table-style-compaction.json";
 import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
 import { buildAdocPackage } from "./helpers/fake-alidocs-http.js";
@@ -1378,6 +1383,12 @@ describe("doc update --mode table-style 单元格底色原地着色与安全写�
       data: {
         modes: expect.arrayContaining(["table-style"]),
         description: expect.stringContaining("textColor"),
+        flags: expect.arrayContaining([
+          expect.objectContaining({
+            flag: "--revision <rev>",
+            description: expect.stringMatching(/inline.*table-style.*必填/),
+          }),
+        ]),
         examples: expect.arrayContaining([
           expect.stringContaining('"background":"gray","textColor":"gray"'),
           expect.stringContaining('"background":"none","textColor":"none"'),
@@ -2535,6 +2546,409 @@ describe("doc update --mode table-style 单元格文字颜色、富文本保真�
       details: {
         snapshotCompacted: true,
         reasons: expect.arrayContaining([expect.stringContaining("回读文字颜色不匹配")]),
+      },
+    });
+  });
+
+  it("提交 table-style --yes 时缺少 --revision 必须 Fail-Fast 拒绝（零 HTTP 与零 WS）", async () => {
+    const { server, run } = await setupDoc();
+    const httpBefore = server.requests.length;
+    const validRules = JSON.stringify({
+      rules: [{ cell: { row: 1, column: 1 }, background: "blue" }],
+    });
+
+    const missingRevision = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      validRules,
+      "--yes",
+    ]);
+    expect(missingRevision.exitCode).toBe(2);
+    expect(missingRevision.response, missingRevision.stdout).toMatchObject({
+      ok: false,
+      errorCode: "INVALID_ARGUMENT",
+      message: expect.stringContaining("--revision"),
+      details: { field: "revision" },
+    });
+    expect(server.requests.length).toBe(httpBefore);
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("零长度带色叶子不会导致单元格被误判为混合色或永久锁死为保留块，清除可见文字色后自动回归简单表格", async () => {
+    const zeroLenColoredTable: JsonMlElement = [
+      "table",
+      { uuid: simpleTableId, colsWidth: [180, 180] },
+      [
+        "tr",
+        { uuid: "tr-zl-1" },
+        buildLeafCell("tc-zl-1-1", "p-zl-1-1", "列一", {}, { bold: true }),
+        buildLeafCell("tc-zl-1-2", "p-zl-1-2", "列二", {}, { bold: true }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-zl-2" },
+        [
+          "tc",
+          { uuid: "tc-zl-2-1", colSpan: 1, rowSpan: 1 },
+          [
+            "p",
+            { uuid: "p-zl-2-1" },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf", color: "#BB2626" }, ""],
+              ["span", { "data-type": "leaf", color: "#1564DC" }, "可见蓝字"],
+            ],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-zl-2-2", colSpan: 1, rowSpan: 1 },
+          [
+            "p",
+            { uuid: "p-zl-2-2" },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf", color: "#BB2626" }, ""],
+              ["span", { "data-type": "leaf" }, "正常文本"],
+            ],
+          ],
+        ],
+      ],
+    ];
+
+    const { run, readJson } = await setupDoc([zeroLenColoredTable], { baseVersion: 20 });
+
+    // 1. 读侧元数据：零长度带色叶子不计入 textColors，也不误报混合色
+    const beforeRead = await readJson(["--omit-raw"]);
+    expect(beforeRead.exitCode, beforeRead.stdout).toBe(0);
+    expect(beforeRead.response, beforeRead.stdout).toMatchObject({
+      ok: true,
+      data: {
+        opaqueBlockCount: 1,
+        blocks: [
+          {
+            blockId: simpleTableId,
+            opaque: true,
+            table: {
+              cells: [
+                expect.objectContaining({ row: 1, column: 1, textColor: null, textColors: [], hasMixedTextColors: false }),
+                expect.objectContaining({ row: 1, column: 2, textColor: null, textColors: [], hasMixedTextColors: false }),
+                expect.objectContaining({
+                  row: 2,
+                  column: 1,
+                  textPreview: "可见蓝字",
+                  textColor: "#1564DC",
+                  textColors: ["#1564DC"],
+                  hasMixedTextColors: false,
+                }),
+                expect.objectContaining({
+                  row: 2,
+                  column: 2,
+                  textPreview: "正常文本",
+                  textColor: null,
+                  textColors: [],
+                  hasMixedTextColors: false,
+                }),
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    // 2. 清除 (2,1) 可见蓝字后，零长度带色叶子残留不会把表格永久锁死在保留块状态
+    const cleared = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 2, column: 1 }, textColor: "none" }] }),
+      "--revision",
+      "20",
+      "--yes",
+    ]);
+    expect(cleared.exitCode, cleared.stdout).toBe(0);
+    expect(cleared.response, cleared.stdout).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        verified: true,
+        verificationStatus: "verified",
+        tableStyleChange: {
+          changedCellCount: 1,
+          affectedCells: [
+            {
+              row: 2,
+              column: 1,
+              before: { textColor: "#1564DC", textColors: ["#1564DC"], hasMixedTextColors: false },
+              after: { textColor: null, textColors: [], hasMixedTextColors: false },
+            },
+          ],
+        },
+      },
+    });
+
+    // 3. 回读验证自动回归普通简单表格，且无混合色误报
+    const afterRead = await readJson(["--omit-raw"]);
+    expect(afterRead.exitCode, afterRead.stdout).toBe(0);
+    expect(afterRead.response, afterRead.stdout).toMatchObject({
+      ok: true,
+      data: {
+        opaqueBlockCount: 0,
+        hasOpaqueBlocks: false,
+        blocks: [
+          {
+            blockId: simpleTableId,
+            opaque: false,
+            table: {
+              cells: [
+                expect.objectContaining({ row: 1, column: 1, textColor: null, textColors: [], hasMixedTextColors: false }),
+                expect.objectContaining({ row: 1, column: 2, textColor: null, textColors: [], hasMixedTextColors: false }),
+                expect.objectContaining({ row: 2, column: 1, textColor: null, textColors: [], hasMixedTextColors: false }),
+                expect.objectContaining({ row: 2, column: 2, textColor: null, textColors: [], hasMixedTextColors: false }),
+              ],
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("十六进制色值大小写不敏感：#1564dc 与 #1564DC 统一归一化为大写，无误报混合色、同色短路 no-op 且清色精确移除", async () => {
+    const mixedCaseTable: JsonMlElement = [
+      "table",
+      { uuid: simpleTableId, colsWidth: [200, 200] },
+      [
+        "tr",
+        { uuid: "tr-case-1" },
+        [
+          "tc",
+          { uuid: "tc-case-1-1", colSpan: 1, rowSpan: 1, fill: "#e8f2fe" },
+          [
+            "p",
+            { uuid: "p-case-1-1" },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf", color: "#1564dc" }, "前段"],
+              ["span", { "data-type": "leaf", color: "#1564DC" }, "后段"],
+            ],
+          ],
+        ],
+        buildLeafCell("tc-case-1-2", "p-case-1-2", "无色"),
+      ],
+    ];
+
+    const { server, run, readJson } = await setupDoc([mixedCaseTable], { baseVersion: 30 });
+
+    // 1. 读侧元数据：大小写不同的相同十六进制色值归一化为大写，不误报 hasMixedTextColors
+    const readRes = await readJson(["--omit-raw"]);
+    expect(readRes.exitCode, readRes.stdout).toBe(0);
+    expect(readRes.response, readRes.stdout).toMatchObject({
+      ok: true,
+      data: {
+        blocks: [
+          {
+            blockId: simpleTableId,
+            table: {
+              cells: [
+                expect.objectContaining({
+                  row: 1,
+                  column: 1,
+                  background: "#E8F2FE",
+                  textColor: "#1564DC",
+                  textColors: ["#1564DC"],
+                  hasMixedTextColors: false,
+                }),
+                expect.objectContaining({
+                  row: 1,
+                  column: 2,
+                  background: null,
+                  textColor: null,
+                  textColors: [],
+                  hasMixedTextColors: false,
+                }),
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    // 2. 设置相同语义色 blue（#E8F2FE / #1564DC）命中 no-op 短路（零 WS）
+    const noOpRes = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({
+        rules: [{ cell: { row: 1, column: 1 }, background: "blue", textColor: "blue" }],
+      }),
+      "--revision",
+      "30",
+      "--yes",
+    ]);
+    expect(noOpRes.exitCode, noOpRes.stdout).toBe(0);
+    expect(noOpRes.response, noOpRes.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        applied: false,
+        noOp: true,
+        operationCount: 0,
+        newRevision: 30,
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 3. 清除底色与文字色：按各自原始大小写精确发出 t=5 并完整清色恢复简单表格
+    const clearRes = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({
+        rules: [{ cell: { row: 1, column: 1 }, background: "none", textColor: "none" }],
+      }),
+      "--revision",
+      "30",
+      "--yes",
+    ]);
+    expect(clearRes.exitCode, clearRes.stdout).toBe(0);
+    expect(clearRes.response, clearRes.stdout).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        verified: true,
+        verificationStatus: "verified",
+        tableStyleChange: {
+          affectedCells: [
+            {
+              row: 1,
+              column: 1,
+              before: {
+                background: "#E8F2FE",
+                textColor: "#1564DC",
+                textColors: ["#1564DC"],
+                hasMixedTextColors: false,
+              },
+              after: {
+                background: null,
+                textColor: null,
+                textColors: [],
+                hasMixedTextColors: false,
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("编程式调用 executeDocumentUpdate 传入 match 时拒绝并返回 INVALID_ARGUMENT（field: match）", async () => {
+    const { server } = await setupDoc();
+    const redactor = new SecretRedactor();
+    const config = resolveRuntimeConfig({
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+    });
+    const httpClient = new DingTalkHttpClient({
+      config,
+      session: {
+        source: "env",
+        cookieHeader: "doc_atoken=TABLE_STYLE_COOKIE_SECRET; XSRF-TOKEN=TABLE_STYLE_XSRF_SECRET",
+        xsrfToken: "TABLE_STYLE_XSRF_SECRET",
+        cookieCount: 2,
+      },
+      redactor,
+    });
+
+    let caught: unknown;
+    try {
+      await executeDocumentUpdate({
+        nodeId,
+        mode: "table-style",
+        blockId: simpleTableId,
+        match: "模块",
+        markdownContent: JSON.stringify({
+          rules: [{ cell: { row: 1, column: 1 }, background: "blue" }],
+        }),
+        dryRun: true,
+        yes: false,
+        force: false,
+        httpClient,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(CliError);
+    expect(caught).toMatchObject({
+      errorCode: "INVALID_ARGUMENT",
+      details: { field: "match" },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("--dry-run 预检输出的 textPreview 在截断前完成敏感信息脱敏，与 doc read 保持一致", async () => {
+    const secretTable: JsonMlElement = [
+      "table",
+      { uuid: simpleTableId, colsWidth: [320] },
+      [
+        "tr",
+        { uuid: "tr-sec-1" },
+        buildLeafCell(
+          "tc-sec-1-1",
+          "p-sec-1-1",
+          `凭据 ${".".repeat(85)} TABLE_STYLE_COOKIE_SECRET`,
+        ),
+      ],
+    ];
+    const { run } = await setupDoc([secretTable], { baseVersion: 40 });
+
+    const preview = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 1, column: 1 }, background: "gray" }] }),
+      "--dry-run",
+    ]);
+    expect(preview.exitCode, preview.stdout).toBe(0);
+    expect(preview.stdout).not.toContain("TABLE_STYLE_COOKIE_SECRET");
+    expect(preview.stdout).not.toContain("TABLE_ST");
+    expect(preview.response, preview.stdout).toMatchObject({
+      ok: true,
+      data: {
+        tableStyleChange: {
+          affectedCells: [
+            expect.objectContaining({
+              row: 1,
+              column: 1,
+              textPreview: expect.stringContaining("<REDACTED>"),
+            }),
+          ],
+        },
       },
     });
   });

@@ -1124,7 +1124,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { flag: "--position <before|after>", description: "insert 模式必填：插入在目标块之前或之后" },
       { flag: "--content <text>", description: "inline 传入非空单行纯文本，table-style 传入声明式 JSON 规则（{\"rules\":[{\"row\":1,\"background\":\"blue\",\"textColor\":\"blue\"}]}），其他模式传入 Markdown 或声明式围栏内容。" },
       { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，table-style 读取声明式 JSON 规则（支持 background / textColor / \"none\" 与 cell / row / column / range），Markdown 中的本地图片路径相对于文件目录解析。" },
-      { flag: "--revision <rev>", description: "期望文档修订版本。inline 提交时必填；table-style 传入时执行严格乐观锁校验（不可用 --force 绕过）。" },
+      { flag: "--revision <rev>", description: "期望文档修订版本。inline 与 table-style 提交（--yes）时必填，且执行严格乐观锁校验（不可用 --force 绕过）。" },
       { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline / table-style 返回受影响明细、空单元格跳过提示、baseRevision 和 expectedContentFingerprint。" },
       { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
       { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },

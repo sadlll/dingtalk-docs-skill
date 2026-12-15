@@ -2,6 +2,7 @@ import {
   createDefaultUpdateModeRegistry,
   type UpdateModeRegistry,
 } from "../../doc/modes/index.js";
+import type { UpdateMode } from "../../doc/update-pipeline.js";
 import type {
   AdapterParseInput,
   AdapterUpdatePlanInput,
@@ -13,6 +14,7 @@ import {
   ADOC_RAW_CONTENT_TYPE,
   normalizeAdocBody,
 } from "./normalize.js";
+import { parseTableStyleSpec } from "./table-style.js";
 
 /**
  * 文字文档（adoc / application/x-alidocs-word）内容适配器：
@@ -124,7 +126,17 @@ export const adocContentAdapter: ContentAdapter = {
       redactText: input.redactText,
     });
   },
-  preflightUpdateContent(content: string, options: { contentBaseDir?: string }): void {
+  preflightUpdateContent(
+    content: string,
+    options: { mode?: UpdateMode; contentBaseDir?: string },
+  ): void {
+    if (options.mode === "delete" || options.mode === "inline") {
+      return;
+    }
+    if (options.mode === "table-style") {
+      parseTableStyleSpec(content);
+      return;
+    }
     preflightLocalImagesInMarkdown(content, options);
   },
   planUpdate(input: AdapterUpdatePlanInput) {

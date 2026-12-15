@@ -5,7 +5,7 @@ import type {
   TableMetadata,
 } from "../types.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
-import { readVisibleTableGrid } from "./table-grid.js";
+import { listPhysicalTableCells, readVisibleTableGrid } from "./table-grid.js";
 
 /**
  * 表格读侧颜色解析与结构化元数据提取模块：
@@ -15,8 +15,14 @@ import { readVisibleTableGrid } from "./table-grid.js";
  */
 
 const CELL_BACKGROUND_ATTR_RE = /^(?:bgcolor|background(?:color)?|shading|fill)$/i;
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 const CELL_PREVIEW_LIMIT = 100;
-const SKIPPED_TEXT_COLOR_TAGS = new Set(["tag", "br", "img", "card"]);
+export const SKIPPED_TEXT_COLOR_TAGS: ReadonlySet<string> = new Set([
+  "tag",
+  "br",
+  "img",
+  "card",
+]);
 
 export interface CellTextColorSummary {
   textColor: string | null;
@@ -39,7 +45,10 @@ function normalizeColorString(value: unknown): string | null {
     return null;
   }
   const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  if (trimmed.length === 0) {
+    return null;
+  }
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toUpperCase() : trimmed;
 }
 
 export function isCellBackgroundAttrKey(key: string): boolean {
@@ -127,8 +136,6 @@ export function readCellTextColorSummary(cell: JsonMlElement): CellTextColorSumm
             } else {
               sawDefaultText = true;
             }
-          } else if (ownColor !== null) {
-            recordCustomColor(ownColor);
           }
           continue;
         }
@@ -141,7 +148,7 @@ export function readCellTextColorSummary(cell: JsonMlElement): CellTextColorSumm
     }
   };
 
-  inspect(getElementChildren(cell), null);
+  inspect([cell], null);
 
   const hasCustomTextColor = customColors.length > 0;
   const hasMixedTextColors =
@@ -158,28 +165,7 @@ export function readCellTextColorSummary(cell: JsonMlElement): CellTextColorSumm
 }
 
 export function hasCustomTextColorAttr(node: JsonMlElement): boolean {
-  const stack: JsonMlElement[] = [node];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    const tag = current[0];
-    if (SKIPPED_TEXT_COLOR_TAGS.has(tag)) {
-      continue;
-    }
-    const attrs = getElementAttrs(current);
-    if (
-      (tag === "span" || tag === "text") &&
-      Object.hasOwn(attrs, "color") &&
-      !isUncoloredAttrValue(attrs.color)
-    ) {
-      return true;
-    }
-    for (const child of getElementChildren(current)) {
-      if (isJsonMlElement(child)) {
-        stack.push(child);
-      }
-    }
-  }
-  return false;
+  return readCellTextColorSummary(node).hasCustomTextColor;
 }
 
 export function formatCellTextPreview(
@@ -211,29 +197,22 @@ export function readTableMetadata(
     return undefined;
   }
 
-  const cells: TableCellMetadata[] = [];
-  for (const [rowIndex, row] of grid.rows.entries()) {
-    const physicalCells = row.cells
-      .filter((cell) => cell.rowIndex === rowIndex)
-      .sort((left, right) => left.startColumn - right.startColumn);
-
-    for (const cell of physicalCells) {
-      const tcAttrs = getElementAttrs(cell.node);
-      const { textColor, textColors, hasMixedTextColors } =
-        readCellTextColorSummary(cell.node);
-      cells.push({
-        row: rowIndex + 1,
-        column: cell.startColumn + 1,
-        rowSpan: cell.endRow - cell.rowIndex,
-        colSpan: cell.endColumn - cell.startColumn,
-        textPreview: formatCellTextPreview(cell.node, options),
-        background: readCellBackgroundColor(tcAttrs),
-        textColor,
-        textColors,
-        hasMixedTextColors,
-      });
-    }
-  }
+  const cells: TableCellMetadata[] = listPhysicalTableCells(grid).map((cell) => {
+    const tcAttrs = getElementAttrs(cell.node);
+    const { textColor, textColors, hasMixedTextColors } =
+      readCellTextColorSummary(cell.node);
+    return {
+      row: cell.rowIndex + 1,
+      column: cell.startColumn + 1,
+      rowSpan: cell.endRow - cell.rowIndex,
+      colSpan: cell.endColumn - cell.startColumn,
+      textPreview: formatCellTextPreview(cell.node, options),
+      background: readCellBackgroundColor(tcAttrs),
+      textColor,
+      textColors,
+      hasMixedTextColors,
+    };
+  });
 
   return {
     rowCount: grid.rows.length,
