@@ -14,6 +14,7 @@
 
 ### 开发与排障导航
 
+- 评估或规划新的钉钉文档块、样式或能力缺口时，先读 `docs/research/dtdoc-vs-dingtalk-official-alignment.md` 对齐官方 OpenAPI、`dws` 与网页编辑器基线。
 - 修改 `src/adapters/adoc/` 写侧 JSONML 结构或排查服务端丢块时，先读 `docs/adoc-jsonml-schema.md`。
 - 修改内嵌白板（`src/adapters/adoc/whiteboard.ts`）或插件图元时，先读 `docs/adoc-jsonml-schema.md` §6.2 与 `tests/fixtures/whiteboard-stage-golden.json`，用 `dtdoc whiteboard preview --svg-out` 做离线几何预检，修改后执行 `npm run check` 刷新全局 `dtdoc` 并在 `.env.local` 沙盒文档验证前端渲染。
 - 首次克隆本仓库后可执行 `git config core.hooksPath .githooks` 启用本地提交前守门钩子。
