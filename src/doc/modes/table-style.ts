@@ -2,7 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "../../adapters/adoc/jsonml.js";
 import { extractPlainText } from "../../adapters/adoc/normalize.js";
 import { readVisibleTableGrid } from "../../adapters/adoc/table-grid.js";
-import { readCellBackgroundColor } from "../../adapters/adoc/table-metadata.js";
+import {
+  readCellBackgroundColor,
+  readCellTextColorSummary,
+} from "../../adapters/adoc/table-metadata.js";
 import {
   parseTableStyleSpec,
   planTableStyleUpdates,
@@ -69,10 +72,21 @@ export const tableStyleUpdateModeHandler: UpdateModeHandler = {
       ruleCount: planned.ruleCount,
       targetedCellCount: planned.targetedCellCount,
       changedCellCount: planned.changedCellCount,
+      skippedTextColorCellCount: planned.skippedTextColorCellCount,
+      warnings: planned.warnings,
       noOp: planned.noOp,
       affectedCells: planned.affectedCells,
       expectedContentFingerprint,
     };
+
+    const skippedNote =
+      planned.skippedTextColorCellCount > 0
+        ? `（另有 ${planned.skippedTextColorCellCount} 个空单元格跳过文字颜色操作）`
+        : "";
+    const noOpSummary =
+      planned.skippedTextColorCellCount > 0
+        ? `目标表格单元格无实际样式变更（已跳过 ${planned.skippedTextColorCellCount} 个空单元格的文字颜色操作），无需写入变更。`
+        : "目标表格单元格样式已与预期一致，无需写入变更。";
 
     return {
       mode: "table-style",
@@ -90,8 +104,8 @@ export const tableStyleUpdateModeHandler: UpdateModeHandler = {
         affectsOpaqueBlocks: false,
         affectedOpaqueBlocks: [],
         summary: planned.noOp
-          ? "目标表格单元格样式已与预期一致，无需写入变更。"
-          : `原地更新既有表格的 ${planned.changedCellCount} 个单元格样式，完整保留表格结构与格内富文本内容。`,
+          ? noOpSummary
+          : `原地更新既有表格的 ${planned.changedCellCount} 个单元格样式${skippedNote}，完整保留表格结构与格内富文本内容。`,
       },
       extraData: {
         tableStyleChange,
@@ -123,6 +137,33 @@ export const tableStyleUpdateModeHandler: UpdateModeHandler = {
               if (actualBg !== cellChange.afterBackground) {
                 reasons.push(
                   `单元格 (${cellChange.row}, ${cellChange.column}) 回读底色不匹配：预期 ${cellChange.afterBackground ?? "无底色"}，实际 ${actualBg ?? "无底色"}`,
+                );
+              }
+              const actualTextSummary = hit
+                ? readCellTextColorSummary(hit.node)
+                : {
+                    textColor: null,
+                    textColors: [],
+                    hasMixedTextColors: false,
+                    hasCustomTextColor: false,
+                  };
+              if (
+                actualTextSummary.textColor !== cellChange.after.textColor ||
+                actualTextSummary.hasMixedTextColors !== cellChange.after.hasMixedTextColors ||
+                !isDeepStrictEqual(actualTextSummary.textColors, cellChange.after.textColors)
+              ) {
+                const expectedLabel =
+                  cellChange.after.textColor ??
+                  (cellChange.after.textColors.length > 0
+                    ? cellChange.after.textColors.join("/")
+                    : "默认文字色");
+                const actualLabel =
+                  actualTextSummary.textColor ??
+                  (actualTextSummary.textColors.length > 0
+                    ? actualTextSummary.textColors.join("/")
+                    : "默认文字色");
+                reasons.push(
+                  `单元格 (${cellChange.row}, ${cellChange.column}) 回读文字颜色不匹配：预期 ${expectedLabel}，实际 ${actualLabel}`,
                 );
               }
             }

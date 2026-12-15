@@ -18,9 +18,11 @@
 
 ## 段内更新的回读核验
 
-用 `dtdoc doc read <url|nodeId> --format json` 回读同一文档。仅当 `data.appliedDeltaCount === 0` 且 `data.baseVersion === data.revision` 时，以该压缩快照核验。比较回读的 `data.contentFingerprint` 和预期的 `inlineChange.expectedContentFingerprint`。指纹覆盖完整正文 JSONML 和所有非主文档部件。
+本节同时适用于**段内更新（`--mode inline`）**与**表格着色（`--mode table-style`）**的三态压缩快照回读核验。
 
-- `data.verificationStatus: "verified"` 表示 CLI 已根据压缩快照核对预期改动和保真范围，可报告「已核验」。
-- `data.verificationStatus: "pending"` 表示服务端已确认接收，可报告「已提交，待核验」。等压缩快照的 `baseVersion >= data.ackVersion` 后，比对提交回执的 `data.inlineChange.expectedContentFingerprint`。相同可报告「已核验」。有差异则报告当前压缩快照核验失败。
-- `details.submissionStatus: "unknown"` 表示增量已发出但接收结果不明确。仅当压缩快照的 `baseVersion > details.baseRevision` 且指纹与 `details.inlineChange.expectedContentFingerprint` 相同，可报告压缩快照中已看到预期改动且保真范围一致。证据不足时，报告提交结果仍不明确。
-- 可通过块 ID 找到回读的 `data.blocks[].raw`，与 `inlineChange.expectedRaw` 比较以定位段落或整张表的差异。待核验、核验失败及提交结果不明确时，只回读，避免重复追加。修订冲突时回到读、预检、提交的顺序。
+用 `dtdoc doc read <url|nodeId> --format json`（核对表格元数据可附带 `--omit-raw`）回读同一文档。仅当 `data.appliedDeltaCount === 0` 且 `data.baseVersion === data.revision` 时，以该压缩快照核验。比较回读的 `data.contentFingerprint` 和预期的 `inlineChange.expectedContentFingerprint` 或 `tableStyleChange.expectedContentFingerprint`。指纹覆盖完整正文 JSONML 和所有非主文档部件。
+
+- `data.verificationStatus: "verified"` 表示 CLI 已根据压缩快照核对预期改动（含单元格底色/文字色）和保真范围，可报告「已核验」。
+- `data.verificationStatus: "pending"` 表示服务端已确认接收，可报告「已提交，待核验」。等压缩快照的 `baseVersion >= data.ackVersion` 后，比对提交回执的 `expectedContentFingerprint`。相同可报告「已核验」；有差异则报告当前压缩快照核验失败。**切勿在 `pending` 态重复执行写入**。
+- `details.submissionStatus: "unknown"` 表示增量已发出但接收结果不明确。仅当压缩快照的 `baseVersion > details.baseRevision` 且指纹与 `details.inlineChange.expectedContentFingerprint` 或 `details.tableStyleChange.expectedContentFingerprint` 相同，可报告压缩快照中已看到预期改动且保真范围一致。证据不足时，报告提交结果仍不明确。
+- `WRITE_VERIFICATION_FAILED`（退出码 `6`）表示压缩快照已返回但内容/色值/指纹与预期不符，须只读回查差异而非自动重试写入。`inline` 可通过 `data.blocks[].raw` 与 `inlineChange.expectedRaw` 比对，`table-style` 可直接核对 `data.blocks[].table.cells` 中的 `background` 与 `textColor` / `textColors`。修订冲突时回到读、预检、提交的顺序。

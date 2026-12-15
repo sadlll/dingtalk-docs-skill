@@ -2,7 +2,8 @@ import { CliError } from "../../cli/errors.js";
 import type { DeltaOperationValue } from "../../doc/delta-folder.js";
 import { isPlainObject } from "../../utils/guards.js";
 import type { AlidocsPackagePart, JsonMlElement } from "../types.js";
-import { getElementAttrs, getElementChildren } from "./jsonml.js";
+import { applyTextSpanMarkDelta, isTextSpan, readTextLeaves } from "./inline-text.js";
+import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
 import { readVisibleTableGrid, type PositionedCell } from "./table-grid.js";
 import {
   formatCellTextPreview,
@@ -18,7 +19,7 @@ import {
  * - 语义色板对齐 #50 实测钉钉原生色卡（docs/adoc-jsonml-schema.md §8.3）
  * - 支持单格（cell）、整行（row）、整列（column）与矩形区间（range）四种 1-based 可见网格目标
  * - 严格阻断合并单元格非左上角点选与选区部分横穿合并单元格（零静默扩散）
- * - 生成经 #50 压缩验证的 t=9（pr.data / ppr.data + ppr.type="table-cell"）原地单元格属性操作
+ * - 生成经 #50 压缩验证的 t=9（pr.data / ppr.data + ppr.type="table-cell"）底色操作与 t=0 / t=5 文字颜色标记操作
  */
 
 export const TABLE_STYLE_SEMANTIC_COLORS = {
@@ -85,9 +86,15 @@ export interface TableStyleCellChangePreview {
   after: {
     background: string | null;
     textColor: string | null;
+    textColors: string[];
+    hasMixedTextColors: boolean;
   };
   beforeBackground: string | null;
   afterBackground: string | null;
+  beforeTextColor: string | null;
+  afterTextColor: string | null;
+  skippedTextColor?: boolean;
+  skippedTextColorReason?: string;
 }
 
 export interface TableStyleChangeSummary {
@@ -97,6 +104,8 @@ export interface TableStyleChangeSummary {
   ruleCount: number;
   targetedCellCount: number;
   changedCellCount: number;
+  skippedTextColorCellCount: number;
+  warnings: string[];
   noOp: boolean;
   affectedCells: TableStyleCellChangePreview[];
   expectedContentFingerprint: string;
@@ -108,6 +117,8 @@ export interface PlanTableStyleResult {
   ruleCount: number;
   targetedCellCount: number;
   changedCellCount: number;
+  skippedTextColorCellCount: number;
+  warnings: string[];
   noOp: boolean;
   affectedCells: TableStyleCellChangePreview[];
   operations: DeltaOperationValue[];
@@ -117,9 +128,10 @@ export interface PlanTableStyleResult {
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 const TARGET_KEYS = ["cell", "row", "column", "range"] as const;
 const ALLOWED_TOP_LEVEL_KEYS = new Set(["rules"]);
-const ALLOWED_RULE_KEYS = new Set(["cell", "row", "column", "range", "background"]);
+const ALLOWED_RULE_KEYS = new Set(["cell", "row", "column", "range", "background", "textColor"]);
 const ALLOWED_CELL_KEYS = new Set(["row", "column"]);
 const ALLOWED_RANGE_KEYS = new Set(["startRow", "endRow", "startColumn", "endColumn"]);
+const SKIPPED_TEXT_COLOR_TAGS = new Set(["tag", "br", "img", "card"]);
 const SEMANTIC_COLOR_NAMES = Object.keys(TABLE_STYLE_SEMANTIC_COLORS);
 
 function invalidRule(
@@ -294,20 +306,27 @@ export function parseTableStyleSpec(rawContent: string): ParsedTableStyleSpec {
 
     const target = parseRuleTarget(item, rulePath);
     const hasBackground = Object.hasOwn(item, "background") && item.background !== undefined;
-    if (!hasBackground) {
+    const hasTextColor = Object.hasOwn(item, "textColor") && item.textColor !== undefined;
+    if (!hasBackground && !hasTextColor) {
       invalidRule(
-        `规则 "${rulePath}" 缺少颜色字段，请至少指定 background（语义色名、#RRGGBB 或 "none"）。`,
+        `规则 "${rulePath}" 缺少颜色字段，请至少指定 background 或 textColor（语义色名、#RRGGBB 或 "none"）。`,
         rulePath,
       );
     }
 
-    const background = resolveTableStyleColorValue(
-      item.background,
-      "background",
-      `${rulePath}.background`,
-    );
+    const background = hasBackground
+      ? resolveTableStyleColorValue(item.background, "background", `${rulePath}.background`)
+      : undefined;
+    const textColor = hasTextColor
+      ? resolveTableStyleColorValue(item.textColor, "textColor", `${rulePath}.textColor`)
+      : undefined;
 
-    return { index, target, background };
+    return {
+      index,
+      target,
+      ...(background !== undefined ? { background } : {}),
+      ...(textColor !== undefined ? { textColor } : {}),
+    };
   });
 
   return { rules };
@@ -326,6 +345,68 @@ function formatConflictCellList(conflicts: readonly TableStyleConflictCell[]): s
   return conflicts
     .map((c) => `(${c.row}, ${c.column})（跨度 ${c.rowSpan}行×${c.colSpan}列）`)
     .join("、");
+}
+
+interface CellTextSpanTarget {
+  path: number[];
+  relativePath: number[];
+  leaves: Array<{ attrs: Record<string, unknown>; text: string }>;
+  totalLength: number;
+}
+
+function collectCellTextSpans(
+  cell: JsonMlElement,
+  cellPath: readonly number[],
+): CellTextSpanTarget[] {
+  const results: CellTextSpanTarget[] = [];
+
+  const visit = (element: JsonMlElement, relativePath: number[]): void => {
+    const children = getElementChildren(element);
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i];
+      if (!isJsonMlElement(child)) {
+        continue;
+      }
+      if (SKIPPED_TEXT_COLOR_TAGS.has(child[0])) {
+        continue;
+      }
+      const nextRelativePath = [...relativePath, i];
+      if (isTextSpan(child)) {
+        const leaves = readTextLeaves(child);
+        if (leaves) {
+          const totalLength = leaves.reduce((sum, leaf) => sum + leaf.text.length, 0);
+          if (totalLength > 0) {
+            results.push({
+              path: [...cellPath, ...nextRelativePath],
+              relativePath: nextRelativePath,
+              leaves,
+              totalLength,
+            });
+          }
+        }
+        continue;
+      }
+      visit(child, nextRelativePath);
+    }
+  };
+
+  visit(cell, []);
+  return results;
+}
+
+function resolveDescendantElement(
+  root: JsonMlElement,
+  relativePath: readonly number[],
+): JsonMlElement | undefined {
+  let current: JsonMlElement = root;
+  for (const childIndex of relativePath) {
+    const child = getElementChildren(current)[childIndex];
+    if (!isJsonMlElement(child)) {
+      return undefined;
+    }
+    current = child;
+  }
+  return current;
 }
 
 function hasAnyLegacyBackgroundAttr(attrs: Record<string, unknown>): boolean {
@@ -592,39 +673,46 @@ export function planTableStyleUpdates(params: {
   const expectedRows = getElementChildren(expectedTable) as JsonMlElement[];
   const operations: DeltaOperationValue[] = [];
   const affectedCells: TableStyleCellChangePreview[] = [];
+  const skippedTextColorCoords: string[] = [];
 
   for (const intent of orderedIntents) {
     const { cell } = intent;
     const tcAttrs = getElementAttrs(cell.node);
     const beforeBackground = readCellBackgroundColor(tcAttrs);
-    const textColorSummary = readCellTextColorSummary(cell.node);
+    const beforeTextSummary = readCellTextColorSummary(cell.node);
     const textPreview = formatCellTextPreview(cell.node, {
       parts,
       extractPlainText,
       redactText,
     });
     const cellId = typeof tcAttrs.uuid === "string" ? tcAttrs.uuid : undefined;
+    const cellPath = [blockIndex, cell.rowIndex, cell.cellIndex];
+
+    const expectedRow = expectedRows[cell.rowIndex]!;
+    const expectedRowChildren = getElementChildren(expectedRow);
+    const expectedCell = expectedRowChildren[cell.cellIndex] as JsonMlElement;
 
     let bgChanged = false;
     let afterBackground = beforeBackground;
     if (intent.background !== undefined) {
       const bgPlan = buildNextTcAttrsForBackground(tcAttrs, intent.background);
       bgChanged = bgPlan.changed;
-      afterBackground = intent.background.kind === "clear" ? null : intent.background.hex;
+      afterBackground = bgPlan.changed
+        ? intent.background.kind === "clear"
+          ? null
+          : intent.background.hex
+        : beforeBackground;
 
       if (bgPlan.changed) {
         operations.push({
           t: 9,
-          p: [blockIndex, cell.rowIndex, cell.cellIndex],
+          p: cellPath,
           pr: { data: bgPlan.nextAttrs },
           ppr: { data: structuredClone(tcAttrs), type: "table-cell" },
           v: 1,
           rt: "body",
         });
 
-        const expectedRow = expectedRows[cell.rowIndex]!;
-        const expectedRowChildren = getElementChildren(expectedRow);
-        const expectedCell = expectedRowChildren[cell.cellIndex] as JsonMlElement;
         if (isPlainObject(expectedCell[1])) {
           expectedCell[1] = structuredClone(bgPlan.nextAttrs);
         } else {
@@ -633,7 +721,110 @@ export function planTableStyleUpdates(params: {
       }
     }
 
-    if (bgChanged) {
+    let textChanged = false;
+    let skippedTextColor = false;
+    let skippedTextColorReason: string | undefined;
+
+    if (intent.textColor !== undefined) {
+      const textSpans = collectCellTextSpans(cell.node, cellPath);
+      if (textSpans.length === 0) {
+        skippedTextColor = true;
+        skippedTextColorReason =
+          intent.textColor.kind === "clear"
+            ? "单元格无文本内容，已跳过文字颜色清除"
+            : "单元格无文本内容，已跳过文字颜色设置";
+        skippedTextColorCoords.push(`(${cell.rowIndex + 1}, ${cell.startColumn + 1})`);
+      } else if (intent.textColor.kind === "set") {
+        const targetHex = intent.textColor.hex;
+        for (const spanTarget of textSpans) {
+          const allLeavesMatch = spanTarget.leaves.every((leaf) => {
+            if (leaf.text.length === 0) {
+              return true;
+            }
+            return (
+              typeof leaf.attrs.color === "string" &&
+              leaf.attrs.color.trim().toUpperCase() === targetHex
+            );
+          });
+          if (allLeavesMatch) {
+            continue;
+          }
+          const mark = { t: "color", d: { value: targetHex } };
+          operations.push({
+            t: 0,
+            p: spanTarget.path,
+            o: 0,
+            l: spanTarget.totalLength,
+            m: mark,
+            v: 1,
+            rt: "body",
+          });
+          const expectedSpan = resolveDescendantElement(expectedCell, spanTarget.relativePath);
+          if (expectedSpan) {
+            applyTextSpanMarkDelta(expectedSpan, 0, 0, spanTarget.totalLength, mark);
+          }
+          textChanged = true;
+        }
+      } else {
+        for (const spanTarget of textSpans) {
+          const expectedSpan = resolveDescendantElement(expectedCell, spanTarget.relativePath);
+          let offset = 0;
+          let runStart = -1;
+          let runLength = 0;
+          let runColor: string | null = null;
+
+          const flushRun = (): void => {
+            if (runColor !== null && runLength > 0) {
+              const mark = { t: "color", d: { value: runColor } };
+              operations.push({
+                t: 5,
+                p: spanTarget.path,
+                o: runStart,
+                l: runLength,
+                m: mark,
+                v: 1,
+                rt: "body",
+              });
+              if (expectedSpan) {
+                applyTextSpanMarkDelta(expectedSpan, 5, runStart, runLength, mark);
+              }
+              textChanged = true;
+            }
+            runStart = -1;
+            runLength = 0;
+            runColor = null;
+          };
+
+          for (const leaf of spanTarget.leaves) {
+            const len = leaf.text.length;
+            if (len === 0) {
+              continue;
+            }
+            const rawColor =
+              typeof leaf.attrs.color === "string" && leaf.attrs.color.trim().length > 0
+                ? leaf.attrs.color
+                : null;
+            if (rawColor !== null && rawColor === runColor) {
+              runLength += len;
+            } else {
+              flushRun();
+              if (rawColor !== null) {
+                runStart = offset;
+                runLength = len;
+                runColor = rawColor;
+              }
+            }
+            offset += len;
+          }
+          flushRun();
+        }
+      }
+    }
+
+    const afterTextSummary = readCellTextColorSummary(expectedCell);
+    const cellChanged = bgChanged || textChanged;
+
+    if (cellChanged || skippedTextColor) {
       affectedCells.push({
         row: cell.rowIndex + 1,
         column: cell.startColumn + 1,
@@ -641,29 +832,46 @@ export function planTableStyleUpdates(params: {
         colSpan: cell.endColumn - cell.startColumn,
         ...(cellId ? { cellId } : {}),
         textPreview,
-        changed: true,
+        changed: cellChanged,
         before: {
           background: beforeBackground,
-          textColor: textColorSummary.textColor,
-          textColors: textColorSummary.textColors,
-          hasMixedTextColors: textColorSummary.hasMixedTextColors,
+          textColor: beforeTextSummary.textColor,
+          textColors: beforeTextSummary.textColors,
+          hasMixedTextColors: beforeTextSummary.hasMixedTextColors,
         },
         after: {
           background: afterBackground,
-          textColor: textColorSummary.textColor,
+          textColor: afterTextSummary.textColor,
+          textColors: afterTextSummary.textColors,
+          hasMixedTextColors: afterTextSummary.hasMixedTextColors,
         },
         beforeBackground,
         afterBackground,
+        beforeTextColor: beforeTextSummary.textColor,
+        afterTextColor: afterTextSummary.textColor,
+        ...(skippedTextColor
+          ? { skippedTextColor: true, skippedTextColorReason }
+          : {}),
       });
     }
   }
+
+  const changedCellCount = affectedCells.filter((entry) => entry.changed).length;
+  const warnings =
+    skippedTextColorCoords.length > 0
+      ? [
+          `已跳过 ${skippedTextColorCoords.length} 个空单元格的文字颜色操作：${skippedTextColorCoords.join("、")}。`,
+        ]
+      : [];
 
   return {
     rowCount: grid.rows.length,
     columnCount: grid.columnCount,
     ruleCount: spec.rules.length,
     targetedCellCount: orderedIntents.length,
-    changedCellCount: affectedCells.length,
+    changedCellCount,
+    skippedTextColorCellCount: skippedTextColorCoords.length,
+    warnings,
     noOp: operations.length === 0,
     affectedCells,
     operations,

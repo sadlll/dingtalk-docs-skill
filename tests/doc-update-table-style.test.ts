@@ -1370,14 +1370,1171 @@ describe("doc update --mode table-style 单元格底色原地着色与安全写�
     });
   });
 
-  it("CLI 帮助列出 table-style 更新模式与规则契约", async () => {
-    const res = await runCli(["doc", "update", "--help"]);
-    expect(res.exitCode).toBe(0);
-    expect(res.response, res.stdout).toMatchObject({
+  it("CLI 帮助列出 table-style 更新模式、双维度着色示例与 doc read 表格元数据说明", async () => {
+    const updateHelp = await runCli(["doc", "update", "--help"]);
+    expect(updateHelp.exitCode).toBe(0);
+    expect(updateHelp.response, updateHelp.stdout).toMatchObject({
       ok: true,
       data: {
         modes: expect.arrayContaining(["table-style"]),
-        description: expect.stringContaining("table-style"),
+        description: expect.stringContaining("textColor"),
+        examples: expect.arrayContaining([
+          expect.stringContaining('"background":"gray","textColor":"gray"'),
+          expect.stringContaining('"background":"none","textColor":"none"'),
+        ]),
+      },
+    });
+
+    const readHelp = await runCli(["doc", "read", "--help"]);
+    expect(readHelp.exitCode).toBe(0);
+    expect(readHelp.response, readHelp.stdout).toMatchObject({
+      ok: true,
+      data: {
+        description: expect.stringContaining("table 元数据"),
+      },
+    });
+  });
+});
+
+describe("doc update --mode table-style 单元格文字颜色、富文本保真与边界处理 (#53)", () => {
+  it("支持 7 组语义前景色与任意 #RRGGBB 设置/覆盖/清除文字颜色，纯文字着色自动升格保留块且清色后回归简单表格", async () => {
+    const { server, run, readJson } = await setupDoc();
+
+    // 1. Fail-Fast 校验非法 textColor 字段并返回准确字段路径（零 HTTP 与零 WS）
+    const httpBefore = server.requests.length;
+    for (const [label, content, expectedField] of [
+      ["非法语义色名", JSON.stringify({ rules: [{ row: 1, textColor: "cyan" }] }), "rules[0].textColor"],
+      ["非法短十六进制", JSON.stringify({ rules: [{ row: 1, textColor: "#abc" }] }), "rules[0].textColor"],
+      ["空字符串", JSON.stringify({ rules: [{ row: 1, textColor: "  " }] }), "rules[0].textColor"],
+      ["null 值", JSON.stringify({ rules: [{ row: 1, textColor: null }] }), "rules[0].textColor"],
+    ] as const) {
+      const bad = await run([
+        "update",
+        nodeId,
+        "--mode",
+        "table-style",
+        "--block-id",
+        simpleTableId,
+        "--content",
+        content,
+        "--dry-run",
+      ]);
+      expect(bad.response, `${label}: ${bad.stdout}`).toMatchObject({
+        ok: false,
+        errorCode: "INVALID_ARGUMENT",
+        details: { field: expectedField },
+      });
+    }
+    expect(server.requests.length).toBe(httpBefore);
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 2. 仅设置 textColor（使用 7 组语义前景色 + 小写任意 #RRGGBB）：预检 -> 提交 -> 升格保留块
+    const semanticAndHexRules = JSON.stringify({
+      rules: [
+        { cell: { row: 1, column: 1 }, textColor: "gray" },
+        { cell: { row: 1, column: 2 }, textColor: "blue" },
+        { cell: { row: 1, column: 3 }, textColor: "green" },
+        { cell: { row: 2, column: 1 }, textColor: "yellow" },
+        { cell: { row: 2, column: 2 }, textColor: "orange" },
+        { cell: { row: 2, column: 3 }, textColor: "red" },
+        { cell: { row: 3, column: 1 }, textColor: "purple" },
+        { cell: { row: 3, column: 2 }, textColor: "#1234ab" },
+      ],
+    });
+
+    const dryRun = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      semanticAndHexRules,
+      "--dry-run",
+    ]);
+    expect(dryRun.exitCode, dryRun.stdout).toBe(0);
+    expect(dryRun.response, dryRun.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        dryRun: true,
+        noOp: false,
+        operationCount: 8,
+        riskSummary: { affectsOpaqueBlocks: false },
+        tableStyleChange: {
+          targetedCellCount: 8,
+          changedCellCount: 8,
+          skippedTextColorCellCount: 0,
+          affectedCells: [
+            expect.objectContaining({
+              row: 1,
+              column: 1,
+              beforeTextColor: null,
+              afterTextColor: "#646568",
+              before: expect.objectContaining({ textColor: null, textColors: [], hasMixedTextColors: false }),
+              after: expect.objectContaining({ textColor: "#646568", textColors: ["#646568"], hasMixedTextColors: false }),
+            }),
+            expect.objectContaining({ row: 1, column: 2, afterTextColor: "#1564DC" }),
+            expect.objectContaining({ row: 1, column: 3, afterTextColor: "#0F7B6C" }),
+            expect.objectContaining({ row: 2, column: 1, afterTextColor: "#7F6100" }),
+            expect.objectContaining({ row: 2, column: 2, afterTextColor: "#C65A14" }),
+            expect.objectContaining({ row: 2, column: 3, afterTextColor: "#BB2626" }),
+            expect.objectContaining({ row: 3, column: 1, afterTextColor: "#6940A5" }),
+            expect.objectContaining({ row: 3, column: 2, afterTextColor: "#1234AB" }),
+          ],
+        },
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    const written = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      semanticAndHexRules,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(written.exitCode, written.stdout).toBe(0);
+    expect(written.response, written.stdout).toMatchObject({
+      ok: true,
+      transport: "ws",
+      data: {
+        applied: true,
+        newRevision: 11,
+        verified: true,
+        verificationStatus: "verified",
+      },
+    });
+
+    // 校验发出的 WS t=0 线协议形态
+    const sentOps = JSON.parse(submittedDeltas(server)[0]!.operations) as Array<{
+      value: Record<string, unknown>;
+    }>;
+    expect(sentOps).toHaveLength(8);
+    expect(sentOps[0]!.value).toEqual({
+      t: 0,
+      p: [1, 0, 0, 0, 0],
+      o: 0,
+      l: 2,
+      m: { t: "color", d: { value: "#646568" } },
+      v: 1,
+      rt: "body",
+    });
+    expect(sentOps[7]!.value).toEqual({
+      t: 0,
+      p: [1, 2, 1, 0, 0],
+      o: 0,
+      l: 2,
+      m: { t: "color", d: { value: "#1234AB" } },
+      v: 1,
+      rt: "body",
+    });
+
+    // 回读确认：纯文字着色表格自动升格为带「自定义着色」的保留块，且通过离线 Schema 校验
+    const afterSet = await readJson();
+    expect(afterSet.exitCode, afterSet.stdout).toBe(0);
+    expect(afterSet.response, afterSet.stdout).toMatchObject({
+      ok: true,
+      data: {
+        revision: 11,
+        hasOpaqueBlocks: true,
+        blocks: [
+          { blockId: "p-untouched" },
+          {
+            blockId: simpleTableId,
+            opaque: true,
+            opaqueSubtype: "complex_table",
+            opaqueSummary: expect.stringContaining("自定义着色"),
+            table: {
+              cells: expect.arrayContaining([
+                expect.objectContaining({ row: 1, column: 1, background: null, textColor: "#646568" }),
+                expect.objectContaining({ row: 3, column: 2, background: null, textColor: "#1234AB" }),
+              ]),
+            },
+          },
+        ],
+      },
+    });
+    if (!afterSet.response.ok) throw new Error(afterSet.stdout);
+    const blocksAfterSet = (afterSet.response.data.blocks as Array<{ raw: JsonMlElement }>).map(
+      (b) => b.raw,
+    );
+    expect(validateAdocBlocksSchema(blocksAfterSet)).toEqual([]);
+
+    // 3. 单步覆盖文字颜色（#1234AB -> #654321）
+    const overwriteText = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 3, column: 2 }, textColor: "#654321" }] }),
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(overwriteText.exitCode, overwriteText.stdout).toBe(0);
+    expect(overwriteText.response, overwriteText.stdout).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        newRevision: 12,
+        verified: true,
+        verificationStatus: "verified",
+        tableStyleChange: {
+          affectedCells: [
+            expect.objectContaining({
+              row: 3,
+              column: 2,
+              beforeTextColor: "#1234AB",
+              afterTextColor: "#654321",
+            }),
+          ],
+        },
+      },
+    });
+
+    // 4. 整表清除文字颜色（textColor: "none"）-> 发出精确 t=5 并彻底删除 leaf.color，恢复为普通简单表格
+    const clearAll = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({
+        rules: [
+          {
+            range: { startRow: 1, endRow: 3, startColumn: 1, endColumn: 3 },
+            textColor: "none",
+          },
+        ],
+      }),
+      "--revision",
+      "12",
+      "--yes",
+    ]);
+    expect(clearAll.exitCode, clearAll.stdout).toBe(0);
+    expect(clearAll.response, clearAll.stdout).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        newRevision: 13,
+        verified: true,
+        verificationStatus: "verified",
+        tableStyleChange: {
+          targetedCellCount: 9,
+          changedCellCount: 8,
+        },
+      },
+    });
+
+    const clearOps = JSON.parse(submittedDeltas(server)[2]!.operations) as Array<{
+      value: Record<string, unknown>;
+    }>;
+    expect(clearOps).toHaveLength(8);
+    expect(clearOps[0]!.value).toEqual({
+      t: 5,
+      p: [1, 0, 0, 0, 0],
+      o: 0,
+      l: 2,
+      m: { t: "color", d: { value: "#646568" } },
+      v: 1,
+      rt: "body",
+    });
+    expect(clearOps[7]!.value).toEqual({
+      t: 5,
+      p: [1, 2, 1, 0, 0],
+      o: 0,
+      l: 2,
+      m: { t: "color", d: { value: "#654321" } },
+      v: 1,
+      rt: "body",
+    });
+
+    const afterClear = await readJson();
+    expect(afterClear.exitCode, afterClear.stdout).toBe(0);
+    expect(afterClear.response, afterClear.stdout).toMatchObject({
+      ok: true,
+      data: {
+        revision: 13,
+        hasOpaqueBlocks: false,
+        blocks: [
+          { blockId: "p-untouched" },
+          {
+            blockId: simpleTableId,
+            opaque: false,
+            table: {
+              cells: expect.arrayContaining([
+                expect.objectContaining({ row: 1, column: 1, textColor: null, textColors: [] }),
+                expect.objectContaining({ row: 3, column: 2, textColor: null, textColors: [] }),
+              ]),
+            },
+          },
+        ],
+      },
+    });
+    if (!afterClear.response.ok) throw new Error(afterClear.stdout);
+    const blocksAfterClear = (afterClear.response.data.blocks as Array<{ raw: JsonMlElement }>).map(
+      (b) => b.raw,
+    );
+    expect(validateAdocBlocksSchema(blocksAfterClear)).toEqual([]);
+  });
+
+  it("支持双维度组合着色（表头蓝底蓝字 + 整行灰底灰字置灰）与多规则色维隔离（后规则不洗掉前规则设定的另一色维）", async () => {
+    const { server, run, readJson } = await setupDoc();
+    const comboRules = JSON.stringify({
+      rules: [
+        // 规则 0：第 1 行表头设为蓝底 + 蓝字
+        { row: 1, background: "blue", textColor: "blue" },
+        // 规则 1：第 3 行整行置灰（灰底 + 灰字）
+        { row: 3, background: "gray", textColor: "gray" },
+        // 规则 2：仅覆盖 (1, 2) 文字颜色为红字，必须保留规则 0 设定的蓝底 #E8F2FE
+        { cell: { row: 1, column: 2 }, textColor: "red" },
+        // 规则 3：仅覆盖 (1, 3) 底色为黄底，必须保留规则 0 设定的蓝字 #1564DC
+        { cell: { row: 1, column: 3 }, background: "yellow" },
+        // 规则 4：仅清除 (1, 1) 文字颜色，必须保留规则 0 设定的蓝底 #E8F2FE
+        { cell: { row: 1, column: 1 }, textColor: "none" },
+      ],
+    });
+
+    const written = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      comboRules,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(written.exitCode, written.stdout).toBe(0);
+    expect(written.response, written.stdout).toMatchObject({
+      ok: true,
+      transport: "ws",
+      data: {
+        applied: true,
+        newRevision: 11,
+        verified: true,
+        verificationStatus: "verified",
+        tableStyleChange: {
+          ruleCount: 5,
+          targetedCellCount: 6,
+          changedCellCount: 6,
+          skippedTextColorCellCount: 0,
+        },
+      },
+    });
+    // 单次原子提交，修订版本只递增一次
+    expect(submittedDeltas(server)).toHaveLength(1);
+
+    const after = await readJson();
+    expect(after.exitCode, after.stdout).toBe(0);
+    expect(after.response, after.stdout).toMatchObject({
+      ok: true,
+      data: {
+        revision: 11,
+        blocks: [
+          { blockId: "p-untouched" },
+          {
+            blockId: simpleTableId,
+            opaque: true,
+            table: {
+              cells: [
+                expect.objectContaining({ row: 1, column: 1, background: "#E8F2FE", textColor: null }),
+                expect.objectContaining({ row: 1, column: 2, background: "#E8F2FE", textColor: "#BB2626" }),
+                expect.objectContaining({ row: 1, column: 3, background: "#FFF3CE", textColor: "#1564DC" }),
+                expect.objectContaining({ row: 2, column: 1, background: null, textColor: null }),
+                expect.objectContaining({ row: 2, column: 2, background: null, textColor: null }),
+                expect.objectContaining({ row: 2, column: 3, background: null, textColor: null }),
+                expect.objectContaining({ row: 3, column: 1, background: "#F5F6F7", textColor: "#646568" }),
+                expect.objectContaining({ row: 3, column: 2, background: "#F5F6F7", textColor: "#646568" }),
+                expect.objectContaining({ row: 3, column: 3, background: "#F5F6F7", textColor: "#646568" }),
+              ],
+            },
+          },
+        ],
+      },
+    });
+    if (!after.response.ok) throw new Error(after.stdout);
+    const blocks = (after.response.data.blocks as Array<{ raw: JsonMlElement }>).map((b) => b.raw);
+    expect(validateAdocBlocksSchema(blocks)).toEqual([]);
+
+    // 二次局部修改：仅改 (3, 1) 底色为绿底，不触及既有灰字 #646568
+    const secondWrite = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 3, column: 1 }, background: "green" }] }),
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(secondWrite.exitCode, secondWrite.stdout).toBe(0);
+    expect(secondWrite.response, secondWrite.stdout).toMatchObject({
+      ok: true,
+      data: {
+        verified: true,
+        tableStyleChange: {
+          affectedCells: [
+            expect.objectContaining({
+              row: 3,
+              column: 1,
+              beforeBackground: "#F5F6F7",
+              afterBackground: "#ECF9F0",
+              beforeTextColor: "#646568",
+              afterTextColor: "#646568",
+            }),
+          ],
+        },
+      },
+    });
+  });
+
+  it("富文本保真：对含加粗/斜体/删除线/下划线、多段落、列表、批注与脚注锚点、inlineCode、公式与链接的复杂合并单元格原子着色与清色", async () => {
+    const richTableId = "tbl-rich-fidelity";
+    const formulaPartId = "formula-part-rich";
+    const richTable: JsonMlElement = [
+      "table",
+      { uuid: richTableId, colsWidth: [240, 200], styleId: 0, tblLook: 0 },
+      [
+        "tr",
+        { uuid: "tr-rich-1" },
+        [
+          "tc",
+          { uuid: "tc-rich-1", colSpan: 1, rowSpan: 2 },
+          [
+            "p",
+            { uuid: "p-rich-marks" },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf", bold: true }, "加粗"],
+              ["span", { "data-type": "leaf", italic: true }, "斜体"],
+              ["span", { "data-type": "leaf", strike: true }, "删除线"],
+              ["span", { "data-type": "leaf", underline: { value: "single" } }, "下划线"],
+              ["span", { "data-type": "leaf", commentIds: { value: ["cmt-1"] } }, "批注词"],
+              ["span", { "data-type": "leaf", refs: { value: ["fn-1"] } }, "脚注词"],
+            ],
+          ],
+          [
+            "p",
+            { uuid: "p-rich-list", list: { type: "bullet", level: 0, listId: "lst-1" } },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf" }, "列表项 "],
+            ],
+            [
+              "inlineCode",
+              { uuid: "ic-rich-1" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "v3.0"]],
+            ],
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf" }, " 公式 "],
+            ],
+            [
+              "tag",
+              {
+                tagType: "hetu",
+                height: 28,
+                width: 90,
+                metadata: { id: formulaPartId, type: "application/x-alidocs-plugin-formula" },
+                uuid: "tag-rich-1",
+              },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+            ],
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf" }, " 链接 "],
+            ],
+            [
+              "a",
+              { href: "https://example.com/rich-spec", uuid: "a-rich-1" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "规范文档"]],
+            ],
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf" }, ""],
+            ],
+          ],
+        ],
+        buildLeafCell("tc-rich-2", "p-rich-2", "保留格", { fill: "#FFF3CE" }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-rich-2" },
+        [
+          "tc",
+          { uuid: "tc-rich-vmerge", colSpan: 1, rowSpan: 1, vMerge: "continue" },
+          [
+            "p",
+            { uuid: "p-rich-vmerge" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+        buildLeafCell("tc-rich-3", "p-rich-3", "普通单元格"),
+      ],
+    ];
+
+    const { server, run, readJson } = await setupDoc([keepParagraph, richTable], {
+      baseVersion: 20,
+      packageOptions: {
+        extraParts: {
+          [formulaPartId]: {
+            id: formulaPartId,
+            type: "application/x-alidocs-plugin-formula",
+            version: 1,
+            data: { formula: "E=mc^2" },
+          },
+        },
+      },
+    });
+
+    // 1. 对合并单元格左上角 (1, 1) 原子设置灰底 + 灰字（复杂保留块无需 --force）
+    const styleRes = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      richTableId,
+      "--content",
+      JSON.stringify({
+        rules: [{ cell: { row: 1, column: 1 }, background: "gray", textColor: "gray" }],
+      }),
+      "--revision",
+      "20",
+      "--yes",
+    ]);
+    expect(styleRes.exitCode, styleRes.stdout).toBe(0);
+    expect(styleRes.response, styleRes.stdout).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        newRevision: 21,
+        verified: true,
+        verificationStatus: "verified",
+        riskSummary: { affectsOpaqueBlocks: false },
+      },
+    });
+
+    // 确认未对公式 tag 或尾部空 span 发出任何脏 t=0 操作
+    const sentOps = JSON.parse(submittedDeltas(server)[0]!.operations) as Array<{
+      value: { t: number; p: number[]; o?: number; l?: number };
+    }>;
+    // 1 条 t=9 + 6 条 t=0（p-rich-marks + 列表项/inlineCode/公式/链接/a；跳过 tag 与尾空 span）
+    expect(sentOps.filter((op) => op.value.t === 9)).toHaveLength(1);
+    const textColorOps = sentOps.filter((op) => op.value.t === 0);
+    expect(textColorOps).toHaveLength(6);
+    expect(textColorOps.map((op) => op.value.p)).toEqual([
+      [1, 0, 0, 0, 0],
+      [1, 0, 0, 1, 0],
+      [1, 0, 0, 1, 1, 0],
+      [1, 0, 0, 1, 2],
+      [1, 0, 0, 1, 4],
+      [1, 0, 0, 1, 5, 0],
+    ]);
+
+    const afterStyle = await readJson();
+    expect(afterStyle.exitCode, afterStyle.stdout).toBe(0);
+    if (!afterStyle.response.ok) throw new Error(afterStyle.stdout);
+    const blocksAfterStyle = afterStyle.response.data.blocks as Array<{
+      blockId: string;
+      raw: JsonMlElement;
+      table?: { cells: Array<Record<string, unknown>> };
+    }>;
+    expect(validateAdocBlocksSchema(blocksAfterStyle.map((b) => b.raw))).toEqual([]);
+
+    const styledTableRaw = blocksAfterStyle[1]!.raw;
+    const styledCell = (styledTableRaw[2] as JsonMlElement)[2] as JsonMlElement;
+    // 校验所有富文本标记、列表、锚点、inlineCode、公式与链接 href 完整保留
+    expect(styledCell[1]).toEqual({
+      uuid: "tc-rich-1",
+      colSpan: 1,
+      rowSpan: 2,
+      fill: "#F5F6F7",
+    });
+    const p1 = styledCell[2] as JsonMlElement;
+    const p1Span = p1[2] as JsonMlElement;
+    expect(p1Span.slice(2)).toEqual([
+      ["span", { "data-type": "leaf", bold: true, color: "#646568" }, "加粗"],
+      ["span", { "data-type": "leaf", italic: true, color: "#646568" }, "斜体"],
+      ["span", { "data-type": "leaf", strike: true, color: "#646568" }, "删除线"],
+      ["span", { "data-type": "leaf", underline: { value: "single" }, color: "#646568" }, "下划线"],
+      ["span", { "data-type": "leaf", commentIds: { value: ["cmt-1"] }, color: "#646568" }, "批注词"],
+      ["span", { "data-type": "leaf", refs: { value: ["fn-1"] }, color: "#646568" }, "脚注词"],
+    ]);
+    const p2 = styledCell[3] as JsonMlElement;
+    expect(p2[1]).toEqual({
+      uuid: "p-rich-list",
+      list: { type: "bullet", level: 0, listId: "lst-1" },
+    });
+    // inlineCode、公式 tag、链接 href 与尾部空 span 完整保真
+    expect(p2[3]).toEqual([
+      "inlineCode",
+      { uuid: "ic-rich-1" },
+      ["span", { "data-type": "text" }, ["span", { "data-type": "leaf", color: "#646568" }, "v3.0"]],
+    ]);
+    expect(p2[5]).toEqual([
+      "tag",
+      {
+        tagType: "hetu",
+        height: 28,
+        width: 90,
+        metadata: { id: formulaPartId, type: "application/x-alidocs-plugin-formula" },
+        uuid: "tag-rich-1",
+      },
+      ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+    ]);
+    expect(p2[7]).toEqual([
+      "a",
+      { href: "https://example.com/rich-spec", uuid: "a-rich-1" },
+      ["span", { "data-type": "text" }, ["span", { "data-type": "leaf", color: "#646568" }, "规范文档"]],
+    ]);
+    expect(p2[8]).toEqual([
+      "span",
+      { "data-type": "text" },
+      ["span", { "data-type": "leaf" }, ""],
+    ]);
+
+    // 2. 清除 (1, 1) 底色与文字色：彻底恢复原富文本树且未触及保留格 (1, 2)
+    const clearRes = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      richTableId,
+      "--content",
+      JSON.stringify({
+        rules: [{ cell: { row: 1, column: 1 }, background: "none", textColor: "none" }],
+      }),
+      "--revision",
+      "21",
+      "--yes",
+    ]);
+    expect(clearRes.exitCode, clearRes.stdout).toBe(0);
+    expect(clearRes.response, clearRes.stdout).toMatchObject({
+      ok: true,
+      data: { applied: true, newRevision: 22, verified: true, verificationStatus: "verified" },
+    });
+
+    const afterClear = await readJson();
+    expect(afterClear.exitCode, afterClear.stdout).toBe(0);
+    if (!afterClear.response.ok) throw new Error(afterClear.stdout);
+    const restoredTableRaw = (
+      afterClear.response.data.blocks as Array<{ raw: JsonMlElement }>
+    )[1]!.raw;
+    expect(restoredTableRaw).toEqual(richTable);
+  });
+
+  it("空单元格边界：改底色正常生效、改文字色跳过并在预检与摘要明确提示；仅对空单元格改文字色短路为 no-op（零 WS）", async () => {
+    const emptyTestTableId = "tbl-empty-cells";
+    const emptyTestTable: JsonMlElement = [
+      "table",
+      { uuid: emptyTestTableId, colsWidth: [160, 160] },
+      [
+        "tr",
+        { uuid: "tr-ec-1" },
+        buildLeafCell("tc-ec-1", "p-ec-1", "正常文字"),
+        buildLeafCell("tc-ec-2", "p-ec-2", ""),
+      ],
+      [
+        "tr",
+        { uuid: "tr-ec-3" },
+        buildLeafCell("tc-ec-3", "p-ec-3", ""),
+        buildLeafCell("tc-ec-4", "p-ec-4", "末尾格"),
+      ],
+    ];
+    const { server, run, readJson } = await setupDoc([keepParagraph, emptyTestTable], {
+      baseVersion: 30,
+    });
+
+    // 1. 仅对空单元格设置 textColor -> 短路返回 noOp: true（零 WS），并显式报告 skippedTextColor
+    const onlyEmptyTextColor = JSON.stringify({
+      rules: [{ cell: { row: 1, column: 2 }, textColor: "red" }],
+    });
+    const emptyDryRun = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      emptyTestTableId,
+      "--content",
+      onlyEmptyTextColor,
+      "--dry-run",
+    ]);
+    expect(emptyDryRun.exitCode, emptyDryRun.stdout).toBe(0);
+    expect(emptyDryRun.response, emptyDryRun.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        dryRun: true,
+        noOp: true,
+        operationCount: 0,
+        tableStyleChange: {
+          targetedCellCount: 1,
+          changedCellCount: 0,
+          skippedTextColorCellCount: 1,
+          warnings: [expect.stringContaining("(1, 2)")],
+          affectedCells: [
+            expect.objectContaining({
+              row: 1,
+              column: 2,
+              changed: false,
+              skippedTextColor: true,
+              skippedTextColorReason: expect.stringContaining("无文本"),
+            }),
+          ],
+        },
+      },
+    });
+
+    const emptyNoOpCommit = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      emptyTestTableId,
+      "--content",
+      onlyEmptyTextColor,
+      "--revision",
+      "30",
+      "--yes",
+    ]);
+    expect(emptyNoOpCommit.exitCode, emptyNoOpCommit.stdout).toBe(0);
+    expect(emptyNoOpCommit.response, emptyNoOpCommit.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        applied: false,
+        noOp: true,
+        baseRevision: 30,
+        newRevision: 30,
+        operationCount: 0,
+        tableStyleChange: {
+          changedCellCount: 0,
+          skippedTextColorCellCount: 1,
+          warnings: [expect.stringContaining("(1, 2)")],
+        },
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 2. 整行同时设底色与文字色（包含正常格 + 空单元格）：空单元格底色生效、文字色跳过且零脏 t=0
+    const rowGray = JSON.stringify({
+      rules: [{ row: 1, background: "red", textColor: "red" }],
+    });
+    const rowWrite = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      emptyTestTableId,
+      "--content",
+      rowGray,
+      "--revision",
+      "30",
+      "--yes",
+    ]);
+    expect(rowWrite.exitCode, rowWrite.stdout).toBe(0);
+    expect(rowWrite.response, rowWrite.stdout).toMatchObject({
+      ok: true,
+      transport: "ws",
+      data: {
+        applied: true,
+        newRevision: 31,
+        verified: true,
+        verificationStatus: "verified",
+        tableStyleChange: {
+          targetedCellCount: 2,
+          changedCellCount: 2,
+          skippedTextColorCellCount: 1,
+          warnings: [expect.stringContaining("(1, 2)")],
+          affectedCells: [
+            expect.objectContaining({
+              row: 1,
+              column: 1,
+              changed: true,
+              afterBackground: "#FEF3F3",
+              afterTextColor: "#BB2626",
+            }),
+            expect.objectContaining({
+              row: 1,
+              column: 2,
+              changed: true,
+              afterBackground: "#FEF3F3",
+              afterTextColor: null,
+              skippedTextColor: true,
+              skippedTextColorReason: expect.stringContaining("无文本"),
+            }),
+          ],
+        },
+      },
+    });
+
+    // 2 条 t=9 底色 + 仅 1 条 t=0 文字色（空单元格未发出 t=0）
+    const sentOps = JSON.parse(submittedDeltas(server)[0]!.operations) as Array<{
+      value: { t: number; p: number[] };
+    }>;
+    expect(sentOps.filter((op) => op.value.t === 9)).toHaveLength(2);
+    expect(sentOps.filter((op) => op.value.t === 0)).toHaveLength(1);
+    expect(sentOps.find((op) => op.value.t === 0)!.value.p).toEqual([1, 0, 0, 0, 0]);
+
+    const after = await readJson();
+    expect(after.exitCode, after.stdout).toBe(0);
+    if (!after.response.ok) throw new Error(after.stdout);
+    expect(
+      validateAdocBlocksSchema(
+        (after.response.data.blocks as Array<{ raw: JsonMlElement }>).map((b) => b.raw),
+      ),
+    ).toEqual([]);
+  });
+
+  it("混合文字色与网页端 color:\"\" 残留：--dry-run 回显变更前颜色分布，支持统一覆盖、按段精确 t=5 清色与无变化 no-op 短路", async () => {
+    const mixedTableId = "tbl-mixed-colors";
+    const mixedTable: JsonMlElement = [
+      "table",
+      { uuid: mixedTableId, colsWidth: [200, 200] },
+      [
+        "tr",
+        { uuid: "tr-mc-1" },
+        [
+          "tc",
+          { uuid: "tc-mc-1", colSpan: 1, rowSpan: 1 },
+          [
+            "p",
+            { uuid: "p-mc-1" },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf" }, "状态："],
+              ["span", { "data-type": "leaf", color: "#BB2626" }, "红"],
+              ["span", { "data-type": "leaf", color: "#1564DC" }, "蓝"],
+              ["span", { "data-type": "leaf", color: "" }, "残留"],
+            ],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-mc-2", colSpan: 1, rowSpan: 1 },
+          [
+            "p",
+            { uuid: "p-mc-2" },
+            [
+              "span",
+              { "data-type": "text" },
+              ["span", { "data-type": "leaf", color: "" }, "仅网页清色残留"],
+            ],
+          ],
+        ],
+      ],
+    ];
+    const { server, run, readJson } = await setupDoc([keepParagraph, mixedTable], {
+      baseVersion: 40,
+    });
+
+    // 1. 仅含网页端 color:"" 残留的单元格执行 textColor: "none" -> 视为已无自定义色，短路为 no-op
+    const residueClear = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      mixedTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 1, column: 2 }, textColor: "none" }] }),
+      "--revision",
+      "40",
+      "--yes",
+    ]);
+    expect(residueClear.exitCode, residueClear.stdout).toBe(0);
+    expect(residueClear.response, residueClear.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: { applied: false, noOp: true, newRevision: 40, operationCount: 0 },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 2. --dry-run 预览混合文字色整格覆盖：回显 before.textColors 与 before.hasMixedTextColors
+    const previewMixed = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      mixedTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 1, column: 1 }, textColor: "gray" }] }),
+      "--dry-run",
+    ]);
+    expect(previewMixed.exitCode, previewMixed.stdout).toBe(0);
+    expect(previewMixed.response, previewMixed.stdout).toMatchObject({
+      ok: true,
+      data: {
+        dryRun: true,
+        noOp: false,
+        tableStyleChange: {
+          affectedCells: [
+            expect.objectContaining({
+              row: 1,
+              column: 1,
+              before: {
+                background: null,
+                textColor: null,
+                textColors: ["#BB2626", "#1564DC"],
+                hasMixedTextColors: true,
+              },
+              after: {
+                background: null,
+                textColor: "#646568",
+                textColors: ["#646568"],
+                hasMixedTextColors: false,
+              },
+            }),
+          ],
+        },
+      },
+    });
+
+    // 3. 对混合文字色直接清除 textColor: "none"：按带色叶子分段发出精确 t=5（保留原文与偏移，跳过默认文字与 color:""）
+    const clearMixed = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      mixedTableId,
+      "--content",
+      JSON.stringify({ rules: [{ cell: { row: 1, column: 1 }, textColor: "none" }] }),
+      "--revision",
+      "40",
+      "--yes",
+    ]);
+    expect(clearMixed.exitCode, clearMixed.stdout).toBe(0);
+    expect(clearMixed.response, clearMixed.stdout).toMatchObject({
+      ok: true,
+      data: { applied: true, newRevision: 41, verified: true, verificationStatus: "verified" },
+    });
+
+    const clearOps = JSON.parse(submittedDeltas(server)[0]!.operations) as Array<{
+      value: Record<string, unknown>;
+    }>;
+    expect(clearOps.map((op) => op.value)).toEqual([
+      {
+        t: 5,
+        p: [1, 0, 0, 0, 0],
+        o: 3,
+        l: 1,
+        m: { t: "color", d: { value: "#BB2626" } },
+        v: 1,
+        rt: "body",
+      },
+      {
+        t: 5,
+        p: [1, 0, 0, 0, 0],
+        o: 4,
+        l: 1,
+        m: { t: "color", d: { value: "#1564DC" } },
+        v: 1,
+        rt: "body",
+      },
+    ]);
+
+    // 4. 覆盖写入 (1, 1) 与 (1, 2)（含覆盖 color:"" 残留），再重复写入相同色值触发 no-op 短路
+    const setBoth = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      mixedTableId,
+      "--content",
+      JSON.stringify({ rules: [{ row: 1, textColor: "blue" }] }),
+      "--revision",
+      "41",
+      "--yes",
+    ]);
+    expect(setBoth.exitCode, setBoth.stdout).toBe(0);
+    expect(setBoth.response, setBoth.stdout).toMatchObject({
+      ok: true,
+      data: { applied: true, newRevision: 42, verified: true },
+    });
+
+    const repeatNoOp = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      mixedTableId,
+      "--content",
+      JSON.stringify({ rules: [{ row: 1, textColor: "#1564dc" }] }),
+      "--revision",
+      "42",
+      "--yes",
+    ]);
+    expect(repeatNoOp.exitCode, repeatNoOp.stdout).toBe(0);
+    expect(repeatNoOp.response, repeatNoOp.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: { applied: false, noOp: true, newRevision: 42, operationCount: 0 },
+    });
+    expect(server.wsConnections).toHaveLength(2);
+
+    const finalRead = await readJson();
+    expect(finalRead.exitCode, finalRead.stdout).toBe(0);
+    expect(finalRead.response, finalRead.stdout).toMatchObject({
+      ok: true,
+      data: {
+        revision: 42,
+        blocks: [
+          { blockId: "p-untouched" },
+          {
+            blockId: mixedTableId,
+            table: {
+              cells: [
+                expect.objectContaining({
+                  row: 1,
+                  column: 1,
+                  textColor: "#1564DC",
+                  textColors: ["#1564DC"],
+                  hasMixedTextColors: false,
+                }),
+                expect.objectContaining({
+                  row: 1,
+                  column: 2,
+                  textColor: "#1564DC",
+                  textColors: ["#1564DC"],
+                  hasMixedTextColors: false,
+                }),
+              ],
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("文字颜色三态写后核验：未压缩增量由 delta-folder 正确折叠 t=0 并返回 pending；服务端丢弃 leaf.color 时返回 WRITE_VERIFICATION_FAILED", async () => {
+    const { server, run, readJson } = await setupDoc();
+    const textRules = JSON.stringify({
+      rules: [{ cell: { row: 1, column: 1 }, textColor: "blue" }],
+    });
+
+    // 场景 A：延迟压缩 -> 返回 pending，未压缩 HTTP 回读通过 delta-folder 折叠 t=0 展示 #1564DC
+    server.setWsBehavior({ kind: "ack_pending_compaction" });
+    const pending = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      textRules,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(pending.exitCode, pending.stdout).toBe(0);
+    expect(pending.response, pending.stdout).toMatchObject({
+      ok: true,
+      transport: "ws",
+      data: {
+        applied: true,
+        ackVersion: 11,
+        verified: false,
+        verificationStatus: "pending",
+        verification: { snapshotCompacted: false, readBackAppliedDeltaCount: 1 },
+      },
+    });
+
+    const uncompactedRead = await readJson(["--omit-raw"]);
+    expect(uncompactedRead.response, uncompactedRead.stdout).toMatchObject({
+      ok: true,
+      data: {
+        revision: 11,
+        baseVersion: 10,
+        appliedDeltaCount: 1,
+        blocks: [
+          { blockId: "p-untouched" },
+          {
+            blockId: simpleTableId,
+            table: {
+              cells: expect.arrayContaining([
+                expect.objectContaining({ row: 1, column: 1, textColor: "#1564DC" }),
+              ]),
+            },
+          },
+        ],
+      },
+    });
+
+    // 场景 B：压缩快照丢失目标单元格 leaf.color -> 返回 WRITE_VERIFICATION_FAILED（退出码 6）
+    server.setDocument({
+      nodeId,
+      title: "表格着色测试文档",
+      baseVersion: 12,
+      packageContent: buildAdocPackage([keepParagraph, buildSimpleTable()]),
+    });
+    server.setWsBehavior({
+      kind: "ack_mutate_persisted_document",
+      mutateDocument({ body }) {
+        const table = body[3] as JsonMlElement;
+        const firstTc = (table[2] as JsonMlElement)[2] as JsonMlElement;
+        const firstP = firstTc[2] as JsonMlElement;
+        const firstSpan = firstP[2] as JsonMlElement;
+        const firstLeaf = firstSpan[2] as JsonMlElement;
+        delete (firstLeaf[1] as Record<string, unknown>).color;
+      },
+    });
+
+    const tampered = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-style",
+      "--block-id",
+      simpleTableId,
+      "--content",
+      textRules,
+      "--revision",
+      "12",
+      "--yes",
+    ]);
+    expect(tampered.exitCode).toBe(6);
+    expect(tampered.response, tampered.stdout).toMatchObject({
+      ok: false,
+      errorCode: "WRITE_VERIFICATION_FAILED",
+      details: {
+        snapshotCompacted: true,
+        reasons: expect.arrayContaining([expect.stringContaining("回读文字颜色不匹配")]),
       },
     });
   });

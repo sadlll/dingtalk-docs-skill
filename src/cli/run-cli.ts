@@ -1037,6 +1037,7 @@ interface HelpTopicSpec {
   commands?: Array<{ name: string; summary: string }>;
   flags?: Array<{ flag: string; description: string }>;
   modes?: readonly string[];
+  examples?: readonly string[];
 }
 
 const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
@@ -1099,18 +1100,18 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
   "doc.read": {
     topic: "doc.read",
     usage: "dtdoc doc read <url|nodeId> [--format markdown|json] [--with-ids] [--omit-raw] [--summary]",
-    description: "纯 HTTP 读取单篇 adoc 文档。详细 JSON 输出提供完整正文和非主文档部件的 contentFingerprint。",
+    description: "纯 HTTP 读取单篇 adoc 文档。详细 JSON 输出提供完整正文和非主文档部件的 contentFingerprint；在 --format json（含 --omit-raw）下为所有普通与复杂表格块（排除分栏布局）输出结构化 table 元数据（行列维度、1-based 可见坐标、合并跨度、文本预览及当前底色/文字色）。",
     flags: [
-      { flag: "--format <markdown|json>", description: "输出格式（默认 markdown；json 额外返回结构化 blocks）" },
+      { flag: "--format <markdown|json>", description: "输出格式（默认 markdown；json 额外返回结构化 blocks 与表格 table 元数据）" },
       { flag: "--with-ids", description: "在 Markdown 与 blocks 中附带稳定 blockId 与块类型" },
-      { flag: "--omit-raw", description: "在 --format json 下省略每块原始 raw JSONML 以减小体积" },
+      { flag: "--omit-raw", description: "在 --format json 下省略每块原始 raw JSONML 以减小体积（保留 table 等结构化元数据）" },
       { flag: "--summary", description: "返回紧凑摘要（不含 markdown 与 raw，仅含 revision、统计与每块短摘要）" },
     ],
   },
   "doc.update": {
     topic: "doc.update",
     usage: `dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [options]`,
-    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。段内更新（--mode inline）在既有段落或表格单元格内更新纯文本；表格着色（--mode table-style）对既有表格原地设置或清除单元格底色（保留结构与富文本，操作复杂保留块表格无需 --force）。提交后用覆盖 ack 的压缩快照核验；待核验时用 doc read --format json 回读并核对 contentFingerprint 与预期指纹。",
+    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。段内更新（--mode inline）在既有段落或表格单元格内更新纯文本；表格着色（--mode table-style）对既有表格原地设置或清除单元格底色（background）与文字颜色（textColor），支持语义色（gray/blue/green/yellow/orange/red/purple）、#RRGGBB 与 \"none\" 清除，支持 cell/row/column/range 四类 1-based 可见坐标并保留结构与富文本（操作复杂保留块表格无需 --force）。提交后用覆盖 ack 的压缩快照执行三态核验（verified / pending / WRITE_VERIFICATION_FAILED）；待核验时用 doc read --format json 回读并核对 contentFingerprint 与预期指纹，勿重复提交。",
     modes: VALID_UPDATE_MODES,
     flags: [
       { flag: "--mode <mode>", description: `必填，支持 ${VALID_UPDATE_MODES.join(" / ")}` },
@@ -1121,12 +1122,17 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { flag: "--end-block-id <id>", description: "区间终点块 ID（用于 replace / delete）" },
       { flag: "--match <text>", description: "块级模式用文本子串唯一定位块。inline 在目标段落或单元格中唯一匹配同一文本 span 内的原文。单元格替换必填，段落省略时向段尾追加。" },
       { flag: "--position <before|after>", description: "insert 模式必填：插入在目标块之前或之后" },
-      { flag: "--content <text>", description: "inline 传入非空单行纯文本，table-style 传入声明式 JSON 规则（{\"rules\":[...]}），其他模式传入 Markdown 或声明式围栏内容。" },
-      { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，table-style 读取声明式 JSON 规则，Markdown 中的本地图片路径相对于文件目录解析。" },
+      { flag: "--content <text>", description: "inline 传入非空单行纯文本，table-style 传入声明式 JSON 规则（{\"rules\":[{\"row\":1,\"background\":\"blue\",\"textColor\":\"blue\"}]}），其他模式传入 Markdown 或声明式围栏内容。" },
+      { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，table-style 读取声明式 JSON 规则（支持 background / textColor / \"none\" 与 cell / row / column / range），Markdown 中的本地图片路径相对于文件目录解析。" },
       { flag: "--revision <rev>", description: "期望文档修订版本。inline 提交时必填；table-style 传入时执行严格乐观锁校验（不可用 --force 绕过）。" },
-      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline / table-style 返回受影响明细、baseRevision 和 expectedContentFingerprint。" },
+      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline / table-style 返回受影响明细、空单元格跳过提示、baseRevision 和 expectedContentFingerprint。" },
       { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
       { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },
+    ],
+    examples: [
+      'dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" --content \'{"rules":[{"row":1,"background":"blue","textColor":"blue"},{"row":2,"background":"gray","textColor":"gray"}]}\' --dry-run',
+      'dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" --content \'{"rules":[{"cell":{"row":2,"column":3},"textColor":"#123456"},{"column":1,"background":"green"}]}\' --revision 12 --yes',
+      'dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" --content \'{"rules":[{"range":{"startRow":1,"endRow":3,"startColumn":1,"endColumn":3},"background":"none","textColor":"none"}]}\' --revision 13 --yes',
     ],
   },
   "doc.rename": {

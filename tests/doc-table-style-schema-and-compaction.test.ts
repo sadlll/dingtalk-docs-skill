@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { JsonMlElement } from "../src/adapters/types.js";
+import { foldDocumentDeltas, type DeltaOperationValue } from "../src/doc/delta-folder.js";
 import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
 
 const FIXTURE_PATH = path.resolve(
@@ -25,6 +26,8 @@ interface TableStyleCompactionFixture {
   };
   complexTableAtomicStyling: {
     compactedHttpRead: { revision: number; baseVersion: number; appliedDeltaCount: number };
+    topLevelBlockIndex: number;
+    operationValues: DeltaOperationValue[];
     before: JsonMlElement;
     after: JsonMlElement;
     otherBlocksMatched: boolean;
@@ -33,9 +36,14 @@ interface TableStyleCompactionFixture {
   };
   complexMergedCellClear: {
     compactedHttpRead: { revision: number; baseVersion: number; appliedDeltaCount: number };
+    operationValues: DeltaOperationValue[];
     beforeCell: JsonMlElement;
     afterCell: JsonMlElement;
   };
+  compactedNoOps: Array<{
+    description: string;
+    operationValues: DeltaOperationValue[];
+  }>;
 }
 
 function loadFixture(): TableStyleCompactionFixture {
@@ -166,5 +174,90 @@ describe("DingTalk table-style JSONML schema & compaction fixture invariants (#5
         true,
       );
     }
+  });
+
+  it("folds #50 real t:9/t:0/t:5 compaction operations identically to DingTalk server compaction (and treats t:5 with empty m.d as no-op)", () => {
+    const fixture = loadFixture();
+    const mainPartId = "main";
+
+    // 重放 complexTableAtomicStyling 全部 t:9 + t:0 操作
+    const atomicOps = fixture.complexTableAtomicStyling.operationValues.map((op) => ({
+      targetId: mainPartId,
+      targetType: "application/x-alidocs-word",
+      version: 1,
+      value: {
+        ...op,
+        p: [0, ...(op.p?.slice(1) ?? [])],
+      },
+    }));
+    const foldedAtomic = foldDocumentDeltas({
+      body: ["root", {}, fixture.complexTableAtomicStyling.before],
+      baseVersion: 219,
+      mainPartId,
+      inlineDeltas: [{ version: 220, operations: JSON.stringify(atomicOps) }],
+    });
+    expect(foldedAtomic.body[2]).toEqual(fixture.complexTableAtomicStyling.after);
+
+    // 重放 complexMergedCellClear 全部 t:9 + t:5 清除操作
+    const clearOps = fixture.complexMergedCellClear.operationValues.map((op) => ({
+      targetId: mainPartId,
+      targetType: "application/x-alidocs-word",
+      version: 1,
+      value: {
+        ...op,
+        p: [0, ...(op.p?.slice(1) ?? [])],
+      },
+    }));
+    const foldedClear = foldDocumentDeltas({
+      body: ["root", {}, wrapCellInTable(fixture.complexMergedCellClear.beforeCell)],
+      baseVersion: 220,
+      mainPartId,
+      inlineDeltas: [{ version: 221, operations: JSON.stringify(clearOps) }],
+    });
+    expect(((foldedClear.body[2] as JsonMlElement)[2] as JsonMlElement)[2]).toEqual(
+      fixture.complexMergedCellClear.afterCell,
+    );
+
+    // t:5 传入空 m.d: {} 与真实服务端压缩行为一致：不移除 color
+    const coloredCell: JsonMlElement = [
+      "tc",
+      { uuid: "noop-tc-1", colSpan: 1, rowSpan: 1 },
+      [
+        "p",
+        { uuid: "noop-p-1" },
+        [
+          "span",
+          { "data-type": "text" },
+          ["span", { "data-type": "leaf", color: "#123456" }, "状态：待评审"],
+        ],
+      ],
+    ];
+    const emptyMarkDataEntry = fixture.compactedNoOps.find((entry) =>
+      entry.description.includes("t=5"),
+    );
+    expect(emptyMarkDataEntry).toBeDefined();
+    const emptyMarkDataOp = emptyMarkDataEntry!.operationValues[0]!;
+    const foldedNoOp = foldDocumentDeltas({
+      body: ["root", {}, wrapCellInTable(coloredCell)],
+      baseVersion: 216,
+      mainPartId,
+      inlineDeltas: [
+        {
+          version: 217,
+          operations: JSON.stringify([
+            {
+              targetId: mainPartId,
+              targetType: "application/x-alidocs-word",
+              version: 1,
+              value: {
+                ...emptyMarkDataOp,
+                p: [0, 0, 0, 0, 0],
+              },
+            },
+          ]),
+        },
+      ],
+    });
+    expect(((foldedNoOp.body[2] as JsonMlElement)[2] as JsonMlElement)[2]).toEqual(coloredCell);
   });
 });

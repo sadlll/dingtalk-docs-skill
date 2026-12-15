@@ -6,7 +6,7 @@
 
 | 富文本块 | 推荐 Markdown 语法 | 边界与降级规则 |
 |---|---|---|
-| 简单表格（`table`） | 标准 GFM 表格：表头 + `\| --- \|` 分隔行 + 数据行；支持行内格式、行内公式、`<br>` 换行与 `\\|` 转义 | 自动估算列宽并加粗表头；含合并单元格、自定义着色、单元格多块/保留元素或分栏（`sr: true`）的表格保持为保留块 |
+| 简单表格（`table`） | 标准 GFM 表格：表头 + `\| --- \|` 分隔行 + 数据行；支持行内格式、行内公式、`<br>` 换行与 `\\|` 转义 | 自动估算列宽并加粗表头；含合并单元格、自定义底色或自定义文字颜色、单元格多块/保留元素或分栏（`sr: true`）的表格保持为保留块（清除全部自定义着色且满足白名单后自动回归简单表格） |
 | 文本绘图（`text_diagram`） | ```` ```mermaid ```` 围栏代码块（flowchart / sequence / state / class / er / gantt） | 默认写入钉钉原生文本绘图卡片；纯代码展示用 ```` ```text ````；已有画布型流程图（`/lct`）保持为保留块 |
 | 简单高亮块（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | 支持多段落、列表、行内格式与公式，按语义映射底色；普通 `> ...` 为标准引用；嵌套图片/复杂表格等保留元素时整块降级为保留块 |
 | 数学公式 | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$` | 自动跳过普通货币与孤立 `$`（`$100`、`\$`）；可用于段落、简单表格单元格与简单高亮块 |
@@ -114,7 +114,42 @@ dtdoc doc update "<nodeId>" --mode inline --block-id "<tableBlockId>" \
 
 段内替换保留表格及子项 UUID、合并范围、底色、其他单元格和改动范围外的行内对象。收到 `verificationStatus: "pending"` 时，只读核对压缩快照的正文与非主文档部件指纹。可比对整张表的 `raw` 和 `data.inlineChange.expectedRaw` 定位表格差异。见 [段内更新的回读核验](error-recovery.md#段内更新的回读核验)。
 
-## 四、块级修订与保留块门禁
+## 四、表格着色（`--mode table-style`）
+
+适用于对既有普通表格或复杂保留块表格（排除 `sr: true` 分栏布局）执行「整行置灰」「表头着色」「状态标色」「清除底色/文字颜色」等原地着色操作（`ADR-0008`）。
+
+1. **先读结构化表格元数据**：运行 `dtdoc doc read "<nodeId>" --format json --omit-raw`，从目标表格块的 `table` 字段直接读取 `rowCount`、`columnCount` 与各单元格的 1-based 可见坐标（`row`/`column`/`rowSpan`/`colSpan`）、`textPreview`、`background`、`textColor`/`textColors`/`hasMixedTextColors`。
+2. **编写声明式 JSON 规则并预检/提交**：
+
+```bash
+# 1. 预检（表头蓝底蓝字 + 第 2 行整行置灰 + 单格任意十六进制字色）
+dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" \
+  --content '{"rules":[{"row":1,"background":"blue","textColor":"blue"},{"row":2,"background":"gray","textColor":"gray"},{"cell":{"row":3,"column":2},"textColor":"#123456"}]}' \
+  --dry-run
+
+# 2. 使用预检返回的 data.baseRevision 确认提交（操作复杂表格无需 --force）
+dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" \
+  --content '{"rules":[{"row":1,"background":"blue","textColor":"blue"},{"row":2,"background":"gray","textColor":"gray"},{"cell":{"row":3,"column":2},"textColor":"#123456"}]}' \
+  --revision 12 --yes
+
+# 3. 清除整表全部底色与文字颜色（无其他复杂特性时自动回归普通简单表格）
+dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" \
+  --content '{"rules":[{"range":{"startRow":1,"endRow":3,"startColumn":1,"endColumn":3},"background":"none","textColor":"none"}]}' \
+  --revision 13 --yes
+```
+
+- **目标定位与多规则合并**：每条规则需且仅需指定 `cell: { row, column }`、`row`、`column` 或 `range: { startRow, endRow, startColumn, endColumn }` 之一（1-based 可见网格），并至少指定 `background` 或 `textColor` 之一。多条规则按声明顺序合并为单次原子提交；后声明规则仅覆盖显式指定的色维，省略维度保持不变。目标无实际色值变化时短路返回 `noOp: true`（零 WS、不递增修订版本）。
+- **颜色双轨输入**：
+  - 7 组内置语义色（取自钉钉原生调色板，浅底色 + 可读前景色）：`gray`（`#F5F6F7` / `#646568`）、`blue`（`#E8F2FE` / `#1564DC`）、`green`（`#ECF9F0` / `#0F7B6C`）、`yellow`（`#FFF3CE` / `#7F6100`）、`orange`（`#FEF6E9` / `#C65A14`）、`red`（`#FEF3F3` / `#BB2626`）、`purple`（`#F0EBF7` / `#6940A5`）。
+  - 任意 `#RRGGBB` 十六进制色值（自动规范为大写），以及 `"none"` 显式清除对应维度。
+- **合并单元格、空单元格与富文本边界**：
+  - 单格命中合并格非左上角，或行/列/区间选区仅部分横穿合并格时，预检直接阻断并列出冲突合并格坐标与跨度；完整覆盖合并格或显式命中合并格左上角时正常生效。
+  - 文字颜色统一作用于格内文本叶子，完整保留加粗、斜体、删除线、单线下划线、多段落、列表、批注/脚注锚点、`inlineCode`、公式（`tag`）与链接地址（`a.href`；钉钉原生渲染会将链接内文字色同步应用到 `<a>` 元素）。
+  - 空单元格设置底色正常生效，设置/清除文字颜色则跳过并在 `--dry-run` 与 `tableStyleChange.warnings` 明确提示；若全部目标均被跳过且无有效变更则短路为 `noOp: true`。
+  - 单元格已有混合文字颜色时，`--dry-run` 回显 `before.textColors` 与 `before.hasMixedTextColors`，支持整格统一覆盖或按段精确清除。
+- **三态核验与保留块升格**：仅设置文字颜色或底色的简单表格写后自动升格为带「自定义着色」摘要的保留块；清色后满足白名单时自动恢复为普通简单表格。写后核验遵循三态语义（`verified` / `pending` / `WRITE_VERIFICATION_FAILED`），见 [回读核验](error-recovery.md#段内更新的回读核验)。
+
+## 五、块级修订与保留块门禁
 
 - **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
 - **锚定与替换保留块（含复杂表格、`/tp`、`/bb`、`/nt`、`/lct`、`/lxt`）**

@@ -1200,4 +1200,38 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(liveSmokeSection).toContain("doc rename");
     expect(liveSmokeSection).toContain("finally");
   });
+
+  it("SKILL 包与 README.md 同步覆盖 table-style 表格着色路由、双色规则、三态核验与 ADR-0008 边界 (#53)", () => {
+    const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+    const bundleContent = readSkillBundleContent();
+    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+
+    expect(skillContent).not.toContain("改写合并关系或单元格样式");
+    for (const token of [
+      "table-style",
+      "doc read --format json --omit-raw",
+      "background",
+      "textColor",
+      "置灰",
+      "ADR-0008",
+      "tableStyleChange",
+      "pending",
+      "WRITE_VERIFICATION_FAILED",
+      "noOp: true",
+    ]) {
+      expect(bundleContent, `SKILL 包缺少 table-style 关键契约项: ${token}`).toContain(token);
+    }
+
+    for (const token of [
+      "ADR-0008",
+      "0008-in-place-table-styling.md",
+      "--mode table-style",
+      "--format json --omit-raw",
+      "textColor",
+      "background",
+      "noOp: true",
+    ]) {
+      expect(readmeContent, `README.md 缺少 table-style 关键说明项: ${token}`).toContain(token);
+    }
+  });
 });
