@@ -22,7 +22,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "check": "npm run lint && npm run typecheck && npm run build && npm test",
     "presmoke:live": "npm run build --silent",
     "smoke:live": "node scripts/live-smoke.mjs",
     "presmoke:live:write": "npm run build --silent",

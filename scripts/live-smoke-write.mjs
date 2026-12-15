@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * 独立手工线上写入与服务端快照压缩回归脚本（Opt-in Live Write Smoke）：
  * - 绝不由 `npm test` 或 CI 自动执行；必须显式传入 `--allow-write` 才会执行远端写入。
  * - 默认优先读取命令行参数 / 环境变量 `DTDOC_SMOKE_DOC`，若未设置则自动读取本地 gitignored `.env.local`。
- * - 依次验收 `doc rename` 往返闭环（`--dry-run` → 临时标题写入回读 → `finally` 无条件恢复原标题并回读）与
- *   全语法正文覆写/服务端快照压缩（`appliedDeltaCount === 0`），并在测后恢复原文档正文与标题。
+ * - 支持通过 `--suite core|inline|table-style|all`（默认 `core`，支持逗号分隔）按需执行全语法覆写/改名、
+ *   段内更新或表格着色压缩回归，并在 `finally` 中自动恢复原标题与清理临时探针块。
  */
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));

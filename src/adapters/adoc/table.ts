@@ -12,6 +12,7 @@ import {
 } from "./jsonml.js";
 import {
   hasCustomTextColorAttr,
+  hasDisallowedSimpleTableLeafAttr,
   isCellBackgroundAttrKey,
   isUncoloredAttrValue,
 } from "./table-metadata.js";
@@ -178,7 +179,7 @@ function isAllowedCellParagraph(
       return false;
     }
   }
-  if (hasCustomTextColorAttr(element)) {
+  if (hasCustomTextColorAttr(element) || hasDisallowedSimpleTableLeafAttr(element)) {
     return false;
   }
   return helpers.detectOpaqueInElement(element, helpers.parts) === undefined;

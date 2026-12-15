@@ -813,4 +813,251 @@ describe("表格读侧结构化元数据与文字色保留块保护 (#51)", () =
     });
     expect(raggedBlock).not.toHaveProperty("table");
   });
+
+  it("严格白名单拦截单元格叶子上的未建模样式（underline / backgroundColor / fontSize），未传 --force 阻断覆写，清除后恢复简单表格", async () => {
+    const server = await harness.startServer();
+    const styledNodeId = "nodeTableLeafWhitelist01";
+    server.setDocument({
+      nodeId: styledNodeId,
+      title: "单元格叶子样式严格白名单测试",
+      baseVersion: 6,
+      packageContent: buildAdocPackage([
+        [
+          "table",
+          { uuid: "blk-underline-table", colsWidth: [160, 200] },
+          [
+            "tr",
+            { uuid: "tr-ul-1" },
+            buildLeafCell("tc-ul-1", "p-ul-1", "字段", { leafAttrs: { bold: true } }),
+            buildLeafCell("tc-ul-2", "p-ul-2", "说明", { leafAttrs: { bold: true } }),
+          ],
+          [
+            "tr",
+            { uuid: "tr-ul-2" },
+            buildLeafCell("tc-ul-3", "p-ul-3", "下划线项"),
+            buildLeafCell("tc-ul-4", "p-ul-4", "重点核对", {
+              leafAttrs: { underline: { value: "single" } },
+            }),
+          ],
+        ],
+        [
+          "table",
+          { uuid: "blk-bg-leaf-table", colsWidth: [160, 200] },
+          [
+            "tr",
+            { uuid: "tr-bg-1" },
+            buildLeafCell("tc-bg-1", "p-bg-1", "项", { leafAttrs: { bold: true } }),
+            buildLeafCell("tc-bg-2", "p-bg-2", "高亮文字", { leafAttrs: { bold: true } }),
+          ],
+          [
+            "tr",
+            { uuid: "tr-bg-2" },
+            buildLeafCell("tc-bg-3", "p-bg-3", "A"),
+            buildLeafCell("tc-bg-4", "p-bg-4", "荧光底色", {
+              leafAttrs: { backgroundColor: "#FFF3CE" },
+            }),
+          ],
+        ],
+        [
+          "table",
+          { uuid: "blk-fontsize-table", colsWidth: [160, 200] },
+          [
+            "tr",
+            { uuid: "tr-fs-1" },
+            buildLeafCell("tc-fs-1", "p-fs-1", "项", { leafAttrs: { bold: true } }),
+            buildLeafCell("tc-fs-2", "p-fs-2", "字号", { leafAttrs: { bold: true } }),
+          ],
+          [
+            "tr",
+            { uuid: "tr-fs-2" },
+            buildLeafCell("tc-fs-3", "p-fs-3", "B"),
+            buildLeafCell("tc-fs-4", "p-fs-4", "大字强调", {
+              leafAttrs: { fontSize: 18 },
+            }),
+          ],
+        ],
+      ]),
+    });
+
+    const env = createTestEnv(server);
+    const readRes = await runCli(
+      ["doc", "read", styledNodeId, "--format", "json", "--omit-raw"],
+      { env },
+    );
+    expect(readRes.exitCode, readRes.stdout).toBe(0);
+    const readData = JSON.parse(readRes.stdout).data;
+    expect(readData.opaqueBlockCount).toBe(3);
+    expect(readData.hasOpaqueBlocks).toBe(true);
+
+    const [ulBlock, bgLeafBlock, fsBlock] = readData.blocks;
+    expect(ulBlock).toMatchObject({
+      blockId: "blk-underline-table",
+      type: "table",
+      opaque: true,
+      opaqueSubtype: "complex_table",
+      opaqueSummary: "2行×2列，自定义文字样式 · 首行：字段 | 说明",
+    });
+    expect(bgLeafBlock).toMatchObject({
+      blockId: "blk-bg-leaf-table",
+      type: "table",
+      opaque: true,
+      opaqueSubtype: "complex_table",
+      opaqueSummary: "2行×2列，自定义文字样式 · 首行：项 | 高亮文字",
+    });
+    expect(fsBlock).toMatchObject({
+      blockId: "blk-fontsize-table",
+      type: "table",
+      opaque: true,
+      opaqueSubtype: "complex_table",
+      opaqueSummary: "2行×2列，自定义文字样式 · 首行：项 | 字号",
+    });
+
+    const overwriteRes = await runCli(
+      [
+        "doc",
+        "update",
+        styledNodeId,
+        "--mode",
+        "overwrite",
+        "--revision",
+        "6",
+        "--content",
+        "尝试覆写含未建模叶子样式的表格",
+        "--yes",
+      ],
+      { env },
+    );
+    expect(overwriteRes.exitCode).toBe(4);
+    expect(JSON.parse(overwriteRes.stdout)).toMatchObject({
+      ok: false,
+      errorCode: "UNSUPPORTED_OVERWRITE_RISK",
+      details: { opaqueBlockCount: 3 },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 清除或移除非白名单叶子样式后，仅保留 bold/italic/strike 与空残留时自动恢复为无损简单表格
+    const clearedNodeId = "nodeTableLeafWhitelistCleared02";
+    server.setDocument({
+      nodeId: clearedNodeId,
+      title: "单元格叶子样式清除恢复测试",
+      baseVersion: 7,
+      packageContent: buildAdocPackage([
+        [
+          "table",
+          { uuid: "blk-cleared-leaf-style", colsWidth: [160, 200] },
+          [
+            "tr",
+            { uuid: "tr-cl-1" },
+            buildLeafCell("tc-cl-1", "p-cl-1", "字段", {
+              leafAttrs: { bold: true, underline: false, color: "" },
+            }),
+            buildLeafCell("tc-cl-2", "p-cl-2", "说明", {
+              leafAttrs: { bold: true, backgroundColor: "", fontSize: null },
+            }),
+          ],
+          [
+            "tr",
+            { uuid: "tr-cl-2" },
+            buildLeafCell("tc-cl-3", "p-cl-3", "普通", {
+              leafAttrs: { italic: true, strike: false, color: null },
+            }),
+            buildLeafCell("tc-cl-4", "p-cl-4", "已清除", {
+              leafAttrs: { bold: null, italic: null, strike: null },
+            }),
+          ],
+        ],
+      ]),
+    });
+
+    const clearedReadRes = await runCli(
+      ["doc", "read", clearedNodeId, "--format", "json", "--omit-raw"],
+      { env },
+    );
+    expect(clearedReadRes.exitCode, clearedReadRes.stdout).toBe(0);
+    const clearedData = JSON.parse(clearedReadRes.stdout).data;
+    expect(clearedData.opaqueBlockCount).toBe(0);
+    expect(clearedData.hasOpaqueBlocks).toBe(false);
+    expect(clearedData.blocks[0]).toMatchObject({
+      blockId: "blk-cleared-leaf-style",
+      type: "table",
+      opaque: false,
+    });
+    expect(clearedData.markdown).toBe(
+      ["| 字段 | 说明 |", "| --- | --- |", "| *普通* | 已清除 |"].join("\n"),
+    );
+
+    const clearedOverwriteRes = await runCli(
+      [
+        "doc",
+        "update",
+        clearedNodeId,
+        "--mode",
+        "overwrite",
+        "--revision",
+        "7",
+        "--content",
+        clearedData.markdown,
+        "--yes",
+      ],
+      { env },
+    );
+    expect(clearedOverwriteRes.exitCode, clearedOverwriteRes.stdout).toBe(0);
+    expect(JSON.parse(clearedOverwriteRes.stdout)).toMatchObject({
+      ok: true,
+      data: { applied: true, verified: true, requiresForce: false },
+    });
+
+    // wrapper span[data-type="text"] 上的非颜色样式属性（如 fontSize）也应一致触发自定义文字样式保护
+    const wrapperStyledNodeId = "nodeTableWrapperSpanStyle03";
+    server.setDocument({
+      nodeId: wrapperStyledNodeId,
+      title: "文本包裹 span 非颜色样式保护测试",
+      baseVersion: 8,
+      packageContent: buildAdocPackage([
+        [
+          "table",
+          { uuid: "blk-wrapper-style-table", colsWidth: [160, 200] },
+          [
+            "tr",
+            { uuid: "tr-ws-1" },
+            buildLeafCell("tc-ws-1", "p-ws-1", "项", { leafAttrs: { bold: true } }),
+            buildLeafCell("tc-ws-2", "p-ws-2", "值", { leafAttrs: { bold: true } }),
+          ],
+          [
+            "tr",
+            { uuid: "tr-ws-2" },
+            buildLeafCell("tc-ws-3", "p-ws-3", "包裹字号"),
+            [
+              "tc",
+              { uuid: "tc-ws-4" },
+              [
+                "p",
+                { uuid: "p-ws-4" },
+                [
+                  "span",
+                  { "data-type": "text", fontSize: 18 },
+                  ["span", { "data-type": "leaf" }, "大字包裹"],
+                ],
+              ],
+            ],
+          ],
+        ],
+      ]),
+    });
+
+    const wrapperReadRes = await runCli(
+      ["doc", "read", wrapperStyledNodeId, "--format", "json", "--omit-raw"],
+      { env },
+    );
+    expect(wrapperReadRes.exitCode, wrapperReadRes.stdout).toBe(0);
+    const wrapperData = JSON.parse(wrapperReadRes.stdout).data;
+    expect(wrapperData.opaqueBlockCount).toBe(1);
+    expect(wrapperData.blocks[0]).toMatchObject({
+      blockId: "blk-wrapper-style-table",
+      type: "table",
+      opaque: true,
+      opaqueSubtype: "complex_table",
+      opaqueSummary: "2行×2列，自定义文字样式 · 首行：项 | 值",
+    });
+  });
 });

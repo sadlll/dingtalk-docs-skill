@@ -70,7 +70,20 @@ function hasValidTextLeafChild(el: JsonMlElement): boolean {
   });
 }
 
-function validateNode(node: unknown, pathLabel: string, violations: string[]): void {
+export interface ValidateAdocBlocksSchemaOptions {
+  /**
+   * 仅校验历史读侧夹具时显式放行 `tc.bgcolor`；
+   * 写侧单元格底色必须使用钉钉原生渲染键名 `tc.fill`（见 `docs/adoc-jsonml-schema.md` §8.1）。
+   */
+  allowLegacyTcBgcolor?: boolean;
+}
+
+function validateNode(
+  node: unknown,
+  pathLabel: string,
+  violations: string[],
+  options: ValidateAdocBlocksSchemaOptions,
+): void {
   if (!isElement(node)) {
     return;
   }
@@ -83,6 +96,15 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
     if ("data" in attrs && isPlainObject(attrs.data)) {
       violations.push(
         `${pathLabel}.tc: unexpected nested data object (t=9 pr.data must be flattened into tc attrs)`,
+      );
+    }
+    if (
+      !options.allowLegacyTcBgcolor &&
+      "bgcolor" in attrs &&
+      attrs.bgcolor !== undefined
+    ) {
+      violations.push(
+        `${pathLabel}.tc: deprecated non-rendering attribute "bgcolor" (write-side cell fill must use "fill")`,
       );
     }
     if ("fill" in attrs && attrs.fill !== null && attrs.fill !== undefined) {
@@ -258,12 +280,13 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
   }
 
   for (let i = 0; i < children.length; i += 1) {
-    validateNode(children[i], `${pathLabel}.${tag}[${i}]`, violations);
+    validateNode(children[i], `${pathLabel}.${tag}[${i}]`, violations, options);
   }
 }
 
 export function validateAdocBlocksSchema(
   blocks: readonly JsonMlElement[],
+  options: ValidateAdocBlocksSchemaOptions = {},
 ): string[] {
   const violations: string[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
@@ -272,7 +295,7 @@ export function validateAdocBlocksSchema(
     if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {
       violations.push(`blocks[${i}] (${block[0]}): missing top-level uuid`);
     }
-    validateNode(block, `blocks[${i}]`, violations);
+    validateNode(block, `blocks[${i}]`, violations, options);
   }
   return violations;
 }
