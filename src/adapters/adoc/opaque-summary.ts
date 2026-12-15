@@ -6,6 +6,7 @@ import { summarizeMindmap } from "./mindmap.js";
 import { readVisibleTableGrid } from "./table-grid.js";
 import {
   hasCellBackgroundColor,
+  hasCustomNonColorLeafStyleAttr,
   readCellTextColorSummary,
 } from "./table-metadata.js";
 import { extractWhiteboardSummaryLabels } from "./whiteboard.js";
@@ -270,6 +271,9 @@ function summarizeOpaqueTable(
   }
   if (cells.some((cell) => getElementChildren(cell).filter(isJsonMlElement).length > 1)) {
     reasons.push("单元格多块");
+  }
+  if (cells.some(hasCustomNonColorLeafStyleAttr)) {
+    reasons.push("自定义文字样式");
   }
   if (reasons.length === 0) reasons.push("含复杂样式、结构或内容");
 

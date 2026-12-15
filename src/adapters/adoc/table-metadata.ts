@@ -168,6 +168,122 @@ export function hasCustomTextColorAttr(node: JsonMlElement): boolean {
   return readCellTextColorSummary(node).hasCustomTextColor;
 }
 
+function isClearedLeafAttrValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === false ||
+    (typeof value === "string" && value.trim().length === 0)
+  );
+}
+
+function isSimpleTableLeafAttrsAllowed(
+  attrs: Record<string, unknown>,
+  isTextTag: boolean,
+): boolean {
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined) {
+      continue;
+    }
+    if (key === "data-type") {
+      if (isTextTag || val !== "leaf") {
+        return false;
+      }
+      continue;
+    }
+    if (key === "bold" || key === "italic" || key === "strike") {
+      if (typeof val !== "boolean") {
+        return false;
+      }
+      continue;
+    }
+    if (key === "color") {
+      if (!isUncoloredAttrValue(val)) {
+        return false;
+      }
+      continue;
+    }
+    if (isClearedLeafAttrValue(val)) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function isNonColorLeafStyleAttr(
+  attrs: Record<string, unknown>,
+  isTextTag: boolean,
+): boolean {
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined || key === "color") {
+      continue;
+    }
+    if (key === "data-type" && !isTextTag && val === "leaf") {
+      continue;
+    }
+    if (/comment/i.test(key) || key === "refs") {
+      continue;
+    }
+    if (key === "bold" || key === "italic" || key === "strike") {
+      if (typeof val === "boolean" || isClearedLeafAttrValue(val)) {
+        continue;
+      }
+      return true;
+    }
+    if (!isClearedLeafAttrValue(val)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function walkCellLeafElements(
+  node: JsonMlElement,
+  predicate: (attrs: Record<string, unknown>, isTextTag: boolean) => boolean,
+): boolean {
+  const inspect = (nodes: unknown[]): boolean => {
+    for (const current of nodes) {
+      if (!isJsonMlElement(current)) {
+        continue;
+      }
+      const tag = current[0];
+      if (SKIPPED_TEXT_COLOR_TAGS.has(tag)) {
+        continue;
+      }
+      const attrs = getElementAttrs(current);
+      const isTextTag = tag === "text";
+      const isLeaf =
+        (tag === "span" && attrs["data-type"] === "leaf") || isTextTag;
+      if (isLeaf) {
+        const leafText = getElementChildren(current)
+          .filter((child): child is string => typeof child === "string")
+          .join("");
+        if (leafText.length > 0 && predicate(attrs, isTextTag)) {
+          return true;
+        }
+        continue;
+      }
+      if (inspect(getElementChildren(current))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return inspect([node]);
+}
+
+export function hasDisallowedSimpleTableLeafAttr(node: JsonMlElement): boolean {
+  return walkCellLeafElements(
+    node,
+    (attrs, isTextTag) => !isSimpleTableLeafAttrsAllowed(attrs, isTextTag),
+  );
+}
+
+export function hasCustomNonColorLeafStyleAttr(node: JsonMlElement): boolean {
+  return walkCellLeafElements(node, isNonColorLeafStyleAttr);
+}
+
 export function formatCellTextPreview(
   cell: JsonMlElement,
   options: ReadTableMetadataOptions,

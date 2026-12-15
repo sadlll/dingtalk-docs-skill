@@ -411,4 +411,5 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。
-- 真实服务端写入压缩回归：`npm run smoke:live:write -- --allow-write`（从本机 `.env.local` 读取 `DTDOC_SMOKE_DOC`）。
+- 真实服务端写入压缩回归：`npm run smoke:live:write -- --allow-write [--suite core|inline|table-style|all]`（从本机 `.env.local` 读取 `DTDOC_SMOKE_DOC`）。
+- 真实 Web 渲染双态探针（严格只读、禁用缓存硬刷新、自动脱敏）：`node scripts/probe-web-render.mjs [--block-id <id>] [--edit]`。

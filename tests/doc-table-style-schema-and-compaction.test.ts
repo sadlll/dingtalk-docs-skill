@@ -115,6 +115,27 @@ describe("DingTalk table-style JSONML schema & compaction fixture invariants (#5
     ]);
   });
 
+  it("rejects deprecated non-rendering write-side tc.bgcolor by default, while allowing legacy read-side fixtures with allowLegacyTcBgcolor", () => {
+    const legacyBgcolorTable = wrapCellInTable([
+      "tc",
+      { uuid: "legacy-tc-1", colSpan: 1, rowSpan: 1, bgcolor: "#FFF2CC" },
+      [
+        "p",
+        { uuid: "legacy-p-1" },
+        ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "遗留底色"]],
+      ],
+    ]);
+
+    expect(validateAdocBlocksSchema([legacyBgcolorTable])).toEqual([
+      expect.stringContaining('deprecated non-rendering attribute "bgcolor"'),
+    ]);
+    expect(
+      validateAdocBlocksSchema([legacyBgcolorTable], {
+        allowLegacyTcBgcolor: true,
+      }),
+    ).toEqual([]);
+  });
+
   it("rejects object-shaped or non-hex leaf.color values while allowing compacted #RRGGBB and empty string", () => {
     const objectColorTable = wrapCellInTable([
       "tc",

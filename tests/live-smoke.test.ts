@@ -17,6 +17,11 @@ import {
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const SMOKE_SCRIPT_PATH = path.join(REPO_ROOT, "scripts", "live-smoke.mjs");
 const WRITE_SMOKE_SCRIPT_PATH = path.join(REPO_ROOT, "scripts", "live-smoke-write.mjs");
+const PROBE_WEB_RENDER_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  "scripts",
+  "probe-web-render.mjs",
+);
 
 function runNodeScript(
   scriptPath: string,
@@ -922,6 +927,195 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     expect(parsed.rename.restoreVerified).toBe(true);
     expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
     expect(`${proc.stdout}\n${proc.stderr}`).not.toContain(subSecret);
+  });
+
+  it("rejects unknown --suite values fast with exitCode 2 and zero HTTP/WS calls, and documents --suite in --help", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const sessionPath = createTempSessionPath();
+    const env = {
+      DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_BASE_URL: server.baseUrl,
+      DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+      DTDOC_SESSION_PATH: sessionPath,
+    };
+
+    const helpRes = await runLiveWriteSmoke(["--help"], { env });
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpRes.stdout).toContain("--suite");
+    expect(helpRes.stdout).toContain("table-style");
+    expect(helpRes.stdout).toContain("inline");
+
+    const invalidRes = await runLiveWriteSmoke(
+      ["nodeInvalidSuite01", "--allow-write", "--suite", "core,bogus"],
+      { env },
+    );
+    expect(invalidRes.exitCode).toBe(2);
+    expect(invalidRes.report.ok).toBe(false);
+    expect(invalidRes.report.errorCode).toBe("INVALID_ARGUMENT");
+    expect(server.requests).toHaveLength(0);
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("runs --suite table-style compaction regression (set + clear + finally cleanup) without overwriting existing opaque blocks", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeTableStyle06";
+    const originalTitle = "含保留块的表格着色沙盒";
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 8,
+      packageContent: createAdocPackageWithOpaqueBlock(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke(
+      [nodeId, "--allow-write", "--suite", "table-style"],
+      {
+        env: {
+          DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+          DTDOC_SESSION_PATH: sessionPath,
+          DINGTALK_COOKIE:
+            "doc_atoken=TABLE_STYLE_SMOKE_SECRET_123; XSRF-TOKEN=TABLE_STYLE_SMOKE_XSRF_456",
+        },
+        pollIntervalMs: 0,
+      },
+    );
+
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.suites).toEqual(["table-style"]);
+    expect(result.report.suiteResults?.["table-style"]).toMatchObject({
+      ok: true,
+      compacted: true,
+      cleanedUp: true,
+      appliedDeltaCount: 0,
+    });
+    expect(result.report.rename).toBeUndefined();
+
+    // 不触发 doc rename，不破坏原有 3 个块（含保留块）
+    const renameRequests = server.requests.filter(
+      (r) => r.method === "PUT" && r.url === "/core/api/document/rename",
+    );
+    expect(renameRequests).toHaveLength(0);
+    const docAfter = server.getDocument(nodeId);
+    expect(docAfter?.title).toBe(originalTitle);
+    const bodyAfter = (
+      docAfter!.packageContent as {
+        parts: Record<string, { data: { body: unknown[] } }>;
+      }
+    ).parts["00000000-0000-0000-0000-000000000001"]!.data.body;
+    // root + attrs + 原有 3 个块，临时探针表格已在 finally 中清理干净
+    expect(bodyAfter.slice(2)).toHaveLength(3);
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(
+      "TABLE_STYLE_SMOKE_SECRET_123",
+    );
+  });
+
+  it("runs --suite inline,table-style and --suite all with complete cleanup and zero secret leaks", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeAllSuites07";
+    const originalTitle = "全套件沙盒回归文档";
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 15,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke(
+      [nodeId, "--allow-write", "--suite=all"],
+      {
+        env: {
+          DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+          DTDOC_SESSION_PATH: sessionPath,
+          DINGTALK_COOKIE:
+            "doc_atoken=ALL_SUITES_SMOKE_SECRET_789; XSRF-TOKEN=ALL_SUITES_SMOKE_XSRF_012",
+        },
+        pollIntervalMs: 0,
+      },
+    );
+
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.suites).toEqual(["core", "inline", "table-style"]);
+    expect(result.report.suiteResults?.core).toMatchObject({
+      ok: true,
+      compacted: true,
+    });
+    expect(result.report.suiteResults?.inline).toMatchObject({
+      ok: true,
+      compacted: true,
+      cleanedUp: true,
+      appliedDeltaCount: 0,
+    });
+    expect(result.report.suiteResults?.["table-style"]).toMatchObject({
+      ok: true,
+      compacted: true,
+      cleanedUp: true,
+      appliedDeltaCount: 0,
+    });
+    const docAfterAll = server.getDocument(nodeId);
+    expect(docAfterAll?.title).toBe(originalTitle);
+    const bodyAfter = (
+      docAfterAll!.packageContent as {
+        parts: Record<string, { data: { body: unknown[] } }>;
+      }
+    ).parts["00000000-0000-0000-0000-000000000001"]!.data.body;
+    expect(bodyAfter.slice(2)).toHaveLength(2);
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(
+      "ALL_SUITES_SMOKE_SECRET_789",
+    );
+  });
+
+  it("scripts/probe-web-render.mjs supports --help and fails fast with exitCode 2 when doc ref is missing", async () => {
+    expect(fs.existsSync(PROBE_WEB_RENDER_SCRIPT_PATH)).toBe(true);
+
+    const helpProc = await runNodeScript(
+      PROBE_WEB_RENDER_SCRIPT_PATH,
+      ["--help"],
+      {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+      },
+    );
+    expect(helpProc.status, helpProc.stderr).toBe(0);
+    expect(helpProc.stdout).toContain("probe-web-render.mjs");
+    expect(helpProc.stdout).toContain("--block-id");
+    expect(helpProc.stdout).toContain("--edit");
+    expect(helpProc.stdout).toContain("DTDOC_SMOKE_DOC");
+
+    const emptyRepoDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "dtdoc-probe-web-env-"),
+    );
+    tempDirs.push(emptyRepoDir);
+    const missingDocProc = await runNodeScript(
+      PROBE_WEB_RENDER_SCRIPT_PATH,
+      ["--env-dir", emptyRepoDir],
+      {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+      },
+    );
+    expect(missingDocProc.status).toBe(2);
+    const parsed = JSON.parse(missingDocProc.stdout) as {
+      ok: boolean;
+      errorCode: string;
+    };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.errorCode).toBe("INVALID_NODE_REF");
   });
 });
 
