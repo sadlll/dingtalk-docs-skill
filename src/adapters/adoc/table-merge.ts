@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { CliError } from "../../cli/errors.js";
 import type { DeltaOperationValue } from "../../doc/delta-folder.js";
 import { isPlainObject } from "../../utils/guards.js";
@@ -46,6 +47,11 @@ export interface TableMergeRange {
   endColumn: number;
 }
 
+export interface TableMergeCellTarget {
+  row: number;
+  column: number;
+}
+
 export interface ParsedTableMergeMergeRule {
   index: number;
   action: "merge";
@@ -53,8 +59,13 @@ export interface ParsedTableMergeMergeRule {
   contentPolicy: TableMergeContentPolicy;
 }
 
-// 为 #59 保留清晰可扩展的判别联合类型边界
-export type ParsedTableMergeRule = ParsedTableMergeMergeRule;
+export interface ParsedTableMergeSplitRule {
+  index: number;
+  action: "split";
+  cell: TableMergeCellTarget;
+}
+
+export type ParsedTableMergeRule = ParsedTableMergeMergeRule | ParsedTableMergeSplitRule;
 
 export interface ParsedTableMergeSpec {
   rules: ParsedTableMergeRule[];
@@ -90,7 +101,7 @@ export interface TableMergeDroppedCellPreview {
   opaqueReasons?: string[];
 }
 
-export interface TableMergeRuleChangePreview {
+export interface TableMergeMergeRuleChangePreview {
   index: number;
   action: "merge";
   range: TableMergeRange;
@@ -105,6 +116,23 @@ export interface TableMergeRuleChangePreview {
   noOp: boolean;
   droppedCells: TableMergeDroppedCellPreview[];
 }
+
+export interface TableMergeSplitRuleChangePreview {
+  index: number;
+  action: "split";
+  cell: TableMergeCellTarget;
+  originCellId?: string;
+  beforeOriginSpan: { rowSpan: number; colSpan: number };
+  afterOriginSpan: { rowSpan: number; colSpan: number };
+  splitCellCount: number;
+  originBackground: string | null;
+  changed: boolean;
+  noOp: boolean;
+}
+
+export type TableMergeRuleChangePreview =
+  | TableMergeMergeRuleChangePreview
+  | TableMergeSplitRuleChangePreview;
 
 export interface TableMergeChangeSummary {
   blockId: string;
@@ -139,7 +167,9 @@ export interface PlanTableMergeResult {
 
 const ALLOWED_TOP_LEVEL_KEYS = new Set(["rules"]);
 const ALLOWED_MERGE_RULE_KEYS = new Set(["action", "range", "contentPolicy"]);
+const ALLOWED_SPLIT_RULE_KEYS = new Set(["action", "cell"]);
 const ALLOWED_RANGE_KEYS = new Set(["startRow", "endRow", "startColumn", "endColumn"]);
+const ALLOWED_CELL_KEYS = new Set(["row", "column"]);
 const VALID_CONTENT_POLICIES = new Set<TableMergeContentPolicy>([
   "fail",
   "concat",
@@ -215,6 +245,16 @@ function parseMergeRange(rawRange: unknown, field: string): TableMergeRange {
   return { startRow, endRow, startColumn, endColumn };
 }
 
+function parseSplitCell(rawCell: unknown, field: string): TableMergeCellTarget {
+  if (!isPlainObject(rawCell)) {
+    invalidRule(`字段 "${field}" 必须为包含 row 和 column 的对象。`, field);
+  }
+  rejectUnknownKeys(rawCell, ALLOWED_CELL_KEYS, field);
+  const row = requirePositiveInt(rawCell.row, `${field}.row`);
+  const column = requirePositiveInt(rawCell.column, `${field}.column`);
+  return { row, column };
+}
+
 export function parseTableMergeSpec(rawContent: string): ParsedTableMergeSpec {
   const trimmed = rawContent.trim();
   if (trimmed.length === 0) {
@@ -251,15 +291,20 @@ export function parseTableMergeSpec(rawContent: string): ParsedTableMergeSpec {
 
     const action = item.action;
     if (action === "split") {
-      invalidRule(
-        `规则 "${rulePath}" 的 action="split" 将在后续拆分任务中提供，当前仅支持 action="merge"。`,
-        `${rulePath}.action`,
-        { action: "split" },
-      );
+      rejectUnknownKeys(item, ALLOWED_SPLIT_RULE_KEYS, rulePath);
+      if (!Object.hasOwn(item, "cell") || item.cell === undefined) {
+        invalidRule(`规则 "${rulePath}" 缺少必填字段 "cell"。`, `${rulePath}.cell`);
+      }
+      const cell = parseSplitCell(item.cell, `${rulePath}.cell`);
+      return {
+        index,
+        action: "split",
+        cell,
+      };
     }
     if (action !== "merge") {
       invalidRule(
-        `规则 "${rulePath}" 缺少或包含无效的 action 字段，当前仅支持 "merge"。`,
+        `规则 "${rulePath}" 缺少或包含无效的 action 字段，仅支持 "merge" 或 "split"。`,
         `${rulePath}.action`,
       );
     }
@@ -728,6 +773,31 @@ function assertMergeBounds(
   }
 }
 
+function assertSplitBounds(
+  cell: TableMergeCellTarget,
+  grid: TableGrid,
+  rulePath: string,
+): void {
+  const rowCount = grid.rows.length;
+  const columnCount = grid.columnCount;
+  const cellField = `${rulePath}.cell`;
+
+  if (cell.row > rowCount) {
+    invalidRule(
+      `拆分行号 ${cell.row} 超出表格可见行数（共 ${rowCount} 行）。`,
+      `${cellField}.row`,
+      { row: cell.row, rowCount, columnCount },
+    );
+  }
+  if (cell.column > columnCount) {
+    invalidRule(
+      `拆分列号 ${cell.column} 超出表格可见列数（共 ${columnCount} 列）。`,
+      `${cellField}.column`,
+      { column: cell.column, rowCount, columnCount },
+    );
+  }
+}
+
 export function planTableMergeUpdates(params: {
   table: JsonMlElement;
   blockIndex: number;
@@ -788,6 +858,229 @@ export function planTableMergeUpdates(params: {
         `执行规则 "${rulePath}" 前目标表格可见网格状态异常。`,
         { field: rulePath },
       );
+    }
+
+    if (rule.action === "split") {
+      assertSplitBounds(rule.cell, grid, rulePath);
+      const targetRowIdx = rule.cell.row - 1;
+      const targetColIdx = rule.cell.column - 1;
+      const physicalCells = listPhysicalTableCells(grid);
+      const covering = physicalCells.find(
+        (cell) =>
+          cell.rowIndex <= targetRowIdx &&
+          targetRowIdx < cell.endRow &&
+          cell.startColumn <= targetColIdx &&
+          targetColIdx < cell.endColumn,
+      );
+      if (!covering) {
+        invalidRule(
+          `拆分坐标 (${rule.cell.row}, ${rule.cell.column}) 未命中目标表格中的可见单元格。`,
+          `${rulePath}.cell`,
+        );
+      }
+
+      const originRow = covering.rowIndex + 1;
+      const originColumn = covering.startColumn + 1;
+      const beforeOriginSpan = {
+        rowSpan: covering.endRow - covering.rowIndex,
+        colSpan: covering.endColumn - covering.startColumn,
+      };
+      if (covering.rowIndex !== targetRowIdx || covering.startColumn !== targetColIdx) {
+        invalidRule(
+          `拆分坐标 (${rule.cell.row}, ${rule.cell.column}) 位于合并单元格 (${originRow}, ${originColumn})（跨度 ${beforeOriginSpan.rowSpan}行×${beforeOriginSpan.colSpan}列）内部，请改用其左上角坐标 (${originRow}, ${originColumn})。`,
+          `${rulePath}.cell`,
+          {
+            conflictCell: toConflictCell(covering),
+            originCell: { row: originRow, column: originColumn },
+          },
+        );
+      }
+
+      const originAttrs = getElementAttrs(covering.node);
+      const originCellId = typeof originAttrs.uuid === "string" ? originAttrs.uuid : undefined;
+      const originBg = readCellBackgroundColor(originAttrs);
+
+      if (beforeOriginSpan.rowSpan === 1 && beforeOriginSpan.colSpan === 1) {
+        noOpRuleCount += 1;
+        rulePreviews.push({
+          index: rule.index,
+          action: "split",
+          cell: rule.cell,
+          ...(originCellId ? { originCellId } : {}),
+          beforeOriginSpan,
+          afterOriginSpan: beforeOriginSpan,
+          splitCellCount: 1,
+          originBackground: originBg,
+          changed: false,
+          noOp: true,
+        });
+        continue;
+      }
+
+      if (tableModel === "hidden") {
+        const prevOriginAttrs = structuredClone(originAttrs);
+        const nextOriginAttrs = structuredClone(prevOriginAttrs);
+        nextOriginAttrs.rowSpan = 1;
+        nextOriginAttrs.colSpan = 1;
+        delete nextOriginAttrs.hidden;
+        delete nextOriginAttrs.vMerge;
+
+        applyAndRecordTableOp(workingTable, blockIndex, operations, {
+          t: 9,
+          p: [blockIndex, covering.rowIndex, covering.cellIndex],
+          pr: { data: nextOriginAttrs },
+          ppr: { data: prevOriginAttrs, type: "table-cell" },
+          v: 1,
+          rt: "body",
+        });
+
+        for (let r = covering.rowIndex; r < covering.endRow; r += 1) {
+          for (let c = covering.startColumn; c < covering.endColumn; c += 1) {
+            if (r === covering.rowIndex && c === covering.startColumn) continue;
+            const coveredNode = resolveElementInTable(workingTable, [r, c]);
+            if (!coveredNode) continue;
+            const prevCoveredAttrs = structuredClone(getElementAttrs(coveredNode));
+            const nextCoveredAttrs = structuredClone(prevCoveredAttrs);
+            nextCoveredAttrs.rowSpan = 1;
+            nextCoveredAttrs.colSpan = 1;
+            delete nextCoveredAttrs.hidden;
+            delete nextCoveredAttrs.vMerge;
+
+            applyAndRecordTableOp(workingTable, blockIndex, operations, {
+              t: 9,
+              p: [blockIndex, r, c],
+              pr: { data: nextCoveredAttrs },
+              ppr: { data: prevCoveredAttrs, type: "table-cell" },
+              v: 1,
+              rt: "body",
+            });
+
+            if (getElementChildren(coveredNode).length === 0) {
+              applyAndRecordTableOp(workingTable, blockIndex, operations, {
+                t: 1,
+                p: [blockIndex, r, c, 0],
+                n: buildEmptyParagraph(generateUuid),
+                v: 1,
+                rt: "body",
+              });
+            }
+          }
+        }
+      } else {
+        // 历史 vMerge:"continue" 模型：先在改写前采集各行物理槽位，再恢复跨度、移除 vMerge 并补齐横向缺失 tc
+        const legacySlotsByRow = readLegacyRowSlots(workingTable, grid.columnCount);
+        const buildEmptySplitCell = (): JsonMlElement => [
+          "tc",
+          {
+            uuid: generateUuid(),
+            colSpan: 1,
+            rowSpan: 1,
+          },
+          buildEmptyParagraph(generateUuid),
+        ];
+
+        const prevOriginAttrs = structuredClone(originAttrs);
+        const nextOriginAttrs = structuredClone(prevOriginAttrs);
+        nextOriginAttrs.rowSpan = 1;
+        nextOriginAttrs.colSpan = 1;
+        delete nextOriginAttrs.hidden;
+        delete nextOriginAttrs.vMerge;
+
+        applyAndRecordTableOp(workingTable, blockIndex, operations, {
+          t: 9,
+          p: [blockIndex, covering.rowIndex, covering.cellIndex],
+          pr: { data: nextOriginAttrs },
+          ppr: { data: prevOriginAttrs, type: "table-cell" },
+          v: 1,
+          rt: "body",
+        });
+
+        for (let offset = 1; offset < beforeOriginSpan.colSpan; offset += 1) {
+          applyAndRecordTableOp(workingTable, blockIndex, operations, {
+            t: 1,
+            p: [blockIndex, covering.rowIndex, covering.cellIndex + offset],
+            n: buildEmptySplitCell(),
+            v: 1,
+            rt: "body",
+          });
+        }
+
+        for (let r = covering.rowIndex + 1; r < covering.endRow; r += 1) {
+          const rowSlots = legacySlotsByRow[r] ?? [];
+          const anchorSlot = rowSlots.find(
+            (slot) => slot.isVMergeContinue && slot.startColumn === covering.startColumn,
+          );
+          if (anchorSlot) {
+            const prevAnchorAttrs = structuredClone(getElementAttrs(anchorSlot.node));
+            const nextAnchorAttrs = structuredClone(prevAnchorAttrs);
+            nextAnchorAttrs.rowSpan = 1;
+            nextAnchorAttrs.colSpan = 1;
+            delete nextAnchorAttrs.vMerge;
+            delete nextAnchorAttrs.hidden;
+
+            applyAndRecordTableOp(workingTable, blockIndex, operations, {
+              t: 9,
+              p: [blockIndex, r, anchorSlot.cellIndex],
+              pr: { data: nextAnchorAttrs },
+              ppr: { data: prevAnchorAttrs, type: "table-cell" },
+              v: 1,
+              rt: "body",
+            });
+
+            if (getElementChildren(anchorSlot.node).length === 0) {
+              applyAndRecordTableOp(workingTable, blockIndex, operations, {
+                t: 1,
+                p: [blockIndex, r, anchorSlot.cellIndex, 0],
+                n: buildEmptyParagraph(generateUuid),
+                v: 1,
+                rt: "body",
+              });
+            }
+
+            for (let offset = 1; offset < beforeOriginSpan.colSpan; offset += 1) {
+              applyAndRecordTableOp(workingTable, blockIndex, operations, {
+                t: 1,
+                p: [blockIndex, r, anchorSlot.cellIndex + offset],
+                n: buildEmptySplitCell(),
+                v: 1,
+                rt: "body",
+              });
+            }
+          } else {
+            const nextNonTrailingSlot = rowSlots.find(
+              (slot) => !slot.isTrailingBlank && slot.startColumn > covering.endColumn - 1,
+            );
+            const firstTrailingSlot = rowSlots.find((slot) => slot.isTrailingBlank);
+            const targetRawSlot = nextNonTrailingSlot ?? firstTrailingSlot;
+            const baseInsertIndex = targetRawSlot ? targetRawSlot.cellIndex : rowSlots.length;
+
+            for (let offset = 0; offset < beforeOriginSpan.colSpan; offset += 1) {
+              applyAndRecordTableOp(workingTable, blockIndex, operations, {
+                t: 1,
+                p: [blockIndex, r, baseInsertIndex + offset],
+                n: buildEmptySplitCell(),
+                v: 1,
+                rt: "body",
+              });
+            }
+          }
+        }
+      }
+
+      appliedRuleCount += 1;
+      rulePreviews.push({
+        index: rule.index,
+        action: "split",
+        cell: rule.cell,
+        ...(originCellId ? { originCellId } : {}),
+        beforeOriginSpan,
+        afterOriginSpan: { rowSpan: 1, colSpan: 1 },
+        splitCellCount: beforeOriginSpan.rowSpan * beforeOriginSpan.colSpan,
+        originBackground: originBg,
+        changed: true,
+        noOp: false,
+      });
+      continue;
     }
 
     assertMergeBounds(rule.range, grid, rulePath);
@@ -1233,6 +1526,35 @@ export function planTableMergeUpdates(params: {
     });
   }
 
+  // 历史模型在全部合并格均拆回 1×1 时，清理残留 vMerge 与尾部多余零宽空占位 tc，使无样式单段表可自动回归简单表格
+  if (tableModel === "legacy" && appliedRuleCount > 0) {
+    const finalGrid = readVisibleTableGrid(workingTable);
+    if (finalGrid) {
+      const hasAnyMergedCell = listPhysicalTableCells(finalGrid).some(
+        (cell) => cell.endRow - cell.rowIndex > 1 || cell.endColumn - cell.startColumn > 1,
+      );
+      if (!hasAnyMergedCell) {
+        const finalLegacySlots = readLegacyRowSlots(workingTable, finalGrid.columnCount);
+        for (let r = 0; r < finalLegacySlots.length; r += 1) {
+          const rowSlots = finalLegacySlots[r] ?? [];
+          const trailingSlots = rowSlots
+            .filter((slot) => slot.isTrailingBlank)
+            .sort((a, b) => b.cellIndex - a.cellIndex);
+          for (const slot of trailingSlots) {
+            applyAndRecordTableOp(workingTable, blockIndex, operations, {
+              t: 6,
+              p: [blockIndex, r, slot.cellIndex],
+              v: 1,
+              rt: "body",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const isNoOp = operations.length === 0 || isDeepStrictEqual(workingTable, table);
+
   return {
     rowCount: initialGrid.rows.length,
     columnCount: initialGrid.columnCount,
@@ -1240,12 +1562,12 @@ export function planTableMergeUpdates(params: {
     ruleCount: spec.rules.length,
     appliedRuleCount,
     noOpRuleCount,
-    droppedCellCount: allDroppedCells.length,
-    droppedCells: allDroppedCells,
+    droppedCellCount: isNoOp ? 0 : allDroppedCells.length,
+    droppedCells: isNoOp ? [] : allDroppedCells,
     warnings,
-    noOp: operations.length === 0,
+    noOp: isNoOp,
     rules: rulePreviews,
-    operations,
-    expectedTable: workingTable,
+    operations: isNoOp ? [] : operations,
+    expectedTable: isNoOp ? structuredClone(table) : workingTable,
   };
 }

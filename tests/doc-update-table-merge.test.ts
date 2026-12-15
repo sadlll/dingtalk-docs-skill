@@ -1228,7 +1228,7 @@ describe("doc update --mode table-merge 原地合并核心闭环 (#58)", () => {
     });
   });
 
-  it("写前几何与参数阻断（零 WS 建连）：部分横穿、1×1、越界、空规则、未知字段、split 占位、缺 --block-id、非法 --match、非表格、分栏 sr:true、版本冲突、缺 --revision、缺 --yes 与 --content-file/stdin/help", async () => {
+  it("写前几何与参数阻断（零 WS 建连）：部分横穿、1×1、越界、空规则、未知字段、非法 action、缺 --block-id、非法 --match、非表格、分栏 sr:true、版本冲突、缺 --revision、缺 --yes 与 --content-file/stdin/help", async () => {
     const columnsTable: JsonMlElement = [
       "table",
       { uuid: "tbl-columns", sr: true, colsWidth: [240, 240] },
@@ -1343,7 +1343,7 @@ describe("doc update --mode table-merge 原地合并核心闭环 (#58)", () => {
       "INVALID_ARGUMENT",
     );
 
-    // 4. 空规则 / 未知字段 / 非法 contentPolicy / split（#58 阶段明确拒绝）
+    // 4. 空规则 / 未知字段 / 非法 contentPolicy / 非法 action
     for (const badJson of [
       JSON.stringify({ rules: [] }),
       JSON.stringify({ rules: [], extraTop: true }),
@@ -1374,7 +1374,7 @@ describe("doc update --mode table-merge 原地合并核心闭环 (#58)", () => {
         ],
       }),
       JSON.stringify({
-        rules: [{ action: "split", cell: { row: 1, column: 1 } }],
+        rules: [{ action: "invalid-action", cell: { row: 1, column: 1 } }],
       }),
     ]) {
       await expectBlocked(
@@ -1650,5 +1650,974 @@ describe("doc update --mode table-merge 原地合并核心闭环 (#58)", () => {
         },
       });
     }
+  });
+});
+
+describe("doc update --mode table-merge 原地拆分（split）与跨动作批内编排 (#59)", () => {
+  it("现代 hidden:true 模型：支持横向、纵向与矩形合并单元格原地拆分为 1×1（无需 --force），保留左上角全部富文本且底色表现严格符合 #57 实测契约", async () => {
+    // 1. 构造含横向 (1,1) 1×2（合前异色 #E8F2FE / #FFF3CE + 多段落富文本）、
+    //    纵向 (2,1) 2×1（仅左上角着色 #ECF9F0，被覆盖格无底色）、
+    //    矩形 (2,3) 2×2（合并后统一着色 #F9DDB2，4 个物理 tc 均带 #F9DDB2，复现 #57 原生着合并格后拆分）的 4×4 复杂表格
+    const coloredSplitTable: JsonMlElement = [
+      "table",
+      { uuid: "tbl-split-modern", colsWidth: [120, 120, 120, 120] },
+      [
+        "tr",
+        { uuid: "tr-sm-1" },
+        [
+          "tc",
+          { uuid: "tc-sm-1-1", rowSpan: 1, colSpan: 2, fill: "#E8F2FE", align: "center" },
+          [
+            "p",
+            { uuid: "p-sm-1-1a" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf", bold: true }, "横向首段"]],
+          ],
+          [
+            "p",
+            { uuid: "p-sm-1-1b" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "横向次段 "]],
+            [
+              "a",
+              { uuid: "a-sm-1-1", href: "https://example.com/split" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "链接"]],
+            ],
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+        buildLeafCell("tc-sm-1-2", "p-sm-1-2", "", { hidden: true, fill: "#FFF3CE" }),
+        buildLeafCell("tc-sm-1-3", "p-sm-1-3", "指标", {}, { bold: true }),
+        buildLeafCell("tc-sm-1-4", "p-sm-1-4", "备注", {}, { bold: true }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-sm-2" },
+        buildLeafCell("tc-sm-2-1", "p-sm-2-1", "纵向目录", { rowSpan: 2, colSpan: 1, fill: "#ECF9F0" }),
+        buildLeafCell("tc-sm-2-2", "p-sm-2-2", "子项甲"),
+        buildLeafCell("tc-sm-2-3", "p-sm-2-3", "合并后着色区", {
+          rowSpan: 2,
+          colSpan: 2,
+          fill: "#F9DDB2",
+        }),
+        buildLeafCell("tc-sm-2-4", "p-sm-2-4", "", { hidden: true, fill: "#F9DDB2" }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-sm-3" },
+        buildLeafCell("tc-sm-3-1", "p-sm-3-1", "", { hidden: true }),
+        buildLeafCell("tc-sm-3-2", "p-sm-3-2", "子项乙"),
+        buildLeafCell("tc-sm-3-3", "p-sm-3-3", "", { hidden: true, fill: "#F9DDB2" }),
+        buildLeafCell("tc-sm-3-4", "p-sm-3-4", "", { hidden: true, fill: "#F9DDB2" }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-sm-4" },
+        buildLeafCell("tc-sm-4-1", "p-sm-4-1", "末行一"),
+        buildLeafCell("tc-sm-4-2", "p-sm-4-2", "末行二"),
+        buildLeafCell("tc-sm-4-3", "p-sm-4-3", "末行三"),
+        buildLeafCell("tc-sm-4-4", "p-sm-4-4", "未触及尾格", { fill: "#F0EBF7" }),
+      ],
+    ];
+
+    const pluginPart = {
+      id: "part-split-untouched",
+      type: "application/x-alidocs-plugin-whiteboard",
+      version: 1,
+      data: { elements: [{ id: "wb-keep", text: "拆分期间保持原样" }] },
+    };
+
+    const { server, run, readJson } = await setupDoc([keepParagraph, coloredSplitTable], {
+      packageOptions: { extraParts: { [pluginPart.id]: pluginPart } },
+    });
+
+    const splitSpec = JSON.stringify({
+      rules: [
+        { action: "split", cell: { row: 1, column: 1 } },
+        { action: "split", cell: { row: 2, column: 1 } },
+        { action: "split", cell: { row: 2, column: 3 } },
+      ],
+    });
+
+    // 1. --dry-run 预检：复杂表格拆分无需 --force，affectsOpaqueBlocks: false
+    const preview = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-split-modern",
+      "--content",
+      splitSpec,
+      "--dry-run",
+    ]);
+    expect(preview.exitCode, preview.stdout).toBe(0);
+    expect(preview.response, preview.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        mode: "table-merge",
+        dryRun: true,
+        applied: false,
+        noOp: false,
+        riskSummary: { affectsOpaqueBlocks: false, level: "low" },
+        tableMergeChange: {
+          blockId: "tbl-split-modern",
+          rowCount: 4,
+          columnCount: 4,
+          ruleCount: 3,
+          appliedRuleCount: 3,
+          noOpRuleCount: 0,
+          droppedCellCount: 0,
+          noOp: false,
+          rules: [
+            expect.objectContaining({
+              action: "split",
+              cell: { row: 1, column: 1 },
+              beforeOriginSpan: { rowSpan: 1, colSpan: 2 },
+              afterOriginSpan: { rowSpan: 1, colSpan: 1 },
+              splitCellCount: 2,
+              changed: true,
+              noOp: false,
+            }),
+            expect.objectContaining({
+              action: "split",
+              cell: { row: 2, column: 1 },
+              beforeOriginSpan: { rowSpan: 2, colSpan: 1 },
+              afterOriginSpan: { rowSpan: 1, colSpan: 1 },
+              splitCellCount: 2,
+              changed: true,
+              noOp: false,
+            }),
+            expect.objectContaining({
+              action: "split",
+              cell: { row: 2, column: 3 },
+              beforeOriginSpan: { rowSpan: 2, colSpan: 2 },
+              afterOriginSpan: { rowSpan: 1, colSpan: 1 },
+              splitCellCount: 4,
+              changed: true,
+              noOp: false,
+            }),
+          ],
+        },
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 2. 原子提交（无需 --force）
+    const written = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-split-modern",
+      "--content",
+      splitSpec,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(written.exitCode, written.stdout).toBe(0);
+    expect(written.response, written.stdout).toMatchObject({
+      ok: true,
+      transport: "ws",
+      data: {
+        applied: true,
+        baseRevision: 10,
+        newRevision: 11,
+        verified: true,
+        verificationStatus: "verified",
+      },
+    });
+    expect(submittedDeltas(server)).toHaveLength(1);
+
+    // 3. 回读校验：全部 16 格恢复 1×1，原多段富文本留在左上角，新拆出格为空段落，底色严格按 #57 契约表现
+    const afterOmitRaw = await readJson(["--omit-raw"]);
+    expect(afterOmitRaw.exitCode, afterOmitRaw.stdout).toBe(0);
+    if (!afterOmitRaw.response.ok) throw new Error(afterOmitRaw.stdout);
+    const afterTableBlock = (
+      afterOmitRaw.response.data.blocks as Array<{
+        blockId: string;
+        opaque: boolean;
+        table?: {
+          rowCount: number;
+          columnCount: number;
+          cells: Array<{
+            row: number;
+            column: number;
+            rowSpan: number;
+            colSpan: number;
+            textPreview: string;
+            background: string | null;
+          }>;
+        };
+      }>
+    )[1]!;
+    expect(afterTableBlock.table?.cells).toHaveLength(16);
+    for (const cell of afterTableBlock.table!.cells) {
+      expect(cell.rowSpan).toBe(1);
+      expect(cell.colSpan).toBe(1);
+    }
+    const cellAt = (r: number, c: number) =>
+      afterTableBlock.table!.cells.find((item) => item.row === r && item.column === c)!;
+
+    // 横向合前异色：各恢复自身物理 fill
+    expect(cellAt(1, 1)).toMatchObject({
+      textPreview: expect.stringContaining("横向首段"),
+      background: "#E8F2FE",
+    });
+    expect(cellAt(1, 2)).toMatchObject({ textPreview: "", background: "#FFF3CE" });
+
+    // 纵向仅左上角着色：被覆盖格保持无底色
+    expect(cellAt(2, 1)).toMatchObject({ textPreview: "纵向目录", background: "#ECF9F0" });
+    expect(cellAt(3, 1)).toMatchObject({ textPreview: "", background: null });
+
+    // 合并后着色 2×2 拆分：4 格全部保留 #F9DDB2（匹配 #57 rev 242 原生实测）
+    expect(cellAt(2, 3)).toMatchObject({ textPreview: "合并后着色区", background: "#F9DDB2" });
+    expect(cellAt(2, 4)).toMatchObject({ textPreview: "", background: "#F9DDB2" });
+    expect(cellAt(3, 3)).toMatchObject({ textPreview: "", background: "#F9DDB2" });
+    expect(cellAt(3, 4)).toMatchObject({ textPreview: "", background: "#F9DDB2" });
+
+    // 未触及尾格保真
+    expect(cellAt(4, 4)).toMatchObject({ textPreview: "未触及尾格", background: "#F0EBF7" });
+
+    // 4. Raw JSONML 校验：所有 tc 彻底移除 hidden 键，左上角多段落与链接无损保留，通过 Schema 校验
+    const afterRaw = await readJson();
+    if (!afterRaw.response.ok) throw new Error(afterRaw.stdout);
+    const rawBlocks = (afterRaw.response.data.blocks as Array<{ raw: JsonMlElement }>).map(
+      (b) => b.raw,
+    );
+    expect(validateAdocBlocksSchema(rawBlocks)).toEqual([]);
+    const rawTable = rawBlocks[1]!;
+    const rawRows = rawTable.slice(2) as JsonMlElement[];
+    for (const row of rawRows) {
+      for (const tc of row.slice(2) as JsonMlElement[]) {
+        expect("hidden" in (tc[1] as Record<string, unknown>)).toBe(false);
+      }
+    }
+    const origin11 = (rawRows[0]![2] as JsonMlElement);
+    expect((origin11[1] as Record<string, unknown>).align).toBe("center");
+    expect(origin11.slice(2)).toHaveLength(2);
+    expect(JSON.stringify(origin11)).toContain("https://example.com/split");
+  });
+
+  it("拆分边界校验与零 WS 短路：非左上角点选回报真实左上角坐标与跨度；1×1 拆分与先拆后还原净零变化触发 noOp:true；非法参数与越界 Fail-Fast", async () => {
+    const mergedTable = structuredClone(
+      tableMergeFixture.nativeMergeSequence.finalCompacted.table,
+    ) as JsonMlElement;
+    // sample-table-1 (4×4): (1,1) 1×2, (2,1) 2×2, (2,3) 2×2, (4,4) 1×1
+    const { server, run } = await setupDoc([keepParagraph, mergedTable]);
+
+    // 1. 点中合并格内部非左上角坐标（(2,1) 为 2×2 合并格，点中 (3,2)）-> Fail-Fast 回报真实左上角 (2,1) 与跨度
+    const nonTopLeft = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "sample-table-1",
+      "--content",
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 3, column: 2 } }] }),
+      "--dry-run",
+    ]);
+    expect(nonTopLeft.exitCode).not.toBe(0);
+    expect(nonTopLeft.response, nonTopLeft.stdout).toMatchObject({
+      ok: false,
+      errorCode: "INVALID_ARGUMENT",
+      message: expect.stringMatching(/\(2, 1\).*2行×2列/),
+      details: {
+        field: "rules[0].cell",
+        conflictCell: { row: 2, column: 1, rowSpan: 2, colSpan: 2 },
+        originCell: { row: 2, column: 1 },
+      },
+    });
+
+    // 2. 非法参数与越界坐标全部 Fail-Fast
+    for (const badJson of [
+      JSON.stringify({ rules: [{ action: "split" }] }),
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 0, column: 1 } }] }),
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 1.5 } }] }),
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 1, extra: true } }] }),
+      JSON.stringify({
+        rules: [{ action: "split", cell: { row: 1, column: 1 }, contentPolicy: "concat" }],
+      }),
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 5, column: 1 } }] }),
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 5 } }] }),
+    ]) {
+      const res = await run([
+        "update",
+        nodeId,
+        "--mode",
+        "table-merge",
+        "--block-id",
+        "sample-table-1",
+        "--content",
+        badJson,
+        "--dry-run",
+      ]);
+      expect(res.exitCode, `${badJson} -> ${res.stdout}`).not.toBe(0);
+      expect(res.response, res.stdout).toMatchObject({
+        ok: false,
+        errorCode: "INVALID_ARGUMENT",
+      });
+    }
+
+    // 3. 点中已是 1×1 的普通单元格 -> 短路返回 noOp: true，applied: false，不递增版本，零 WS 建连
+    const splitSingle = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "sample-table-1",
+      "--content",
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 4, column: 4 } }] }),
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(splitSingle.exitCode, splitSingle.stdout).toBe(0);
+    expect(splitSingle.response, splitSingle.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        applied: false,
+        noOp: true,
+        baseRevision: 10,
+        newRevision: 10,
+        verified: true,
+        verificationStatus: "verified",
+        operationCount: 0,
+        tableMergeChange: {
+          ruleCount: 1,
+          appliedRuleCount: 0,
+          noOpRuleCount: 1,
+          noOp: true,
+          rules: [
+            expect.objectContaining({
+              action: "split",
+              cell: { row: 4, column: 4 },
+              beforeOriginSpan: { rowSpan: 1, colSpan: 1 },
+              afterOriginSpan: { rowSpan: 1, colSpan: 1 },
+              splitCellCount: 1,
+              changed: false,
+              noOp: true,
+            }),
+          ],
+        },
+      },
+    });
+
+    // 4. 整批净零变化（先 split (2,1) 2×2 再按原边界 merge (2,1)-(3,2) 回原状）-> 短路 noOp: true，零 WS 建连
+    const netZeroBatch = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "sample-table-1",
+      "--content",
+      JSON.stringify({
+        rules: [
+          { action: "split", cell: { row: 2, column: 1 } },
+          { action: "merge", range: { startRow: 2, endRow: 3, startColumn: 1, endColumn: 2 } },
+        ],
+      }),
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(netZeroBatch.exitCode, netZeroBatch.stdout).toBe(0);
+    expect(netZeroBatch.response, netZeroBatch.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        applied: false,
+        noOp: true,
+        baseRevision: 10,
+        newRevision: 10,
+        verified: true,
+        verificationStatus: "verified",
+        operationCount: 0,
+        tableMergeChange: {
+          noOp: true,
+        },
+      },
+    });
+
+    // 全程零 WS 建连
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("历史 vMerge:\"continue\" + 尾部零宽空单元格表全拆回 1×1 时清理 vMerge 与尾部占位并自动回归简单表格（可无损 GFM 往返），保留复杂表保护", async () => {
+    // 1. 构造含 2×2 合并 + vMerge:"continue" + 尾部零宽空占位 tc，但无自定义底色/文字色/多块结构的历史表
+    const legacyCleanableTable: JsonMlElement = [
+      "table",
+      { uuid: "tbl-legacy-cleanable", colsWidth: [120, 120, 120] },
+      [
+        "tr",
+        { uuid: "tr-lc-1" },
+        buildLeafCell("tc-lc-1-1", "p-lc-1-1", "表头合并", { colSpan: 2, rowSpan: 2 }, { bold: true }),
+        buildLeafCell("tc-lc-1-3", "p-lc-1-3", "状态", {}, { bold: true }),
+        ["tc", { uuid: "tc-lc-trailing-1" }, ["p", { uuid: "p-lc-t1" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]]],
+      ],
+      [
+        "tr",
+        { uuid: "tr-lc-2" },
+        buildLeafCell("tc-lc-2-1", "p-lc-2-1", "", { colSpan: 2, rowSpan: 1, vMerge: "continue" }),
+        buildLeafCell("tc-lc-2-3", "p-lc-2-3", "进行中"),
+        ["tc", { uuid: "tc-lc-trailing-2" }, ["p", { uuid: "p-lc-t2" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]]],
+      ],
+      [
+        "tr",
+        { uuid: "tr-lc-3" },
+        buildLeafCell("tc-lc-3-1", "p-lc-3-1", "模块甲"),
+        buildLeafCell("tc-lc-3-2", "p-lc-3-2", "子项甲"),
+        buildLeafCell("tc-lc-3-3", "p-lc-3-3", "完成"),
+      ],
+    ];
+
+    // 2. 带富内容、底色、公式的历史复杂表（拆回全 1×1 后仍应保持保留块保护）
+    const legacyRichTable = structuredClone(
+      tableStyleFixture.complexTableAtomicStyling.before,
+    ) as JsonMlElement;
+    const legacyRichTableId = String((legacyRichTable[1] as Record<string, unknown>).uuid);
+
+    const { run, readJson } = await setupDoc([
+      keepParagraph,
+      legacyCleanableTable,
+      legacyRichTable,
+    ]);
+
+    // 拆分前确认两张表均为保留块（opaque: true）
+    const beforeRead = await readJson(["--omit-raw"]);
+    expect(beforeRead.response).toMatchObject({
+      ok: true,
+      data: {
+        blocks: [
+          { blockId: "p-untouched", opaque: false },
+          { blockId: "tbl-legacy-cleanable", opaque: true },
+          { blockId: legacyRichTableId, opaque: true },
+        ],
+      },
+    });
+
+    // 拆分 tbl-legacy-cleanable 的唯一合并格 (1,1)
+    const splitClean = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-legacy-cleanable",
+      "--content",
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 1 } }] }),
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(splitClean.exitCode, splitClean.stdout).toBe(0);
+    expect(splitClean.response, splitClean.stdout).toMatchObject({
+      ok: true,
+      data: { newRevision: 11, verified: true, verificationStatus: "verified" },
+    });
+
+    // 拆分复杂历史表 legacyRichTable 的 (1,1)（2×2 合并格，无需 --force）
+    const splitRich = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      legacyRichTableId,
+      "--content",
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 1 } }] }),
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(splitRich.exitCode, splitRich.stdout).toBe(0);
+    expect(splitRich.response, splitRich.stdout).toMatchObject({
+      ok: true,
+      data: { newRevision: 12, verified: true, verificationStatus: "verified" },
+    });
+
+    // 回读校验：
+    // - tbl-legacy-cleanable 自动恢复为简单表格（opaque: false），GFM Markdown 可读可往返
+    // - legacyRichTable 虽全拆回 1×1 且清理了 vMerge 与尾部零宽占位，但因含多段落/公式/底色仍保持 opaque: true
+    const afterOmitRaw = await readJson(["--omit-raw"]);
+    expect(afterOmitRaw.response, afterOmitRaw.stdout).toMatchObject({
+      ok: true,
+      data: {
+        blocks: [
+          { blockId: "p-untouched", opaque: false },
+          {
+            blockId: "tbl-legacy-cleanable",
+            type: "table",
+            opaque: false,
+            markdown: "| 表头合并 |  | 状态 |\n| --- | --- | --- |\n|  |  | 进行中 |\n| 模块甲 | 子项甲 | 完成 |",
+            table: {
+              rowCount: 3,
+              columnCount: 3,
+              cells: expect.arrayContaining([
+                expect.objectContaining({ row: 1, column: 1, rowSpan: 1, colSpan: 1, textPreview: "表头合并" }),
+                expect.objectContaining({ row: 1, column: 2, rowSpan: 1, colSpan: 1, textPreview: "" }),
+                expect.objectContaining({ row: 2, column: 1, rowSpan: 1, colSpan: 1, textPreview: "" }),
+                expect.objectContaining({ row: 2, column: 2, rowSpan: 1, colSpan: 1, textPreview: "" }),
+              ]),
+            },
+          },
+          {
+            blockId: legacyRichTableId,
+            type: "table",
+            opaque: true,
+            table: {
+              rowCount: 3,
+              columnCount: 3,
+            },
+          },
+        ],
+      },
+    });
+
+    // 校验 Raw JSONML：两张表均无 vMerge、无 hidden:true、无尾部多余零宽占位 tc（每行恰好 3 个 tc），通过 Schema 校验
+    const afterRaw = await readJson();
+    if (!afterRaw.response.ok) throw new Error(afterRaw.stdout);
+    const rawBlocks = (afterRaw.response.data.blocks as Array<{ raw: JsonMlElement }>).map(
+      (b) => b.raw,
+    );
+    expect(validateAdocBlocksSchema(rawBlocks)).toEqual([]);
+    for (const rawTable of [rawBlocks[1]!, rawBlocks[2]!]) {
+      expect(JSON.stringify(rawTable)).not.toContain('"vMerge"');
+      expect(JSON.stringify(rawTable)).not.toContain('"hidden":true');
+      const rows = rawTable.slice(2) as JsonMlElement[];
+      expect(rows).toHaveLength(3);
+      for (const row of rows) {
+        expect(row.slice(2)).toHaveLength(3);
+      }
+    }
+
+    // 验证回归为简单表格后可通过 doc update --mode replace 无损 GFM Markdown 往返（无需 --force）
+    if (!afterOmitRaw.response.ok) throw new Error(afterOmitRaw.stdout);
+    const cleanTableMd = (
+      afterOmitRaw.response.data.blocks as Array<{ markdown: string }>
+    )[1]!.markdown;
+    const roundTrip = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "replace",
+      "--block-id",
+      "tbl-legacy-cleanable",
+      "--content",
+      cleanTableMd,
+      "--revision",
+      "12",
+      "--yes",
+    ]);
+    expect(roundTrip.exitCode, roundTrip.stdout).toBe(0);
+    const afterRoundTrip = await readJson(["--omit-raw"]);
+    expect(afterRoundTrip.response).toMatchObject({
+      ok: true,
+      data: {
+        blocks: [
+          { blockId: "p-untouched", opaque: false },
+          { type: "table", opaque: false, markdown: cleanTableMd },
+          { blockId: legacyRichTableId, opaque: true },
+        ],
+      },
+    });
+  });
+
+  it("现代简单表格合并升格保留块后再全拆回 1×1 自动回归简单表格；含自定义底色、文字色或格内多块的表全拆后仍保持保留块保护", async () => {
+    const simpleTable = buildSimple4x4Table("tbl-simple-cycle");
+    // 含自定义文字色的合并表（无底色、单段，但 leaf 含自定义 color）
+    const coloredTextMergedTable: JsonMlElement = [
+      "table",
+      { uuid: "tbl-textcolor-keep", colsWidth: [120, 120] },
+      [
+        "tr",
+        { uuid: "tr-tc-1" },
+        buildLeafCell("tc-tc-1-1", "p-tc-1-1", "彩色字", { colSpan: 2, rowSpan: 1 }, { color: "#1564DC" }),
+        buildLeafCell("tc-tc-1-2", "p-tc-1-2", "", { hidden: true }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-tc-2" },
+        buildLeafCell("tc-tc-2-1", "p-tc-2-1", "底一"),
+        buildLeafCell("tc-tc-2-2", "p-tc-2-2", "底二"),
+      ],
+    ];
+    // 含格内多段落的合并表（无底色、无文字色）
+    const multiBlockMergedTable: JsonMlElement = [
+      "table",
+      { uuid: "tbl-multiblock-keep", colsWidth: [120, 120] },
+      [
+        "tr",
+        { uuid: "tr-mb-1" },
+        [
+          "tc",
+          { uuid: "tc-mb-1-1", colSpan: 2, rowSpan: 1 },
+          ["p", { uuid: "p-mb-1a" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "第一段"]]],
+          ["p", { uuid: "p-mb-1b" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "第二段"]]],
+        ],
+        buildLeafCell("tc-mb-1-2", "p-mb-1-2", "", { hidden: true }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-mb-2" },
+        buildLeafCell("tc-mb-2-1", "p-mb-2-1", "底一"),
+        buildLeafCell("tc-mb-2-2", "p-mb-2-2", "底二"),
+      ],
+    ];
+
+    const { run, readJson } = await setupDoc([
+      keepParagraph,
+      simpleTable,
+      coloredTextMergedTable,
+      multiBlockMergedTable,
+    ]);
+
+    // 1. 先合并简单表格（横向 + 纵向 + 矩形）-> 自动升格 opaque: true
+    const merged = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-simple-cycle",
+      "--content",
+      JSON.stringify({
+        rules: [
+          { action: "merge", range: { startRow: 1, endRow: 1, startColumn: 1, endColumn: 2 } },
+          { action: "merge", range: { startRow: 2, endRow: 3, startColumn: 1, endColumn: 1 } },
+          { action: "merge", range: { startRow: 2, endRow: 3, startColumn: 3, endColumn: 4 } },
+        ],
+      }),
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(merged.exitCode, merged.stdout).toBe(0);
+
+    const midRead = await readJson(["--omit-raw"]);
+    expect(midRead.response).toMatchObject({
+      ok: true,
+      data: {
+        blocks: [
+          { blockId: "p-untouched" },
+          { blockId: "tbl-simple-cycle", opaque: true },
+          { blockId: "tbl-textcolor-keep", opaque: true },
+          { blockId: "tbl-multiblock-keep", opaque: true },
+        ],
+      },
+    });
+
+    // 2. 将三张表的合并格全部拆回 1×1
+    const splitSimple = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-simple-cycle",
+      "--content",
+      JSON.stringify({
+        rules: [
+          { action: "split", cell: { row: 1, column: 1 } },
+          { action: "split", cell: { row: 2, column: 1 } },
+          { action: "split", cell: { row: 2, column: 3 } },
+        ],
+      }),
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(splitSimple.exitCode, splitSimple.stdout).toBe(0);
+
+    const splitTextColor = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-textcolor-keep",
+      "--content",
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 1 } }] }),
+      "--revision",
+      "12",
+      "--yes",
+    ]);
+    expect(splitTextColor.exitCode, splitTextColor.stdout).toBe(0);
+
+    const splitMultiBlock = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-multiblock-keep",
+      "--content",
+      JSON.stringify({ rules: [{ action: "split", cell: { row: 1, column: 1 } }] }),
+      "--revision",
+      "13",
+      "--yes",
+    ]);
+    expect(splitMultiBlock.exitCode, splitMultiBlock.stdout).toBe(0);
+
+    // 3. 回读校验：仅 tbl-simple-cycle 自动回归 opaque: false 简单表格，其余两张继续保留块保护
+    const afterRead = await readJson(["--omit-raw"]);
+    expect(afterRead.response, afterRead.stdout).toMatchObject({
+      ok: true,
+      data: {
+        blocks: [
+          { blockId: "p-untouched", opaque: false },
+          {
+            blockId: "tbl-simple-cycle",
+            type: "table",
+            opaque: false,
+            markdown: expect.stringContaining("| 分组表头 |  | 指标 | 备注 |"),
+          },
+          { blockId: "tbl-textcolor-keep", type: "table", opaque: true },
+          { blockId: "tbl-multiblock-keep", type: "table", opaque: true },
+        ],
+      },
+    });
+
+    const afterRaw = await readJson();
+    if (!afterRaw.response.ok) throw new Error(afterRaw.stdout);
+    const rawBlocks = (afterRaw.response.data.blocks as Array<{ raw: JsonMlElement }>).map(
+      (b) => b.raw,
+    );
+    expect(validateAdocBlocksSchema(rawBlocks)).toEqual([]);
+  });
+
+  it("单次原子批次跨动作顺序编排（先 split 后 merge 与多条混合规则）：现代 hidden 与历史 vMerge 模型均一次原子提交并完整保真未触及格与非主部件", async () => {
+    const pluginPart = {
+      id: "part-mixed-orchestration",
+      type: "application/x-alidocs-plugin-whiteboard",
+      version: 1,
+      data: { elements: [{ id: "wb-mix", text: "混合编排期间保持原样" }] },
+    };
+
+    // 1. 现代 hidden:true 4×4 表（sample-table-1: (1,1) 1×2, (2,1) 2×2, (2,3) 2×2, (4,4) 1×1）
+    //    单次原子批次按声明顺序执行：
+    //    - 规则 0: split (4,4)（已是 1×1 -> 本条 no-op）
+    //    - 规则 1: split (2,1)（拆开 2×2）
+    //    - 规则 2: merge (2,1)-(2,2)（重组为横向 1×2）
+    //    - 规则 3: merge (3,1)-(3,2)（重组为横向 1×2）
+    //    - 规则 4: split (2,3)（拆开 2×2）
+    //    - 规则 5: merge (2,3)-(3,3)（重组为纵向 2×1）
+    const modernMergedTable = structuredClone(
+      tableMergeFixture.nativeMergeSequence.finalCompacted.table,
+    ) as JsonMlElement;
+    // 2. 历史 vMerge:"continue" 3×3 表（含 (1,1) 2×2 与尾部零宽占位 tc）
+    //    单次原子批次先 split (1,1) 再纵向重组为 (1,1)-(2,1) 与 (1,2)-(2,2)
+    const legacyMergedTable = structuredClone(
+      tableStyleFixture.complexTableAtomicStyling.before,
+    ) as JsonMlElement;
+    (legacyMergedTable[1] as Record<string, unknown>).uuid = "tbl-legacy-reorg";
+
+    const { server, run, readJson } = await setupDoc(
+      [keepParagraph, modernMergedTable, legacyMergedTable],
+      {
+        packageOptions: { extraParts: { [pluginPart.id]: pluginPart } },
+      },
+    );
+
+    const modernMixedSpec = JSON.stringify({
+      rules: [
+        { action: "split", cell: { row: 4, column: 4 } },
+        { action: "split", cell: { row: 2, column: 1 } },
+        { action: "merge", range: { startRow: 2, endRow: 2, startColumn: 1, endColumn: 2 } },
+        { action: "merge", range: { startRow: 3, endRow: 3, startColumn: 1, endColumn: 2 } },
+        { action: "split", cell: { row: 2, column: 3 } },
+        { action: "merge", range: { startRow: 2, endRow: 3, startColumn: 3, endColumn: 3 } },
+      ],
+    });
+
+    // 预检校验：ruleCount=6, appliedRuleCount=5, noOpRuleCount=1，无损编排无需 --force
+    const modernPreview = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "sample-table-1",
+      "--content",
+      modernMixedSpec,
+      "--dry-run",
+    ]);
+    expect(modernPreview.exitCode, modernPreview.stdout).toBe(0);
+    expect(modernPreview.response, modernPreview.stdout).toMatchObject({
+      ok: true,
+      data: {
+        riskSummary: {
+          affectsOpaqueBlocks: false,
+          level: "low",
+          summary: expect.stringContaining("拆分 2 组、合并 3 组"),
+        },
+        tableMergeChange: {
+          ruleCount: 6,
+          appliedRuleCount: 5,
+          noOpRuleCount: 1,
+          noOp: false,
+        },
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 单次原子提交（仅 1 次 WS /s/delta，revision 10 -> 11）
+    const modernCommit = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "sample-table-1",
+      "--content",
+      modernMixedSpec,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(modernCommit.exitCode, modernCommit.stdout).toBe(0);
+    expect(modernCommit.response, modernCommit.stdout).toMatchObject({
+      ok: true,
+      data: {
+        baseRevision: 10,
+        newRevision: 11,
+        verified: true,
+        verificationStatus: "verified",
+      },
+    });
+    expect(submittedDeltas(server)).toHaveLength(1);
+
+    // 历史 vMerge 表的同批先 split 后纵向 merge 重组（revision 11 -> 12）
+    const legacyMixedSpec = JSON.stringify({
+      rules: [
+        { action: "split", cell: { row: 1, column: 1 } },
+        { action: "merge", range: { startRow: 1, endRow: 2, startColumn: 1, endColumn: 1 } },
+        { action: "merge", range: { startRow: 1, endRow: 2, startColumn: 2, endColumn: 2 } },
+      ],
+    });
+    const legacyCommit = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-legacy-reorg",
+      "--content",
+      legacyMixedSpec,
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(legacyCommit.exitCode, legacyCommit.stdout).toBe(0);
+    expect(legacyCommit.response, legacyCommit.stdout).toMatchObject({
+      ok: true,
+      data: {
+        baseRevision: 11,
+        newRevision: 12,
+        verified: true,
+        verificationStatus: "verified",
+      },
+    });
+    expect(submittedDeltas(server)).toHaveLength(2);
+
+    // 同批后半条规则冲突时整批 Fail-Fast 阻断，零 WS 建连
+    server.clearWsConnections();
+    const partialFailBatch = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "sample-table-1",
+      "--content",
+      JSON.stringify({
+        rules: [
+          { action: "split", cell: { row: 1, column: 1 } },
+          // (2,3) 现为 2×1，选区 (2,3)-(2,4) 部分横穿它
+          { action: "merge", range: { startRow: 2, endRow: 2, startColumn: 3, endColumn: 4 } },
+        ],
+      }),
+      "--revision",
+      "12",
+      "--yes",
+    ]);
+    expect(partialFailBatch.exitCode).not.toBe(0);
+    expect(partialFailBatch.response, partialFailBatch.stdout).toMatchObject({
+      ok: false,
+      errorCode: "INVALID_ARGUMENT",
+      details: {
+        conflictCells: [{ row: 2, column: 3, rowSpan: 2, colSpan: 1 }],
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 回读校验两张表的最终网格跨度、未触及单元格与非主文档部件完整保真
+    const afterOmitRaw = await readJson(["--omit-raw"]);
+    expect(afterOmitRaw.response, afterOmitRaw.stdout).toMatchObject({
+      ok: true,
+      data: {
+        revision: 12,
+        blocks: [
+          { blockId: "p-untouched", text: "保留正文段落" },
+          {
+            blockId: "sample-table-1",
+            table: {
+              rowCount: 4,
+              columnCount: 4,
+              cells: expect.arrayContaining([
+                // 未触及的 (1,1) 1×2 保持原样
+                expect.objectContaining({ row: 1, column: 1, rowSpan: 1, colSpan: 2, background: "#E8F2FE" }),
+                // (2,1) 拆后重组为两个横向 1×2
+                expect.objectContaining({ row: 2, column: 1, rowSpan: 1, colSpan: 2, background: "#ECF9F0" }),
+                expect.objectContaining({ row: 3, column: 1, rowSpan: 1, colSpan: 2 }),
+                // (2,3) 拆后重组为纵向 2×1，右侧 (2,4)/(3,4) 恢复 1×1
+                expect.objectContaining({ row: 2, column: 3, rowSpan: 2, colSpan: 1, background: "#F0EBF7" }),
+                expect.objectContaining({ row: 2, column: 4, rowSpan: 1, colSpan: 1 }),
+                expect.objectContaining({ row: 3, column: 4, rowSpan: 1, colSpan: 1 }),
+                // 未触及的 (4,4) 保持原样
+                expect.objectContaining({ row: 4, column: 4, rowSpan: 1, colSpan: 1 }),
+              ]),
+            },
+          },
+          {
+            blockId: "tbl-legacy-reorg",
+            table: {
+              rowCount: 3,
+              columnCount: 3,
+              cells: expect.arrayContaining([
+                expect.objectContaining({ row: 1, column: 1, rowSpan: 2, colSpan: 1 }),
+                expect.objectContaining({ row: 1, column: 2, rowSpan: 2, colSpan: 1 }),
+                expect.objectContaining({ row: 1, column: 3, rowSpan: 1, colSpan: 1, background: "#E8F2FE" }),
+                expect.objectContaining({ row: 3, column: 3, rowSpan: 1, colSpan: 1, background: "#FFF3CE" }),
+              ]),
+            },
+          },
+        ],
+      },
+    });
+
+    const afterRaw = await readJson();
+    if (!afterRaw.response.ok) throw new Error(afterRaw.stdout);
+    const rawBlocks = (afterRaw.response.data.blocks as Array<{ raw: JsonMlElement }>).map(
+      (b) => b.raw,
+    );
+    expect(validateAdocBlocksSchema(rawBlocks)).toEqual([]);
+    // 历史模型重排后仍绝不混用 hidden:true
+    expect(JSON.stringify(rawBlocks[2])).not.toContain('"hidden":true');
+
+    // 验证 doc update --help 已包含 split 用法说明
+    const helpRes = await runCli(["doc", "update", "--help"]);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpRes.response).toMatchObject({
+      ok: true,
+      data: {
+        examples: expect.arrayContaining([expect.stringContaining('"action":"split"')]),
+      },
+    });
   });
 });

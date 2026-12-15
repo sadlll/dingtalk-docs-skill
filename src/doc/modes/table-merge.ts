@@ -125,6 +125,12 @@ export const tableMergeUpdateModeHandler: UpdateModeHandler = {
           )
         : undefined;
 
+    const appliedMergeCount = planned.rules.filter(
+      (rule) => rule.action === "merge" && rule.changed,
+    ).length;
+    const appliedSplitCount = planned.rules.filter(
+      (rule) => rule.action === "split" && rule.changed,
+    ).length;
     const droppedNote =
       planned.droppedCellCount > 0
         ? `（keep-top-left 将丢弃 ${planned.droppedCellCount} 个非空单元格内容）`
@@ -132,8 +138,14 @@ export const tableMergeUpdateModeHandler: UpdateModeHandler = {
     const riskSummaryText = planned.noOp
       ? "目标表格合并结构已与预期一致，无需写入变更。"
       : affectsOpaqueBlocks
-        ? `原地合并表格 ${planned.appliedRuleCount} 组区域，其中 keep-top-left 将丢弃 ${opaqueDroppedCells.length} 个含保留元素的单元格，需 --force --yes 确认。`
-        : `原地合并既有表格的 ${planned.appliedRuleCount} 组区域${droppedNote}，保留未触及单元格与非主文档部件。`;
+        ? appliedSplitCount > 0
+          ? `原地编排表格 ${planned.appliedRuleCount} 条合并/拆分规则（拆分 ${appliedSplitCount} 组、合并 ${appliedMergeCount} 组），其中 keep-top-left 将丢弃 ${opaqueDroppedCells.length} 个含保留元素的单元格，需 --force --yes 确认。`
+          : `原地合并表格 ${appliedMergeCount} 组区域，其中 keep-top-left 将丢弃 ${opaqueDroppedCells.length} 个含保留元素的单元格，需 --force --yes 确认。`
+        : appliedSplitCount > 0 && appliedMergeCount === 0
+          ? `原地拆分既有表格的 ${appliedSplitCount} 个合并单元格为 1×1，保留未触及单元格与非主文档部件。`
+          : appliedSplitCount > 0
+            ? `原地编排既有表格的 ${planned.appliedRuleCount} 条合并/拆分规则（拆分 ${appliedSplitCount} 组、合并 ${appliedMergeCount} 组）${droppedNote}，保留未触及单元格与非主文档部件。`
+            : `原地合并既有表格的 ${appliedMergeCount} 组区域${droppedNote}，保留未触及单元格与非主文档部件。`;
 
     const expectedGrid = readVisibleTableGrid(planned.expectedTable);
     const expectedPhysicalCells = expectedGrid ? listPhysicalTableCells(expectedGrid) : [];
