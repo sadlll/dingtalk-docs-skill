@@ -24,17 +24,17 @@ import type { BlockLocatorOptions } from "./modes/target.js";
 
 /**
  * 共享文档安全写入管线：
- * 供 append、insert、replace、delete、overwrite、inline、table-style 更新模式共同复用。
+ * 供 append、insert、replace、delete、overwrite、inline、table-style、table-merge 更新模式共同复用。
  *
  * 强制安全执行顺序：
  * 1. 纯 HTTP 读取目标文字文档，获取最新修订版本（Revision）、docKey、accessToken 与规范化块列表
- * 2. 乐观锁校验：inline 与 table-style 提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
+ * 2. 乐观锁校验：声明 requiresExplicitRevision / strictRevisionCheck 的模式提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
  * 3. 调用对应更新模式（Update Mode）处理器生成变更计划（OT 操作序列、目标块、新增块、风险评估、回读校验器）
  * 4. --dry-run 门禁：直接返回变更计划，零 WebSocket 建连、零远端写入
  * 5. 模式级写前硬护栏（如 overwrite 的 UNSUPPORTED_OVERWRITE_RISK）
  * 6. --yes 确认门禁：未显式传入 --yes 时拒绝提交，返回 CONFIRMATION_REQUIRED
  * 7. 原生 WebSocket /ws/editing/v3.2 提交 /create -> /s/delta -> ack
- * 8. 纯 HTTP 回读校验。inline 与 table-style 收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
+ * 8. 纯 HTTP 回读校验。声明 requiresCompactedVerification 的模式收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
  */
 
 export const VALID_UPDATE_MODES = [
@@ -150,6 +150,16 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
 
 export interface UpdateModeHandler {
   readonly mode: UpdateMode;
+  /** 提交（非 --dry-run 且带 --yes）时是否必须显式传入 --revision */
+  readonly requiresExplicitRevision?: boolean;
+  /** 传入 --revision 时是否禁止通过 --force 跳过前置版本冲突校验 */
+  readonly strictRevisionCheck?: boolean;
+  /** 写后是否要求基于覆盖 ack 的压缩快照执行三态核验（verified / pending / WRITE_VERIFICATION_FAILED） */
+  readonly requiresCompactedVerification?: boolean;
+  /** 缺失 --revision 时的模式展示标签（如 "表格合并（--mode table-merge）"） */
+  readonly revisionRequiredLabel?: string;
+  /** 提交结果不明确时的防重复动作提示（默认 "避免重复提交"） */
+  readonly ambiguousCommitActionLabel?: string;
   plan(context: UpdatePlanContext): UpdatePlan;
 }
 
@@ -238,6 +248,23 @@ export interface ExecuteDocumentUpdateResult {
   data: Record<string, unknown>;
 }
 
+function resolveUpdateModeHandler(
+  mode: UpdateMode,
+  modeRegistry: UpdateModeRegistry | undefined,
+  adapterRegistry: ContentAdapterRegistry,
+): UpdateModeHandler | undefined {
+  if (modeRegistry) {
+    return modeRegistry.getOrThrow(mode);
+  }
+  for (const adapter of adapterRegistry.listAdapters()) {
+    const handler = adapter.getUpdateModeHandler?.(mode);
+    if (handler) {
+      return handler;
+    }
+  }
+  return undefined;
+}
+
 export async function executeDocumentUpdate(
   options: ExecuteDocumentUpdateOptions,
 ): Promise<ExecuteDocumentUpdateResult> {
@@ -267,26 +294,26 @@ export async function executeDocumentUpdate(
     readBackMaxSettleRetries = 2,
   } = options;
 
-  // 0. 若显式传入自定义 modeRegistry，先校验模式处理器是否存在（尽早暴露无效 --mode）
-  if (modeRegistry) {
-    modeRegistry.getOrThrow(mode);
-  }
+  // 0. 解析适配器注册表与模式处理器元数据（若传入自定义 modeRegistry，则尽早暴露无效 --mode）
+  const resolvedAdapterRegistry =
+    adapterRegistry ?? createDefaultContentAdapterRegistry();
+  const initialModeHandler = resolveUpdateModeHandler(
+    mode,
+    modeRegistry,
+    resolvedAdapterRegistry,
+  );
 
   if (cell && mode !== "inline") {
     throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 段内更新（--mode inline）的表格单元格替换。");
   }
   if (
-    (mode === "inline" || mode === "table-style" || mode === "table-merge") &&
+    initialModeHandler?.requiresExplicitRevision &&
     !dryRun &&
     yes &&
     expectedRevision === undefined
   ) {
     const modeLabel =
-      mode === "inline"
-        ? "段内更新（--mode inline）"
-        : mode === "table-style"
-          ? "表格着色（--mode table-style）"
-          : "表格合并（--mode table-merge）";
+      initialModeHandler.revisionRequiredLabel ?? `更新模式（--mode ${mode}）`;
     throw new CliError(
       "INVALID_ARGUMENT",
       `${modeLabel}提交需要 --revision，请先预检并使用返回的 baseRevision。`,
@@ -294,9 +321,7 @@ export async function executeDocumentUpdate(
     );
   }
 
-  // 0.5 在发起任何网络请求前执行同步 Fail-Fast 预检（如 table-style 声明式规则校验、本地 PNG 校验）
-  const resolvedAdapterRegistry =
-    adapterRegistry ?? createDefaultContentAdapterRegistry();
+  // 0.5 在发起任何网络请求前执行同步 Fail-Fast 预检（如 table-style / table-merge 声明式规则校验、本地 PNG 校验）
   if (mode !== "delete" && mode !== "inline") {
     for (const adapter of resolvedAdapterRegistry.listAdapters()) {
       adapter.preflightUpdateContent?.(markdownContent, { mode, contentBaseDir });
@@ -310,9 +335,11 @@ export async function executeDocumentUpdate(
     registry: resolvedAdapterRegistry,
   });
 
+  const modeHandler =
+    current.adapter.getUpdateModeHandler?.(mode, modeRegistry) ?? initialModeHandler;
+
   // 2. 乐观锁前置修订版本校验
-  const strictRevisionCheck =
-    mode === "inline" || mode === "table-style" || mode === "table-merge";
+  const strictRevisionCheck = Boolean(modeHandler?.strictRevisionCheck);
   if (
     expectedRevision !== undefined &&
     expectedRevision !== current.revision &&
@@ -405,8 +432,9 @@ export async function executeDocumentUpdate(
     throw plan.preWriteError;
   }
 
-  const requiresCompactedVerification =
-    plan.mode === "inline" || plan.mode === "table-style" || plan.mode === "table-merge";
+  const requiresCompactedVerification = Boolean(
+    modeHandler?.requiresCompactedVerification,
+  );
 
   // 5.5 目标内容/样式已与预期完全一致时短路返回 no-op（零 WebSocket 连接、不递增修订版本）
   if (plan.noOp) {
@@ -476,7 +504,7 @@ export async function executeDocumentUpdate(
     ) {
       throw error;
     }
-    const repeatAction = plan.mode === "inline" ? "避免重复追加" : "避免重复提交";
+    const repeatAction = modeHandler?.ambiguousCommitActionLabel ?? "避免重复提交";
     throw new CliError(
       error.errorCode,
       `提交结果不明确。请先用 doc read 回读当前状态，${repeatAction}。${error.message}`,

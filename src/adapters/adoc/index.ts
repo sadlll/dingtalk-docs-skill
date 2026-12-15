@@ -167,6 +167,10 @@ export const adocContentAdapter: ContentAdapter = {
     }
     preflightLocalImagesInMarkdown(content, options);
   },
+  getUpdateModeHandler(mode: UpdateMode, modeRegistry?: UpdateModeRegistry) {
+    const registry = modeRegistry ?? getDefaultAdocUpdateModeRegistry();
+    return registry.get(mode);
+  },
   planUpdate(input: AdapterUpdatePlanInput) {
     const registry = input.modeRegistry ?? getDefaultAdocUpdateModeRegistry();
     const handler = registry.getOrThrow(input.mode);

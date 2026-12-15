@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { JsonMlElement } from "../src/adapters/types.js";
+import { readVisibleTableGrid } from "../src/adapters/adoc/table-grid.js";
 import { foldDocumentDeltas, type DeltaOperationValue } from "../src/doc/delta-folder.js";
 import { validateAdocBlocksSchema } from "./helpers/adoc-jsonml-validator.js";
 
@@ -491,5 +492,43 @@ describe("DingTalk table-merge JSONML schema & compaction fixture invariants (#5
     expect(validateAdocBlocksSchema([missingHiddenInMatrixTable])).toEqual([
       expect.stringContaining("overlapping visible cell"),
     ]);
+
+    // 10. Row-0 colSpan overflow when colsWidth/colWidths is omitted in a hidden-matrix table
+    const row0OverflowNoWidthsTable: JsonMlElement = [
+      "table",
+      { uuid: "bad-tbl-row0-overflow-no-widths" },
+      [
+        "tr",
+        { uuid: "tr-1" },
+        mkCell("tc-1", "A", { colSpan: 5, rowSpan: 1 }),
+        mkCell("tc-2", "", { colSpan: 1, rowSpan: 1, hidden: true }),
+      ],
+    ];
+    expect(validateAdocBlocksSchema([row0OverflowNoWidthsTable])).toEqual(
+      expect.arrayContaining([expect.stringContaining("colSpan=5")]),
+    );
+    expect(readVisibleTableGrid(row0OverflowNoWidthsTable)).toBeUndefined();
+
+    // 11. Multi-row row-0 colSpan overflow leaving out-of-bounds occupied slots when colsWidth is omitted
+    const row0MultiRowOverflowNoWidthsTable: JsonMlElement = [
+      "table",
+      { uuid: "bad-tbl-row0-multirow-overflow" },
+      [
+        "tr",
+        { uuid: "tr-1" },
+        mkCell("tc-1", "A", { colSpan: 3, rowSpan: 2 }),
+        mkCell("tc-2", "", { colSpan: 1, rowSpan: 1, hidden: true }),
+      ],
+      [
+        "tr",
+        { uuid: "tr-2" },
+        mkCell("tc-3", "", { colSpan: 1, rowSpan: 1, hidden: true }),
+        mkCell("tc-4", "", { colSpan: 1, rowSpan: 1, hidden: true }),
+      ],
+    ];
+    expect(validateAdocBlocksSchema([row0MultiRowOverflowNoWidthsTable])).toEqual(
+      expect.arrayContaining([expect.stringContaining("colSpan=3")]),
+    );
+    expect(readVisibleTableGrid(row0MultiRowOverflowNoWidthsTable)).toBeUndefined();
   });
 });

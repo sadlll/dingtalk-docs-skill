@@ -14,8 +14,8 @@ import {
   type OpaqueDetection,
 } from "./jsonml.js";
 import {
-  isBlankTableCell,
   listPhysicalTableCells,
+  readLegacyTableRowSlots,
   readVisibleTableGrid,
   type PositionedCell,
   type TableGrid,
@@ -26,6 +26,15 @@ import {
   readCellBackgroundColor,
   type ReadTableMetadataOptions,
 } from "./table-metadata.js";
+import { applyAndRecordTableOp, resolveElementInTable } from "./table-ot-applier.js";
+import {
+  formatTableConflictCellList,
+  invalidTableRule,
+  rejectUnknownTableRuleKeys,
+  requirePositiveTableRuleInt,
+  toTableConflictCell,
+  type TableConflictCell,
+} from "./table-rule-utils.js";
 
 /**
  * 原地表格单元格合并与拆分（--mode table-merge，ADR-0009）声明式规则解析、
@@ -71,12 +80,7 @@ export interface ParsedTableMergeSpec {
   rules: ParsedTableMergeRule[];
 }
 
-export interface TableMergeConflictCell {
-  row: number;
-  column: number;
-  rowSpan: number;
-  colSpan: number;
-}
+export type TableMergeConflictCell = TableConflictCell;
 
 export interface TableMergeNonEmptyCell {
   row: number;
@@ -165,6 +169,33 @@ export interface PlanTableMergeResult {
   expectedTable: JsonMlElement;
 }
 
+interface CoveredCellInfo {
+  cell: PositionedCell;
+  row: number;
+  column: number;
+  rowSpan: number;
+  colSpan: number;
+  cellId?: string;
+  opaqueItems: OpaqueDetection[];
+  isEmpty: boolean;
+  textPreview: string;
+  background: string | null;
+}
+
+interface TableMergePlannerState {
+  workingTable: JsonMlElement;
+  blockIndex: number;
+  tableModel: TableMergeModel;
+  metadataOptions: ReadTableMetadataOptions;
+  generateUuid: () => string;
+  operations: DeltaOperationValue[];
+  warnings: string[];
+  rulePreviews: TableMergeRuleChangePreview[];
+  allDroppedCells: TableMergeDroppedCellPreview[];
+  appliedRuleCount: number;
+  noOpRuleCount: number;
+}
+
 const ALLOWED_TOP_LEVEL_KEYS = new Set(["rules"]);
 const ALLOWED_MERGE_RULE_KEYS = new Set(["action", "range", "contentPolicy"]);
 const ALLOWED_SPLIT_RULE_KEYS = new Set(["action", "cell"]);
@@ -176,18 +207,18 @@ const VALID_CONTENT_POLICIES = new Set<TableMergeContentPolicy>([
   "keep-top-left",
 ]);
 
-const SAFE_CELL_BLOCK_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"]);
+const SAFE_CELL_TEXT_BLOCK_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const SAFE_CELL_CONTAINER_BLOCK_TAGS = new Set(["blockquote", "code", "ul", "ol", "li"]);
 const SAFE_CELL_INLINE_TAGS = new Set(["span", "text", "inlineCode", "a", "br"]);
+
+const RULE_ERROR_PREFIX = "表格合并规则校验失败";
 
 function invalidRule(
   message: string,
   field: string,
   extraDetails?: Record<string, unknown>,
 ): never {
-  throw new CliError("INVALID_ARGUMENT", `表格合并规则校验失败：${message}`, {
-    field,
-    ...(extraDetails ?? {}),
-  });
+  invalidTableRule(RULE_ERROR_PREFIX, message, field, extraDetails);
 }
 
 function rejectUnknownKeys(
@@ -195,19 +226,11 @@ function rejectUnknownKeys(
   allowed: ReadonlySet<string>,
   prefix: string,
 ): void {
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) {
-      const field = prefix ? `${prefix}.${key}` : key;
-      invalidRule(`存在不支持的字段 "${field}"。`, field);
-    }
-  }
+  rejectUnknownTableRuleKeys(RULE_ERROR_PREFIX, obj, allowed, prefix);
 }
 
 function requirePositiveInt(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    invalidRule(`字段 "${field}" 必须为从 1 开始的正整数。`, field);
-  }
-  return value;
+  return requirePositiveTableRuleInt(RULE_ERROR_PREFIX, value, field);
 }
 
 function parseMergeRange(rawRange: unknown, field: string): TableMergeRange {
@@ -420,33 +443,43 @@ export function detectProtectedOpaqueInCell(
     }
   };
 
+  const inspectBlockNodes = (nodes: unknown[], allowDirectInline: boolean): void => {
+    for (const child of nodes) {
+      if (!isJsonMlElement(child)) continue;
+      const tag = child[0];
+      const attrs = getElementAttrs(child);
+      inspectAttrs(attrs);
+
+      if (SAFE_CELL_TEXT_BLOCK_TAGS.has(tag)) {
+        inspectInlineNodes(getElementChildren(child));
+        continue;
+      }
+      if (SAFE_CELL_CONTAINER_BLOCK_TAGS.has(tag)) {
+        inspectBlockNodes(getElementChildren(child), true);
+        continue;
+      }
+      if (tag === "hr") {
+        inspectInlineNodes(getElementChildren(child));
+        continue;
+      }
+      if (tag === "img") {
+        record({ type: "img", reason: "opaque_block_tag:img" });
+        continue;
+      }
+      if (tag === "table") {
+        record({ type: "table", reason: "nested_table" });
+        continue;
+      }
+      if (allowDirectInline) {
+        inspectInlineNodes([child]);
+        continue;
+      }
+      record({ type: tag, reason: `opaque_cell_block:${tag}` });
+    }
+  };
+
   inspectAttrs(getElementAttrs(cell));
-
-  for (const child of getElementChildren(cell)) {
-    if (!isJsonMlElement(child)) continue;
-    const tag = child[0];
-    const attrs = getElementAttrs(child);
-    inspectAttrs(attrs);
-
-    if (SAFE_CELL_BLOCK_TAGS.has(tag)) {
-      inspectInlineNodes(getElementChildren(child));
-      continue;
-    }
-    if (tag === "code" || tag === "hr") {
-      // 普通代码块与分隔线非保留媒体/锚点，但仍检查其属性与子树
-      inspectInlineNodes(getElementChildren(child));
-      continue;
-    }
-    if (tag === "img") {
-      record({ type: "img", reason: "opaque_block_tag:img" });
-      continue;
-    }
-    if (tag === "table") {
-      record({ type: "table", reason: "nested_table" });
-      continue;
-    }
-    record({ type: tag, reason: `opaque_cell_block:${tag}` });
-  }
+  inspectBlockNodes(getElementChildren(cell), false);
 
   return found;
 }
@@ -484,19 +517,16 @@ function buildEmptyParagraph(generateUuid: () => string): JsonMlElement {
   ];
 }
 
-function toConflictCell(cell: PositionedCell): TableMergeConflictCell {
-  return {
-    row: cell.rowIndex + 1,
-    column: cell.startColumn + 1,
-    rowSpan: cell.endRow - cell.rowIndex,
-    colSpan: cell.endColumn - cell.startColumn,
-  };
-}
-
-function formatConflictCellList(conflicts: readonly TableMergeConflictCell[]): string {
-  return conflicts
-    .map((c) => `(${c.row}, ${c.column})（跨度 ${c.rowSpan}行×${c.colSpan}列）`)
-    .join("、");
+function buildEmptySplitCell(generateUuid: () => string): JsonMlElement {
+  return [
+    "tc",
+    {
+      uuid: generateUuid(),
+      colSpan: 1,
+      rowSpan: 1,
+    },
+    buildEmptyParagraph(generateUuid),
+  ];
 }
 
 function formatCellLabelWithPreview(cell: TableMergeNonEmptyCell): string {
@@ -508,230 +538,52 @@ function formatCellLabelWithPreview(cell: TableMergeNonEmptyCell): string {
   return `(${cell.row}, ${cell.column}) ${preview}`;
 }
 
-function getChildrenStart(element: JsonMlElement): number {
-  return isPlainObject(element[1]) ? 2 : 1;
-}
-
-function resolveElementInTable(
-  table: JsonMlElement,
-  pathAfterBlock: readonly number[],
-): JsonMlElement | undefined {
-  let current: unknown = table;
-  for (const childIdx of pathAfterBlock) {
-    if (!isJsonMlElement(current)) return undefined;
-    const rawIdx = getChildrenStart(current) + childIdx;
-    if (rawIdx < getChildrenStart(current) || rawIdx >= current.length) {
-      return undefined;
-    }
-    current = current[rawIdx];
-  }
-  return isJsonMlElement(current) ? current : undefined;
-}
-
-function resolveParentInTable(
-  table: JsonMlElement,
-  pathAfterBlock: readonly number[],
-): { parent: JsonMlElement; rawIndex: number; childrenStart: number } | undefined {
-  if (pathAfterBlock.length === 0) return undefined;
-  const parent = resolveElementInTable(table, pathAfterBlock.slice(0, -1));
-  if (!parent) return undefined;
-  const childIdx = pathAfterBlock[pathAfterBlock.length - 1]!;
-  const childrenStart = getChildrenStart(parent);
-  return {
-    parent,
-    rawIndex: childrenStart + childIdx,
-    childrenStart,
-  };
-}
-
-/**
- * 在内存 workingTable 上以与 delta-folder.ts 完全一致的语义执行单条表格增量并记录操作，
- * 保证 operations 折叠结果与 expectedTable 逐字段严格相等。
- */
-function applyAndRecordTableOp(
-  table: JsonMlElement,
-  blockIndex: number,
-  operations: DeltaOperationValue[],
-  op: DeltaOperationValue,
+function emitTableCellAttrUpdate(
+  state: TableMergePlannerState,
+  path: number[],
+  prevAttrs: Record<string, unknown>,
+  nextAttrs: Record<string, unknown>,
 ): void {
-  operations.push(op);
-
-  const p = Array.isArray(op.p) ? op.p : [];
-  if (p.length < 2 || p[0] !== blockIndex) {
-    return;
-  }
-  const relPath = p.slice(1);
-
-  switch (op.t) {
-    case 9: {
-      const target = resolveElementInTable(table, relPath);
-      if (!target) return;
-      if (!isPlainObject(target[1])) {
-        target.splice(1, 0, {});
-      }
-      const attrs = target[1] as Record<string, unknown>;
-      const nextProps = isPlainObject(op.pr) ? op.pr : {};
-      const prevProps = isPlainObject(op.ppr) ? op.ppr : {};
-      const nextData = isPlainObject(nextProps.data) ? nextProps.data : {};
-      const prevData = isPlainObject(prevProps.data) ? prevProps.data : {};
-      for (const prevKey of Object.keys(prevData)) {
-        if (!(prevKey in nextData)) {
-          delete attrs[prevKey];
-        }
-      }
-      for (const [key, value] of Object.entries(nextData)) {
-        if (value === undefined) {
-          delete attrs[key];
-        } else {
-          attrs[key] = structuredClone(value);
-        }
-      }
-      return;
-    }
-
-    case 4: {
-      const np = Array.isArray(op.np) ? op.np : [];
-      if (np.length < 2 || np[0] !== blockIndex) return;
-      const source = resolveParentInTable(table, relPath);
-      if (!source || source.rawIndex < source.childrenStart || source.rawIndex >= source.parent.length) {
-        return;
-      }
-      const [moved] = source.parent.splice(source.rawIndex, 1);
-      const destination = resolveParentInTable(table, np.slice(1));
-      if (!destination) {
-        source.parent.splice(source.rawIndex, 0, moved);
-        return;
-      }
-      const insertAt = Math.max(
-        destination.childrenStart,
-        Math.min(destination.rawIndex, destination.parent.length),
-      );
-      destination.parent.splice(insertAt, 0, moved);
-      return;
-    }
-
-    case 6: {
-      const located = resolveParentInTable(table, relPath);
-      if (!located || located.rawIndex < located.childrenStart || located.rawIndex >= located.parent.length) {
-        return;
-      }
-      located.parent.splice(located.rawIndex, 1);
-      return;
-    }
-
-    case 1: {
-      if (op.n === undefined) return;
-      const located = resolveParentInTable(table, relPath);
-      if (!located) return;
-      const insertAt = Math.max(
-        located.childrenStart,
-        Math.min(located.rawIndex, located.parent.length),
-      );
-      located.parent.splice(insertAt, 0, structuredClone(op.n));
-      return;
-    }
-
-    default:
-      return;
-  }
+  applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+    t: 9,
+    p: path,
+    pr: { data: nextAttrs },
+    ppr: { data: prevAttrs, type: "table-cell" },
+    v: 1,
+    rt: "body",
+  });
 }
 
-interface LegacyRowSlot {
-  cellIndex: number;
-  node: JsonMlElement;
-  startColumn: number;
-  endColumn: number;
-  isVMergeContinue: boolean;
-  isTrailingBlank: boolean;
-}
-
-function spanInt(value: unknown): number {
-  const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
-  return typeof n === "number" && Number.isSafeInteger(n) && n >= 1 ? n : 1;
-}
-
-function readLegacyRowSlots(table: JsonMlElement, columnCount: number): LegacyRowSlot[][] {
-  const { colsWidth, colWidths } = getElementAttrs(table);
-  const hasDeclaredWidths = Array.isArray(colsWidth ?? colWidths);
-  const rawRows = getElementChildren(table) as JsonMlElement[];
-  const result: LegacyRowSlot[][] = [];
-  let spanning: Array<{ startColumn: number; endColumn: number; endRow: number }> = [];
-
-  for (let rowIndex = 0; rowIndex < rawRows.length; rowIndex += 1) {
-    spanning = spanning
-      .filter((s) => s.endRow > rowIndex)
-      .sort((a, b) => a.startColumn - b.startColumn);
-    const nextRowSpans = [...spanning];
-    const rowSlots: LegacyRowSlot[] = [];
-    let column = 0;
-    let spanIndex = 0;
-
-    const advancePastSpans = () => {
-      while (spanning[spanIndex]?.startColumn === column) {
-        column = spanning[spanIndex++]!.endColumn;
-      }
-    };
-
-    const rawCells = getElementChildren(rawRows[rowIndex]!) as JsonMlElement[];
-    for (let cellIndex = 0; cellIndex < rawCells.length; cellIndex += 1) {
-      const cell = rawCells[cellIndex]!;
-      const attrs = getElementAttrs(cell);
-      const width = spanInt(attrs.colSpan);
-      const height = spanInt(attrs.rowSpan);
-
-      if (attrs.vMerge === "continue") {
-        const covered = spanning[spanIndex++]!;
-        rowSlots.push({
-          cellIndex,
-          node: cell,
-          startColumn: covered.startColumn,
-          endColumn: covered.endColumn,
-          isVMergeContinue: true,
-          isTrailingBlank: false,
-        });
-        column = covered.endColumn;
-        continue;
-      }
-
-      advancePastSpans();
-      if (
-        hasDeclaredWidths &&
-        column === columnCount &&
-        width === 1 &&
-        height === 1 &&
-        isBlankTableCell(cell)
-      ) {
-        rowSlots.push({
-          cellIndex,
-          node: cell,
-          startColumn: columnCount,
-          endColumn: columnCount,
-          isVMergeContinue: false,
-          isTrailingBlank: true,
-        });
-        continue;
-      }
-
-      const endColumn = column + width;
-      rowSlots.push({
-        cellIndex,
-        node: cell,
-        startColumn: column,
-        endColumn,
-        isVMergeContinue: false,
-        isTrailingBlank: false,
-      });
-      if (height > 1) {
-        nextRowSpans.push({ startColumn: column, endColumn, endRow: rowIndex + height });
-      }
-      column = endColumn;
-    }
-
-    result.push(rowSlots);
-    spanning = nextRowSpans;
+function normalizeTableNodeForComparison(node: unknown, insideCell: boolean): unknown {
+  if (!isJsonMlElement(node)) {
+    return node;
   }
+  const tag = node[0];
+  const rawAttrs = getElementAttrs(node);
+  const normalizedAttrs: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawAttrs)) {
+    if (value === undefined) continue;
+    if (tag === "tc") {
+      if (key === "uuid") continue;
+      if ((key === "rowSpan" || key === "colSpan") && value === 1) continue;
+      if (key === "hidden" && value === false) continue;
+    } else if (insideCell && tag === "p" && key === "uuid") {
+      continue;
+    }
+    normalizedAttrs[key] = value;
+  }
+  const nextInsideCell = insideCell || tag === "tc";
+  const children = getElementChildren(node).map((child) =>
+    normalizeTableNodeForComparison(child, nextInsideCell),
+  );
+  return [tag, normalizedAttrs, ...children];
+}
 
-  return result;
+function tablesSemanticallyEqual(left: JsonMlElement, right: JsonMlElement): boolean {
+  return isDeepStrictEqual(
+    normalizeTableNodeForComparison(left, false),
+    normalizeTableNodeForComparison(right, false),
+  );
 }
 
 function assertMergeBounds(
@@ -798,6 +650,692 @@ function assertSplitBounds(
   }
 }
 
+function emitResetCellToSingleSpan(
+  state: TableMergePlannerState,
+  rowIndex: number,
+  cellIndex: number,
+  cellNode: JsonMlElement,
+): void {
+  const prevAttrs = structuredClone(getElementAttrs(cellNode));
+  const nextAttrs = structuredClone(prevAttrs);
+  nextAttrs.rowSpan = 1;
+  nextAttrs.colSpan = 1;
+  delete nextAttrs.hidden;
+  delete nextAttrs.vMerge;
+  emitTableCellAttrUpdate(state, [state.blockIndex, rowIndex, cellIndex], prevAttrs, nextAttrs);
+}
+
+function planHiddenSplit(
+  state: TableMergePlannerState,
+  covering: PositionedCell,
+): void {
+  emitResetCellToSingleSpan(state, covering.rowIndex, covering.cellIndex, covering.node);
+
+  for (let r = covering.rowIndex; r < covering.endRow; r += 1) {
+    for (let c = covering.startColumn; c < covering.endColumn; c += 1) {
+      if (r === covering.rowIndex && c === covering.startColumn) continue;
+      const coveredNode = resolveElementInTable(state.workingTable, [r, c]);
+      if (!coveredNode) continue;
+      emitResetCellToSingleSpan(state, r, c, coveredNode);
+
+      if (getElementChildren(coveredNode).length === 0) {
+        applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+          t: 1,
+          p: [state.blockIndex, r, c, 0],
+          n: buildEmptyParagraph(state.generateUuid),
+          v: 1,
+          rt: "body",
+        });
+      }
+    }
+  }
+}
+
+function planLegacySplit(
+  state: TableMergePlannerState,
+  covering: PositionedCell,
+  colSpan: number,
+  columnCount: number,
+): void {
+  // 历史 vMerge:"continue" 模型：先在改写前采集各行物理槽位，再恢复跨度、移除 vMerge 并补齐横向缺失 tc
+  const legacySlotsByRow = readLegacyTableRowSlots(state.workingTable, columnCount);
+  emitResetCellToSingleSpan(state, covering.rowIndex, covering.cellIndex, covering.node);
+
+  for (let offset = 1; offset < colSpan; offset += 1) {
+    applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+      t: 1,
+      p: [state.blockIndex, covering.rowIndex, covering.cellIndex + offset],
+      n: buildEmptySplitCell(state.generateUuid),
+      v: 1,
+      rt: "body",
+    });
+  }
+
+  for (let r = covering.rowIndex + 1; r < covering.endRow; r += 1) {
+    const rowSlots = legacySlotsByRow[r] ?? [];
+    const anchorSlot = rowSlots.find(
+      (slot) => slot.isVMergeContinue && slot.startColumn === covering.startColumn,
+    );
+    if (anchorSlot) {
+      emitResetCellToSingleSpan(state, r, anchorSlot.cellIndex, anchorSlot.node);
+
+      if (getElementChildren(anchorSlot.node).length === 0) {
+        applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+          t: 1,
+          p: [state.blockIndex, r, anchorSlot.cellIndex, 0],
+          n: buildEmptyParagraph(state.generateUuid),
+          v: 1,
+          rt: "body",
+        });
+      }
+
+      for (let offset = 1; offset < colSpan; offset += 1) {
+        applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+          t: 1,
+          p: [state.blockIndex, r, anchorSlot.cellIndex + offset],
+          n: buildEmptySplitCell(state.generateUuid),
+          v: 1,
+          rt: "body",
+        });
+      }
+    } else {
+      const nextNonTrailingSlot = rowSlots.find(
+        (slot) => !slot.isTrailingBlank && slot.startColumn > covering.endColumn - 1,
+      );
+      const firstTrailingSlot = rowSlots.find((slot) => slot.isTrailingBlank);
+      const targetRawSlot = nextNonTrailingSlot ?? firstTrailingSlot;
+      const baseInsertIndex = targetRawSlot ? targetRawSlot.cellIndex : rowSlots.length;
+
+      for (let offset = 0; offset < colSpan; offset += 1) {
+        applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+          t: 1,
+          p: [state.blockIndex, r, baseInsertIndex + offset],
+          n: buildEmptySplitCell(state.generateUuid),
+          v: 1,
+          rt: "body",
+        });
+      }
+    }
+  }
+}
+
+function planSplitRule(
+  state: TableMergePlannerState,
+  rule: ParsedTableMergeSplitRule,
+  grid: TableGrid,
+  rulePath: string,
+): void {
+  assertSplitBounds(rule.cell, grid, rulePath);
+  const targetRowIdx = rule.cell.row - 1;
+  const targetColIdx = rule.cell.column - 1;
+  const physicalCells = listPhysicalTableCells(grid);
+  const covering = physicalCells.find(
+    (cell) =>
+      cell.rowIndex <= targetRowIdx &&
+      targetRowIdx < cell.endRow &&
+      cell.startColumn <= targetColIdx &&
+      targetColIdx < cell.endColumn,
+  );
+  if (!covering) {
+    invalidRule(
+      `拆分坐标 (${rule.cell.row}, ${rule.cell.column}) 未命中目标表格中的可见单元格。`,
+      `${rulePath}.cell`,
+    );
+  }
+
+  const originRow = covering.rowIndex + 1;
+  const originColumn = covering.startColumn + 1;
+  const beforeOriginSpan = {
+    rowSpan: covering.endRow - covering.rowIndex,
+    colSpan: covering.endColumn - covering.startColumn,
+  };
+  if (covering.rowIndex !== targetRowIdx || covering.startColumn !== targetColIdx) {
+    invalidRule(
+      `拆分坐标 (${rule.cell.row}, ${rule.cell.column}) 位于合并单元格 (${originRow}, ${originColumn})（跨度 ${beforeOriginSpan.rowSpan}行×${beforeOriginSpan.colSpan}列）内部，请改用其左上角坐标 (${originRow}, ${originColumn})。`,
+      `${rulePath}.cell`,
+      {
+        conflictCell: toTableConflictCell(covering),
+        originCell: { row: originRow, column: originColumn },
+      },
+    );
+  }
+
+  const originAttrs = getElementAttrs(covering.node);
+  const originCellId = typeof originAttrs.uuid === "string" ? originAttrs.uuid : undefined;
+  const originBg = readCellBackgroundColor(originAttrs);
+
+  if (beforeOriginSpan.rowSpan === 1 && beforeOriginSpan.colSpan === 1) {
+    state.noOpRuleCount += 1;
+    state.rulePreviews.push({
+      index: rule.index,
+      action: "split",
+      cell: rule.cell,
+      ...(originCellId ? { originCellId } : {}),
+      beforeOriginSpan,
+      afterOriginSpan: beforeOriginSpan,
+      splitCellCount: 1,
+      originBackground: originBg,
+      changed: false,
+      noOp: true,
+    });
+    return;
+  }
+
+  if (state.tableModel === "hidden") {
+    planHiddenSplit(state, covering);
+  } else {
+    planLegacySplit(state, covering, beforeOriginSpan.colSpan, grid.columnCount);
+  }
+
+  state.appliedRuleCount += 1;
+  state.rulePreviews.push({
+    index: rule.index,
+    action: "split",
+    cell: rule.cell,
+    ...(originCellId ? { originCellId } : {}),
+    beforeOriginSpan,
+    afterOriginSpan: { rowSpan: 1, colSpan: 1 },
+    splitCellCount: beforeOriginSpan.rowSpan * beforeOriginSpan.colSpan,
+    originBackground: originBg,
+    changed: true,
+    noOp: false,
+  });
+}
+
+function emitMergeContentTransfer(params: {
+  state: TableMergePlannerState;
+  origin: PositionedCell;
+  originWasEmpty: boolean;
+  coveredInfos: readonly CoveredCellInfo[];
+  contentPolicy: TableMergeContentPolicy;
+  keepCoveredCell: (info: CoveredCellInfo) => boolean;
+  beforeCell?: (info: CoveredCellInfo, coveredPath: number[]) => void;
+}): void {
+  const {
+    state,
+    origin,
+    originWasEmpty,
+    coveredInfos,
+    contentPolicy,
+    keepCoveredCell,
+    beforeCell,
+  } = params;
+
+  const initialOriginChildCount = getElementChildren(origin.node).length;
+  let originChildCount = initialOriginChildCount;
+  let movedAnyBlock = false;
+
+  for (const info of coveredInfos) {
+    const coveredPath = [state.blockIndex, info.cell.rowIndex, info.cell.cellIndex];
+    beforeCell?.(info, coveredPath);
+
+    const keepCell = keepCoveredCell(info);
+    const childCount = getElementChildren(info.cell.node).length;
+
+    if (!info.isEmpty) {
+      if (contentPolicy === "concat") {
+        for (let k = 0; k < childCount; k += 1) {
+          applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+            t: 4,
+            p: [...coveredPath, 0],
+            np: [state.blockIndex, origin.rowIndex, origin.cellIndex, originChildCount],
+            v: 1,
+            rt: "body",
+          });
+          originChildCount += 1;
+          movedAnyBlock = true;
+        }
+        if (keepCell) {
+          applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+            t: 1,
+            p: [...coveredPath, 0],
+            n: buildEmptyParagraph(state.generateUuid),
+            v: 1,
+            rt: "body",
+          });
+        }
+      } else if (contentPolicy === "keep-top-left" && keepCell) {
+        for (let k = 0; k < childCount; k += 1) {
+          applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+            t: 6,
+            p: [...coveredPath, 0],
+            v: 1,
+            rt: "body",
+          });
+        }
+        applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+          t: 1,
+          p: [...coveredPath, 0],
+          n: buildEmptyParagraph(state.generateUuid),
+          v: 1,
+          rt: "body",
+        });
+      }
+    } else if (keepCell && childCount === 0) {
+      applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+        t: 1,
+        p: [...coveredPath, 0],
+        n: buildEmptyParagraph(state.generateUuid),
+        v: 1,
+        rt: "body",
+      });
+    }
+  }
+
+  if (
+    contentPolicy === "concat" &&
+    originWasEmpty &&
+    movedAnyBlock &&
+    initialOriginChildCount > 0
+  ) {
+    applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+      t: 6,
+      p: [state.blockIndex, origin.rowIndex, origin.cellIndex, 0],
+      v: 1,
+      rt: "body",
+    });
+  }
+}
+
+function planHiddenMerge(params: {
+  state: TableMergePlannerState;
+  origin: PositionedCell;
+  originWasEmpty: boolean;
+  coveredInfos: readonly CoveredCellInfo[];
+  contentPolicy: TableMergeContentPolicy;
+}): void {
+  const { state, origin, originWasEmpty, coveredInfos, contentPolicy } = params;
+  emitMergeContentTransfer({
+    state,
+    origin,
+    originWasEmpty,
+    coveredInfos,
+    contentPolicy,
+    keepCoveredCell: () => true,
+    beforeCell: (info, coveredPath) => {
+      const prevCoveredAttrs = structuredClone(getElementAttrs(info.cell.node));
+      const nextCoveredAttrs = structuredClone(prevCoveredAttrs);
+      nextCoveredAttrs.rowSpan = 1;
+      nextCoveredAttrs.colSpan = 1;
+      nextCoveredAttrs.hidden = true;
+      emitTableCellAttrUpdate(state, coveredPath, prevCoveredAttrs, nextCoveredAttrs);
+    },
+  });
+}
+
+function planLegacyMerge(params: {
+  state: TableMergePlannerState;
+  origin: PositionedCell;
+  originWasEmpty: boolean;
+  coveredInfos: readonly CoveredCellInfo[];
+  contentPolicy: TableMergeContentPolicy;
+  range: TableMergeRange;
+  targetColSpan: number;
+  legacySlotsByRow: ReturnType<typeof readLegacyTableRowSlots>;
+}): void {
+  const {
+    state,
+    origin,
+    originWasEmpty,
+    coveredInfos,
+    contentPolicy,
+    range,
+    targetColSpan,
+    legacySlotsByRow,
+  } = params;
+
+  // 历史 vMerge:"continue" 模型：先处理内容移入/清空，再在各行删除多余 tc 并更新 vMerge:"continue"
+  emitMergeContentTransfer({
+    state,
+    origin,
+    originWasEmpty,
+    coveredInfos,
+    contentPolicy,
+    keepCoveredCell: (info) =>
+      info.cell.rowIndex > origin.rowIndex && info.cell.startColumn === origin.startColumn,
+  });
+
+  const r0 = range.startRow - 1;
+  const r1 = range.endRow - 1;
+  const c0 = range.startColumn - 1;
+  const c1 = range.endColumn - 1;
+
+  for (let r = r0; r <= r1; r += 1) {
+    const rowSlots = legacySlotsByRow[r] ?? [];
+    const coveredSlots = rowSlots.filter(
+      (slot) => !slot.isTrailingBlank && slot.startColumn >= c0 && slot.startColumn <= c1,
+    );
+
+    if (r === r0) {
+      const toDelete = coveredSlots
+        .filter((slot) => slot.startColumn > c0)
+        .sort((a, b) => b.cellIndex - a.cellIndex);
+      for (const slot of toDelete) {
+        applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+          t: 6,
+          p: [state.blockIndex, r, slot.cellIndex],
+          v: 1,
+          rt: "body",
+        });
+      }
+      continue;
+    }
+
+    const anchorSlot = coveredSlots.find((slot) => slot.startColumn === c0);
+    const toDelete = coveredSlots
+      .filter((slot) => slot !== anchorSlot)
+      .sort((a, b) => b.cellIndex - a.cellIndex);
+    for (const slot of toDelete) {
+      applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+        t: 6,
+        p: [state.blockIndex, r, slot.cellIndex],
+        v: 1,
+        rt: "body",
+      });
+    }
+
+    if (anchorSlot) {
+      const prevAnchorAttrs = structuredClone(getElementAttrs(anchorSlot.node));
+      const nextAnchorAttrs = structuredClone(prevAnchorAttrs);
+      nextAnchorAttrs.colSpan = targetColSpan;
+      nextAnchorAttrs.rowSpan = 1;
+      nextAnchorAttrs.vMerge = "continue";
+      delete nextAnchorAttrs.hidden;
+      emitTableCellAttrUpdate(
+        state,
+        [state.blockIndex, r, anchorSlot.cellIndex],
+        prevAnchorAttrs,
+        nextAnchorAttrs,
+      );
+    } else {
+      const deletedBeforeCount = (idx: number) =>
+        toDelete.filter((slot) => slot.cellIndex < idx).length;
+      const nextNonTrailingSlot = rowSlots.find(
+        (slot) => !slot.isTrailingBlank && slot.startColumn > c1,
+      );
+      const firstTrailingSlot = rowSlots.find((slot) => slot.isTrailingBlank);
+      const targetRawSlot = nextNonTrailingSlot ?? firstTrailingSlot;
+      const insertIndex = targetRawSlot
+        ? targetRawSlot.cellIndex - deletedBeforeCount(targetRawSlot.cellIndex)
+        : rowSlots.length - toDelete.length;
+      const continuationCell: JsonMlElement = [
+        "tc",
+        {
+          uuid: state.generateUuid(),
+          colSpan: targetColSpan,
+          rowSpan: 1,
+          vMerge: "continue",
+        },
+        buildEmptyParagraph(state.generateUuid),
+      ];
+      applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+        t: 1,
+        p: [state.blockIndex, r, insertIndex],
+        n: continuationCell,
+        v: 1,
+        rt: "body",
+      });
+    }
+  }
+}
+
+function planMergeRule(
+  state: TableMergePlannerState,
+  rule: ParsedTableMergeMergeRule,
+  grid: TableGrid,
+  rulePath: string,
+): void {
+  assertMergeBounds(rule.range, grid, rulePath);
+  const { startRow, endRow, startColumn, endColumn } = rule.range;
+  const physicalCells = listPhysicalTableCells(grid);
+
+  const contained: PositionedCell[] = [];
+  const conflicts: TableMergeConflictCell[] = [];
+
+  for (const cell of physicalCells) {
+    const top = cell.rowIndex + 1;
+    const bottom = cell.endRow;
+    const left = cell.startColumn + 1;
+    const right = cell.endColumn;
+
+    const intersects =
+      top <= endRow && bottom >= startRow && left <= endColumn && right >= startColumn;
+    if (!intersects) continue;
+
+    const fullyContained =
+      top >= startRow && bottom <= endRow && left >= startColumn && right <= endColumn;
+    if (!fullyContained) {
+      conflicts.push(toTableConflictCell(cell));
+      continue;
+    }
+    contained.push(cell);
+  }
+
+  if (conflicts.length > 0) {
+    invalidRule(
+      `合并选区 (${startRow},${startColumn})–(${endRow},${endColumn}) 部分横穿既有合并单元格，为避免静默扩散已阻断。冲突合并格：${formatTableConflictCellList(conflicts)}。请调整选区以完整包含冲突合并格。`,
+      `${rulePath}.range`,
+      { conflictCells: conflicts },
+    );
+  }
+
+  contained.sort(
+    (left, right) =>
+      left.rowIndex - right.rowIndex || left.startColumn - right.startColumn,
+  );
+
+  const origin = contained[0];
+  if (!origin || origin.rowIndex !== startRow - 1 || origin.startColumn !== startColumn - 1) {
+    invalidRule(
+      `合并选区 (${startRow},${startColumn})–(${endRow},${endColumn}) 未能对齐可见网格左上角单元格。`,
+      `${rulePath}.range`,
+    );
+  }
+
+  const targetRowSpan = endRow - startRow + 1;
+  const targetColSpan = endColumn - startColumn + 1;
+  const originAttrs = getElementAttrs(origin.node);
+  const originCellId = typeof originAttrs.uuid === "string" ? originAttrs.uuid : undefined;
+  const originBg = readCellBackgroundColor(originAttrs);
+  const beforeOriginSpan = {
+    rowSpan: origin.endRow - origin.rowIndex,
+    colSpan: origin.endColumn - origin.startColumn,
+  };
+
+  // 目标选区恰好等于单个既有合并单元格 -> 本条规则 no-op
+  if (contained.length === 1) {
+    state.noOpRuleCount += 1;
+    state.rulePreviews.push({
+      index: rule.index,
+      action: "merge",
+      range: rule.range,
+      contentPolicy: rule.contentPolicy,
+      ...(originCellId ? { originCellId } : {}),
+      beforeOriginSpan,
+      afterOriginSpan: beforeOriginSpan,
+      mergedCellCount: 1,
+      absorbedMergedCellCount: 0,
+      originBackground: originBg,
+      changed: false,
+      noOp: true,
+      droppedCells: [],
+    });
+    return;
+  }
+
+  const coveredInfos: CoveredCellInfo[] = contained.slice(1).map((cell) => {
+    const attrs = getElementAttrs(cell.node);
+    const cellId = typeof attrs.uuid === "string" ? attrs.uuid : undefined;
+    const opaqueItems = detectProtectedOpaqueInCell(cell.node, state.metadataOptions.parts);
+    const isEmpty = isCellEffectivelyEmpty(cell.node, state.metadataOptions);
+    const textPreview = formatCellTextPreview(cell.node, state.metadataOptions);
+    const background = readCellBackgroundColor(attrs);
+    return {
+      cell,
+      row: cell.rowIndex + 1,
+      column: cell.startColumn + 1,
+      rowSpan: cell.endRow - cell.rowIndex,
+      colSpan: cell.endColumn - cell.startColumn,
+      cellId,
+      opaqueItems,
+      isEmpty,
+      textPreview,
+      background,
+    };
+  });
+
+  const nonEmptyCovered = coveredInfos.filter((info) => !info.isEmpty);
+  if (nonEmptyCovered.length > 0 && rule.contentPolicy === "fail") {
+    const nonEmptyCells: TableMergeNonEmptyCell[] = nonEmptyCovered.map((info) => ({
+      row: info.row,
+      column: info.column,
+      rowSpan: info.rowSpan,
+      colSpan: info.colSpan,
+      ...(info.cellId ? { cellId: info.cellId } : {}),
+      textPreview: info.textPreview,
+      hasOpaqueContent: info.opaqueItems.length > 0,
+      ...(info.opaqueItems.length > 0
+        ? { opaqueTypes: info.opaqueItems.map((o) => o.type) }
+        : {}),
+    }));
+    const summaryText = nonEmptyCells.map(formatCellLabelWithPreview).join("、");
+    invalidRule(
+      `被合入的非左上角单元格包含非空内容，默认策略 contentPolicy="fail" 已阻断。非空单元格：${summaryText}。请显式指定 contentPolicy="concat"（无损拼接）或 contentPolicy="keep-top-left"（仅保留左上角）。`,
+      `${rulePath}.contentPolicy`,
+      {
+        nonEmptyCells,
+        range: rule.range,
+      },
+    );
+  }
+
+  // 检查被合入格是否含与左上角不同的自定义底色
+  const differingBgCells = coveredInfos.filter(
+    (info) => info.background !== null && info.background !== originBg,
+  );
+  if (differingBgCells.length > 0) {
+    const detailText = differingBgCells
+      .map((info) => `(${info.row}, ${info.column}) ${info.background}`)
+      .join("、");
+    state.warnings.push(
+      `规则 #${rule.index + 1}（(${startRow},${startColumn})–(${endRow},${endColumn})）合并后底色以左上角 (${startRow}, ${startColumn})（${originBg ?? "无底色"}）为准，以下被合入格的自定义底色将被遮盖：${detailText}。`,
+    );
+  }
+
+  const ruleDroppedCells: TableMergeDroppedCellPreview[] =
+    rule.contentPolicy === "keep-top-left"
+      ? nonEmptyCovered.map((info) => ({
+          row: info.row,
+          column: info.column,
+          rowSpan: info.rowSpan,
+          colSpan: info.colSpan,
+          ...(info.cellId ? { cellId: info.cellId } : {}),
+          textPreview: info.textPreview,
+          hasOpaqueContent: info.opaqueItems.length > 0,
+          ...(info.opaqueItems.length > 0
+            ? {
+                opaqueTypes: info.opaqueItems.map((o) => o.type),
+                opaqueReasons: info.opaqueItems.map((o) => o.reason),
+              }
+            : {}),
+        }))
+      : [];
+  state.allDroppedCells.push(...ruleDroppedCells);
+
+  const absorbedMergedCellCount = contained.filter(
+    (cell) => cell.endRow - cell.rowIndex > 1 || cell.endColumn - cell.startColumn > 1,
+  ).length;
+  const originWasEmpty = isCellEffectivelyEmpty(origin.node, state.metadataOptions);
+
+  // 历史模型需在改写起点格跨度前采集各行物理 tc 槽位映射，避免跨度更新后列偏移失真
+  const legacySlotsByRow =
+    state.tableModel === "legacy"
+      ? readLegacyTableRowSlots(state.workingTable, grid.columnCount)
+      : undefined;
+
+  const prevOriginAttrs = structuredClone(originAttrs);
+  const nextOriginAttrs = structuredClone(prevOriginAttrs);
+  nextOriginAttrs.rowSpan = targetRowSpan;
+  nextOriginAttrs.colSpan = targetColSpan;
+  delete nextOriginAttrs.hidden;
+  delete nextOriginAttrs.vMerge;
+  emitTableCellAttrUpdate(
+    state,
+    [state.blockIndex, origin.rowIndex, origin.cellIndex],
+    prevOriginAttrs,
+    nextOriginAttrs,
+  );
+
+  if (state.tableModel === "hidden") {
+    planHiddenMerge({
+      state,
+      origin,
+      originWasEmpty,
+      coveredInfos,
+      contentPolicy: rule.contentPolicy,
+    });
+  } else {
+    planLegacyMerge({
+      state,
+      origin,
+      originWasEmpty,
+      coveredInfos,
+      contentPolicy: rule.contentPolicy,
+      range: rule.range,
+      targetColSpan,
+      legacySlotsByRow: legacySlotsByRow!,
+    });
+  }
+
+  state.appliedRuleCount += 1;
+  state.rulePreviews.push({
+    index: rule.index,
+    action: "merge",
+    range: rule.range,
+    contentPolicy: rule.contentPolicy,
+    ...(originCellId ? { originCellId } : {}),
+    beforeOriginSpan,
+    afterOriginSpan: { rowSpan: targetRowSpan, colSpan: targetColSpan },
+    mergedCellCount: contained.length,
+    absorbedMergedCellCount,
+    originBackground: originBg,
+    changed: true,
+    noOp: false,
+    droppedCells: ruleDroppedCells,
+  });
+}
+
+function cleanupLegacyTrailingBlankCells(state: TableMergePlannerState): void {
+  if (state.tableModel !== "legacy" || state.appliedRuleCount === 0) {
+    return;
+  }
+  const finalGrid = readVisibleTableGrid(state.workingTable);
+  if (!finalGrid) {
+    return;
+  }
+  const hasAnyMergedCell = listPhysicalTableCells(finalGrid).some(
+    (cell) => cell.endRow - cell.rowIndex > 1 || cell.endColumn - cell.startColumn > 1,
+  );
+  if (hasAnyMergedCell) {
+    return;
+  }
+  const finalLegacySlots = readLegacyTableRowSlots(state.workingTable, finalGrid.columnCount);
+  for (let r = 0; r < finalLegacySlots.length; r += 1) {
+    const rowSlots = finalLegacySlots[r] ?? [];
+    const trailingSlots = rowSlots
+      .filter((slot) => slot.isTrailingBlank)
+      .sort((a, b) => b.cellIndex - a.cellIndex);
+    for (const slot of trailingSlots) {
+      applyAndRecordTableOp(state.workingTable, state.blockIndex, state.operations, {
+        t: 6,
+        p: [state.blockIndex, r, slot.cellIndex],
+        v: 1,
+        rt: "body",
+      });
+    }
+  }
+}
+
 export function planTableMergeUpdates(params: {
   table: JsonMlElement;
   blockIndex: number;
@@ -834,24 +1372,23 @@ export function planTableMergeUpdates(params: {
     );
   }
 
-  const tableModel: TableMergeModel = initialGrid.model ?? "hidden";
-  const metadataOptions: ReadTableMetadataOptions = {
-    parts,
-    extractPlainText,
-    redactText,
+  const state: TableMergePlannerState = {
+    workingTable: structuredClone(table),
+    blockIndex,
+    tableModel: initialGrid.model ?? "hidden",
+    metadataOptions: { parts, extractPlainText, redactText },
+    generateUuid,
+    operations: [],
+    warnings: [],
+    rulePreviews: [],
+    allDroppedCells: [],
+    appliedRuleCount: 0,
+    noOpRuleCount: 0,
   };
-
-  const workingTable = structuredClone(table);
-  const operations: DeltaOperationValue[] = [];
-  const warnings: string[] = [];
-  const rulePreviews: TableMergeRuleChangePreview[] = [];
-  const allDroppedCells: TableMergeDroppedCellPreview[] = [];
-  let appliedRuleCount = 0;
-  let noOpRuleCount = 0;
 
   for (const rule of spec.rules) {
     const rulePath = `rules[${rule.index}]`;
-    const grid = readVisibleTableGrid(workingTable);
+    const grid = readVisibleTableGrid(state.workingTable);
     if (!grid) {
       throw new CliError(
         "INVALID_ARGUMENT",
@@ -861,713 +1398,31 @@ export function planTableMergeUpdates(params: {
     }
 
     if (rule.action === "split") {
-      assertSplitBounds(rule.cell, grid, rulePath);
-      const targetRowIdx = rule.cell.row - 1;
-      const targetColIdx = rule.cell.column - 1;
-      const physicalCells = listPhysicalTableCells(grid);
-      const covering = physicalCells.find(
-        (cell) =>
-          cell.rowIndex <= targetRowIdx &&
-          targetRowIdx < cell.endRow &&
-          cell.startColumn <= targetColIdx &&
-          targetColIdx < cell.endColumn,
-      );
-      if (!covering) {
-        invalidRule(
-          `拆分坐标 (${rule.cell.row}, ${rule.cell.column}) 未命中目标表格中的可见单元格。`,
-          `${rulePath}.cell`,
-        );
-      }
-
-      const originRow = covering.rowIndex + 1;
-      const originColumn = covering.startColumn + 1;
-      const beforeOriginSpan = {
-        rowSpan: covering.endRow - covering.rowIndex,
-        colSpan: covering.endColumn - covering.startColumn,
-      };
-      if (covering.rowIndex !== targetRowIdx || covering.startColumn !== targetColIdx) {
-        invalidRule(
-          `拆分坐标 (${rule.cell.row}, ${rule.cell.column}) 位于合并单元格 (${originRow}, ${originColumn})（跨度 ${beforeOriginSpan.rowSpan}行×${beforeOriginSpan.colSpan}列）内部，请改用其左上角坐标 (${originRow}, ${originColumn})。`,
-          `${rulePath}.cell`,
-          {
-            conflictCell: toConflictCell(covering),
-            originCell: { row: originRow, column: originColumn },
-          },
-        );
-      }
-
-      const originAttrs = getElementAttrs(covering.node);
-      const originCellId = typeof originAttrs.uuid === "string" ? originAttrs.uuid : undefined;
-      const originBg = readCellBackgroundColor(originAttrs);
-
-      if (beforeOriginSpan.rowSpan === 1 && beforeOriginSpan.colSpan === 1) {
-        noOpRuleCount += 1;
-        rulePreviews.push({
-          index: rule.index,
-          action: "split",
-          cell: rule.cell,
-          ...(originCellId ? { originCellId } : {}),
-          beforeOriginSpan,
-          afterOriginSpan: beforeOriginSpan,
-          splitCellCount: 1,
-          originBackground: originBg,
-          changed: false,
-          noOp: true,
-        });
-        continue;
-      }
-
-      if (tableModel === "hidden") {
-        const prevOriginAttrs = structuredClone(originAttrs);
-        const nextOriginAttrs = structuredClone(prevOriginAttrs);
-        nextOriginAttrs.rowSpan = 1;
-        nextOriginAttrs.colSpan = 1;
-        delete nextOriginAttrs.hidden;
-        delete nextOriginAttrs.vMerge;
-
-        applyAndRecordTableOp(workingTable, blockIndex, operations, {
-          t: 9,
-          p: [blockIndex, covering.rowIndex, covering.cellIndex],
-          pr: { data: nextOriginAttrs },
-          ppr: { data: prevOriginAttrs, type: "table-cell" },
-          v: 1,
-          rt: "body",
-        });
-
-        for (let r = covering.rowIndex; r < covering.endRow; r += 1) {
-          for (let c = covering.startColumn; c < covering.endColumn; c += 1) {
-            if (r === covering.rowIndex && c === covering.startColumn) continue;
-            const coveredNode = resolveElementInTable(workingTable, [r, c]);
-            if (!coveredNode) continue;
-            const prevCoveredAttrs = structuredClone(getElementAttrs(coveredNode));
-            const nextCoveredAttrs = structuredClone(prevCoveredAttrs);
-            nextCoveredAttrs.rowSpan = 1;
-            nextCoveredAttrs.colSpan = 1;
-            delete nextCoveredAttrs.hidden;
-            delete nextCoveredAttrs.vMerge;
-
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 9,
-              p: [blockIndex, r, c],
-              pr: { data: nextCoveredAttrs },
-              ppr: { data: prevCoveredAttrs, type: "table-cell" },
-              v: 1,
-              rt: "body",
-            });
-
-            if (getElementChildren(coveredNode).length === 0) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 1,
-                p: [blockIndex, r, c, 0],
-                n: buildEmptyParagraph(generateUuid),
-                v: 1,
-                rt: "body",
-              });
-            }
-          }
-        }
-      } else {
-        // 历史 vMerge:"continue" 模型：先在改写前采集各行物理槽位，再恢复跨度、移除 vMerge 并补齐横向缺失 tc
-        const legacySlotsByRow = readLegacyRowSlots(workingTable, grid.columnCount);
-        const buildEmptySplitCell = (): JsonMlElement => [
-          "tc",
-          {
-            uuid: generateUuid(),
-            colSpan: 1,
-            rowSpan: 1,
-          },
-          buildEmptyParagraph(generateUuid),
-        ];
-
-        const prevOriginAttrs = structuredClone(originAttrs);
-        const nextOriginAttrs = structuredClone(prevOriginAttrs);
-        nextOriginAttrs.rowSpan = 1;
-        nextOriginAttrs.colSpan = 1;
-        delete nextOriginAttrs.hidden;
-        delete nextOriginAttrs.vMerge;
-
-        applyAndRecordTableOp(workingTable, blockIndex, operations, {
-          t: 9,
-          p: [blockIndex, covering.rowIndex, covering.cellIndex],
-          pr: { data: nextOriginAttrs },
-          ppr: { data: prevOriginAttrs, type: "table-cell" },
-          v: 1,
-          rt: "body",
-        });
-
-        for (let offset = 1; offset < beforeOriginSpan.colSpan; offset += 1) {
-          applyAndRecordTableOp(workingTable, blockIndex, operations, {
-            t: 1,
-            p: [blockIndex, covering.rowIndex, covering.cellIndex + offset],
-            n: buildEmptySplitCell(),
-            v: 1,
-            rt: "body",
-          });
-        }
-
-        for (let r = covering.rowIndex + 1; r < covering.endRow; r += 1) {
-          const rowSlots = legacySlotsByRow[r] ?? [];
-          const anchorSlot = rowSlots.find(
-            (slot) => slot.isVMergeContinue && slot.startColumn === covering.startColumn,
-          );
-          if (anchorSlot) {
-            const prevAnchorAttrs = structuredClone(getElementAttrs(anchorSlot.node));
-            const nextAnchorAttrs = structuredClone(prevAnchorAttrs);
-            nextAnchorAttrs.rowSpan = 1;
-            nextAnchorAttrs.colSpan = 1;
-            delete nextAnchorAttrs.vMerge;
-            delete nextAnchorAttrs.hidden;
-
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 9,
-              p: [blockIndex, r, anchorSlot.cellIndex],
-              pr: { data: nextAnchorAttrs },
-              ppr: { data: prevAnchorAttrs, type: "table-cell" },
-              v: 1,
-              rt: "body",
-            });
-
-            if (getElementChildren(anchorSlot.node).length === 0) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 1,
-                p: [blockIndex, r, anchorSlot.cellIndex, 0],
-                n: buildEmptyParagraph(generateUuid),
-                v: 1,
-                rt: "body",
-              });
-            }
-
-            for (let offset = 1; offset < beforeOriginSpan.colSpan; offset += 1) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 1,
-                p: [blockIndex, r, anchorSlot.cellIndex + offset],
-                n: buildEmptySplitCell(),
-                v: 1,
-                rt: "body",
-              });
-            }
-          } else {
-            const nextNonTrailingSlot = rowSlots.find(
-              (slot) => !slot.isTrailingBlank && slot.startColumn > covering.endColumn - 1,
-            );
-            const firstTrailingSlot = rowSlots.find((slot) => slot.isTrailingBlank);
-            const targetRawSlot = nextNonTrailingSlot ?? firstTrailingSlot;
-            const baseInsertIndex = targetRawSlot ? targetRawSlot.cellIndex : rowSlots.length;
-
-            for (let offset = 0; offset < beforeOriginSpan.colSpan; offset += 1) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 1,
-                p: [blockIndex, r, baseInsertIndex + offset],
-                n: buildEmptySplitCell(),
-                v: 1,
-                rt: "body",
-              });
-            }
-          }
-        }
-      }
-
-      appliedRuleCount += 1;
-      rulePreviews.push({
-        index: rule.index,
-        action: "split",
-        cell: rule.cell,
-        ...(originCellId ? { originCellId } : {}),
-        beforeOriginSpan,
-        afterOriginSpan: { rowSpan: 1, colSpan: 1 },
-        splitCellCount: beforeOriginSpan.rowSpan * beforeOriginSpan.colSpan,
-        originBackground: originBg,
-        changed: true,
-        noOp: false,
-      });
-      continue;
-    }
-
-    assertMergeBounds(rule.range, grid, rulePath);
-    const { startRow, endRow, startColumn, endColumn } = rule.range;
-    const physicalCells = listPhysicalTableCells(grid);
-
-    const contained: PositionedCell[] = [];
-    const conflicts: TableMergeConflictCell[] = [];
-
-    for (const cell of physicalCells) {
-      const top = cell.rowIndex + 1;
-      const bottom = cell.endRow;
-      const left = cell.startColumn + 1;
-      const right = cell.endColumn;
-
-      const intersects =
-        top <= endRow && bottom >= startRow && left <= endColumn && right >= startColumn;
-      if (!intersects) continue;
-
-      const fullyContained =
-        top >= startRow && bottom <= endRow && left >= startColumn && right <= endColumn;
-      if (!fullyContained) {
-        conflicts.push(toConflictCell(cell));
-        continue;
-      }
-      contained.push(cell);
-    }
-
-    if (conflicts.length > 0) {
-      invalidRule(
-        `合并选区 (${startRow},${startColumn})–(${endRow},${endColumn}) 部分横穿既有合并单元格，为避免静默扩散已阻断。冲突合并格：${formatConflictCellList(conflicts)}。请调整选区以完整包含冲突合并格。`,
-        `${rulePath}.range`,
-        { conflictCells: conflicts },
-      );
-    }
-
-    contained.sort(
-      (left, right) =>
-        left.rowIndex - right.rowIndex || left.startColumn - right.startColumn,
-    );
-
-    const origin = contained[0];
-    if (!origin || origin.rowIndex !== startRow - 1 || origin.startColumn !== startColumn - 1) {
-      invalidRule(
-        `合并选区 (${startRow},${startColumn})–(${endRow},${endColumn}) 未能对齐可见网格左上角单元格。`,
-        `${rulePath}.range`,
-      );
-    }
-
-    const targetRowSpan = endRow - startRow + 1;
-    const targetColSpan = endColumn - startColumn + 1;
-    const originAttrs = getElementAttrs(origin.node);
-    const originCellId = typeof originAttrs.uuid === "string" ? originAttrs.uuid : undefined;
-    const originBg = readCellBackgroundColor(originAttrs);
-    const beforeOriginSpan = {
-      rowSpan: origin.endRow - origin.rowIndex,
-      colSpan: origin.endColumn - origin.startColumn,
-    };
-
-    // 目标选区恰好等于单个既有合并单元格 -> 本条规则 no-op
-    if (contained.length === 1) {
-      noOpRuleCount += 1;
-      rulePreviews.push({
-        index: rule.index,
-        action: "merge",
-        range: rule.range,
-        contentPolicy: rule.contentPolicy,
-        ...(originCellId ? { originCellId } : {}),
-        beforeOriginSpan,
-        afterOriginSpan: beforeOriginSpan,
-        mergedCellCount: 1,
-        absorbedMergedCellCount: 0,
-        originBackground: originBg,
-        changed: false,
-        noOp: true,
-        droppedCells: [],
-      });
-      continue;
-    }
-
-    const coveredCells = contained.slice(1);
-    const coveredInfos = coveredCells.map((cell) => {
-      const attrs = getElementAttrs(cell.node);
-      const cellId = typeof attrs.uuid === "string" ? attrs.uuid : undefined;
-      const opaqueItems = detectProtectedOpaqueInCell(cell.node, parts);
-      const isEmpty = isCellEffectivelyEmpty(cell.node, metadataOptions);
-      const textPreview = formatCellTextPreview(cell.node, metadataOptions);
-      const background = readCellBackgroundColor(attrs);
-      return {
-        cell,
-        row: cell.rowIndex + 1,
-        column: cell.startColumn + 1,
-        rowSpan: cell.endRow - cell.rowIndex,
-        colSpan: cell.endColumn - cell.startColumn,
-        cellId,
-        opaqueItems,
-        isEmpty,
-        textPreview,
-        background,
-      };
-    });
-
-    const nonEmptyCovered = coveredInfos.filter((info) => !info.isEmpty);
-    if (nonEmptyCovered.length > 0 && rule.contentPolicy === "fail") {
-      const nonEmptyCells: TableMergeNonEmptyCell[] = nonEmptyCovered.map((info) => ({
-        row: info.row,
-        column: info.column,
-        rowSpan: info.rowSpan,
-        colSpan: info.colSpan,
-        ...(info.cellId ? { cellId: info.cellId } : {}),
-        textPreview: info.textPreview,
-        hasOpaqueContent: info.opaqueItems.length > 0,
-        ...(info.opaqueItems.length > 0
-          ? { opaqueTypes: info.opaqueItems.map((o) => o.type) }
-          : {}),
-      }));
-      const summaryText = nonEmptyCells.map(formatCellLabelWithPreview).join("、");
-      invalidRule(
-        `被合入的非左上角单元格包含非空内容，默认策略 contentPolicy="fail" 已阻断。非空单元格：${summaryText}。请显式指定 contentPolicy="concat"（无损拼接）或 contentPolicy="keep-top-left"（仅保留左上角）。`,
-        `${rulePath}.contentPolicy`,
-        {
-          nonEmptyCells,
-          range: rule.range,
-        },
-      );
-    }
-
-    // 检查被合入格是否含与左上角不同的自定义底色
-    const differingBgCells = coveredInfos.filter(
-      (info) => info.background !== null && info.background !== originBg,
-    );
-    if (differingBgCells.length > 0) {
-      const detailText = differingBgCells
-        .map((info) => `(${info.row}, ${info.column}) ${info.background}`)
-        .join("、");
-      warnings.push(
-        `规则 #${rule.index + 1}（(${startRow},${startColumn})–(${endRow},${endColumn})）合并后底色以左上角 (${startRow}, ${startColumn})（${originBg ?? "无底色"}）为准，以下被合入格的自定义底色将被遮盖：${detailText}。`,
-      );
-    }
-
-    const ruleDroppedCells: TableMergeDroppedCellPreview[] =
-      rule.contentPolicy === "keep-top-left"
-        ? nonEmptyCovered.map((info) => ({
-            row: info.row,
-            column: info.column,
-            rowSpan: info.rowSpan,
-            colSpan: info.colSpan,
-            ...(info.cellId ? { cellId: info.cellId } : {}),
-            textPreview: info.textPreview,
-            hasOpaqueContent: info.opaqueItems.length > 0,
-            ...(info.opaqueItems.length > 0
-              ? {
-                  opaqueTypes: info.opaqueItems.map((o) => o.type),
-                  opaqueReasons: info.opaqueItems.map((o) => o.reason),
-                }
-              : {}),
-          }))
-        : [];
-    allDroppedCells.push(...ruleDroppedCells);
-
-    const absorbedMergedCellCount = contained.filter(
-      (cell) => cell.endRow - cell.rowIndex > 1 || cell.endColumn - cell.startColumn > 1,
-    ).length;
-
-    const originWasEmpty = isCellEffectivelyEmpty(origin.node, metadataOptions);
-    const initialOriginChildCount = getElementChildren(origin.node).length;
-    let originChildCount = initialOriginChildCount;
-    let movedAnyBlock = false;
-
-    // 历史模型需在改写起点格跨度前采集各行物理 tc 槽位映射，避免跨度更新后列偏移失真
-    const legacySlotsByRow =
-      tableModel === "legacy" ? readLegacyRowSlots(workingTable, grid.columnCount) : undefined;
-
-    const prevOriginAttrs = structuredClone(originAttrs);
-    const nextOriginAttrs = structuredClone(prevOriginAttrs);
-    nextOriginAttrs.rowSpan = targetRowSpan;
-    nextOriginAttrs.colSpan = targetColSpan;
-    delete nextOriginAttrs.hidden;
-    delete nextOriginAttrs.vMerge;
-
-    applyAndRecordTableOp(workingTable, blockIndex, operations, {
-      t: 9,
-      p: [blockIndex, origin.rowIndex, origin.cellIndex],
-      pr: { data: nextOriginAttrs },
-      ppr: { data: prevOriginAttrs, type: "table-cell" },
-      v: 1,
-      rt: "body",
-    });
-
-    if (tableModel === "hidden") {
-      for (const info of coveredInfos) {
-        const coveredPath = [blockIndex, info.cell.rowIndex, info.cell.cellIndex];
-        const prevCoveredAttrs = structuredClone(getElementAttrs(info.cell.node));
-        const nextCoveredAttrs = structuredClone(prevCoveredAttrs);
-        nextCoveredAttrs.rowSpan = 1;
-        nextCoveredAttrs.colSpan = 1;
-        nextCoveredAttrs.hidden = true;
-
-        applyAndRecordTableOp(workingTable, blockIndex, operations, {
-          t: 9,
-          p: coveredPath,
-          pr: { data: nextCoveredAttrs },
-          ppr: { data: prevCoveredAttrs, type: "table-cell" },
-          v: 1,
-          rt: "body",
-        });
-
-        const childCount = getElementChildren(info.cell.node).length;
-        if (!info.isEmpty) {
-          if (rule.contentPolicy === "concat") {
-            for (let k = 0; k < childCount; k += 1) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 4,
-                p: [...coveredPath, 0],
-                np: [blockIndex, origin.rowIndex, origin.cellIndex, originChildCount],
-                v: 1,
-                rt: "body",
-              });
-              originChildCount += 1;
-              movedAnyBlock = true;
-            }
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 1,
-              p: [...coveredPath, 0],
-              n: buildEmptyParagraph(generateUuid),
-              v: 1,
-              rt: "body",
-            });
-          } else if (rule.contentPolicy === "keep-top-left") {
-            for (let k = 0; k < childCount; k += 1) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 6,
-                p: [...coveredPath, 0],
-                v: 1,
-                rt: "body",
-              });
-            }
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 1,
-              p: [...coveredPath, 0],
-              n: buildEmptyParagraph(generateUuid),
-              v: 1,
-              rt: "body",
-            });
-          }
-        } else if (childCount === 0) {
-          applyAndRecordTableOp(workingTable, blockIndex, operations, {
-            t: 1,
-            p: [...coveredPath, 0],
-            n: buildEmptyParagraph(generateUuid),
-            v: 1,
-            rt: "body",
-          });
-        }
-      }
-
-      if (
-        rule.contentPolicy === "concat" &&
-        originWasEmpty &&
-        movedAnyBlock &&
-        initialOriginChildCount > 0
-      ) {
-        applyAndRecordTableOp(workingTable, blockIndex, operations, {
-          t: 6,
-          p: [blockIndex, origin.rowIndex, origin.cellIndex, 0],
-          v: 1,
-          rt: "body",
-        });
-      }
+      planSplitRule(state, rule, grid, rulePath);
     } else {
-      // 历史 vMerge:"continue" 模型：先处理内容移入/清空，再在各行删除多余 tc 并更新 vMerge:"continue"
-      for (const info of coveredInfos) {
-        const coveredPath = [blockIndex, info.cell.rowIndex, info.cell.cellIndex];
-        const keptAsVMergeAnchor =
-          info.cell.rowIndex > origin.rowIndex &&
-          info.cell.startColumn === origin.startColumn;
-        const childCount = getElementChildren(info.cell.node).length;
-
-        if (!info.isEmpty) {
-          if (rule.contentPolicy === "concat") {
-            for (let k = 0; k < childCount; k += 1) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 4,
-                p: [...coveredPath, 0],
-                np: [blockIndex, origin.rowIndex, origin.cellIndex, originChildCount],
-                v: 1,
-                rt: "body",
-              });
-              originChildCount += 1;
-              movedAnyBlock = true;
-            }
-            if (keptAsVMergeAnchor) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 1,
-                p: [...coveredPath, 0],
-                n: buildEmptyParagraph(generateUuid),
-                v: 1,
-                rt: "body",
-              });
-            }
-          } else if (rule.contentPolicy === "keep-top-left" && keptAsVMergeAnchor) {
-            for (let k = 0; k < childCount; k += 1) {
-              applyAndRecordTableOp(workingTable, blockIndex, operations, {
-                t: 6,
-                p: [...coveredPath, 0],
-                v: 1,
-                rt: "body",
-              });
-            }
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 1,
-              p: [...coveredPath, 0],
-              n: buildEmptyParagraph(generateUuid),
-              v: 1,
-              rt: "body",
-            });
-          }
-        } else if (keptAsVMergeAnchor && childCount === 0) {
-          applyAndRecordTableOp(workingTable, blockIndex, operations, {
-            t: 1,
-            p: [...coveredPath, 0],
-            n: buildEmptyParagraph(generateUuid),
-            v: 1,
-            rt: "body",
-          });
-        }
-      }
-
-      if (
-        rule.contentPolicy === "concat" &&
-        originWasEmpty &&
-        movedAnyBlock &&
-        initialOriginChildCount > 0
-      ) {
-        applyAndRecordTableOp(workingTable, blockIndex, operations, {
-          t: 6,
-          p: [blockIndex, origin.rowIndex, origin.cellIndex, 0],
-          v: 1,
-          rt: "body",
-        });
-      }
-
-      const r0 = startRow - 1;
-      const r1 = endRow - 1;
-      const c0 = startColumn - 1;
-      const c1 = endColumn - 1;
-
-      for (let r = r0; r <= r1; r += 1) {
-        const rowSlots = legacySlotsByRow?.[r] ?? [];
-        const coveredSlots = rowSlots.filter(
-          (slot) => !slot.isTrailingBlank && slot.startColumn >= c0 && slot.startColumn <= c1,
-        );
-
-        if (r === r0) {
-          const toDelete = coveredSlots
-            .filter((slot) => slot.startColumn > c0)
-            .sort((a, b) => b.cellIndex - a.cellIndex);
-          for (const slot of toDelete) {
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 6,
-              p: [blockIndex, r, slot.cellIndex],
-              v: 1,
-              rt: "body",
-            });
-          }
-        } else {
-          const anchorSlot = coveredSlots.find((slot) => slot.startColumn === c0);
-          const toDelete = coveredSlots
-            .filter((slot) => slot !== anchorSlot)
-            .sort((a, b) => b.cellIndex - a.cellIndex);
-          for (const slot of toDelete) {
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 6,
-              p: [blockIndex, r, slot.cellIndex],
-              v: 1,
-              rt: "body",
-            });
-          }
-
-          if (anchorSlot) {
-            const prevAnchorAttrs = structuredClone(getElementAttrs(anchorSlot.node));
-            const nextAnchorAttrs = structuredClone(prevAnchorAttrs);
-            nextAnchorAttrs.colSpan = targetColSpan;
-            nextAnchorAttrs.rowSpan = 1;
-            nextAnchorAttrs.vMerge = "continue";
-            delete nextAnchorAttrs.hidden;
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 9,
-              p: [blockIndex, r, anchorSlot.cellIndex],
-              pr: { data: nextAnchorAttrs },
-              ppr: { data: prevAnchorAttrs, type: "table-cell" },
-              v: 1,
-              rt: "body",
-            });
-          } else {
-            const deletedBeforeCount = (idx: number) =>
-              toDelete.filter((slot) => slot.cellIndex < idx).length;
-            const nextNonTrailingSlot = rowSlots.find(
-              (slot) => !slot.isTrailingBlank && slot.startColumn > c1,
-            );
-            const firstTrailingSlot = rowSlots.find((slot) => slot.isTrailingBlank);
-            const targetRawSlot = nextNonTrailingSlot ?? firstTrailingSlot;
-            const insertIndex = targetRawSlot
-              ? targetRawSlot.cellIndex - deletedBeforeCount(targetRawSlot.cellIndex)
-              : rowSlots.length - toDelete.length;
-            const continuationCell: JsonMlElement = [
-              "tc",
-              {
-                uuid: generateUuid(),
-                colSpan: targetColSpan,
-                rowSpan: 1,
-                vMerge: "continue",
-              },
-              buildEmptyParagraph(generateUuid),
-            ];
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 1,
-              p: [blockIndex, r, insertIndex],
-              n: continuationCell,
-              v: 1,
-              rt: "body",
-            });
-          }
-        }
-      }
-    }
-
-    appliedRuleCount += 1;
-    rulePreviews.push({
-      index: rule.index,
-      action: "merge",
-      range: rule.range,
-      contentPolicy: rule.contentPolicy,
-      ...(originCellId ? { originCellId } : {}),
-      beforeOriginSpan,
-      afterOriginSpan: { rowSpan: targetRowSpan, colSpan: targetColSpan },
-      mergedCellCount: contained.length,
-      absorbedMergedCellCount,
-      originBackground: originBg,
-      changed: true,
-      noOp: false,
-      droppedCells: ruleDroppedCells,
-    });
-  }
-
-  // 历史模型在全部合并格均拆回 1×1 时，清理残留 vMerge 与尾部多余零宽空占位 tc，使无样式单段表可自动回归简单表格
-  if (tableModel === "legacy" && appliedRuleCount > 0) {
-    const finalGrid = readVisibleTableGrid(workingTable);
-    if (finalGrid) {
-      const hasAnyMergedCell = listPhysicalTableCells(finalGrid).some(
-        (cell) => cell.endRow - cell.rowIndex > 1 || cell.endColumn - cell.startColumn > 1,
-      );
-      if (!hasAnyMergedCell) {
-        const finalLegacySlots = readLegacyRowSlots(workingTable, finalGrid.columnCount);
-        for (let r = 0; r < finalLegacySlots.length; r += 1) {
-          const rowSlots = finalLegacySlots[r] ?? [];
-          const trailingSlots = rowSlots
-            .filter((slot) => slot.isTrailingBlank)
-            .sort((a, b) => b.cellIndex - a.cellIndex);
-          for (const slot of trailingSlots) {
-            applyAndRecordTableOp(workingTable, blockIndex, operations, {
-              t: 6,
-              p: [blockIndex, r, slot.cellIndex],
-              v: 1,
-              rt: "body",
-            });
-          }
-        }
-      }
+      planMergeRule(state, rule, grid, rulePath);
     }
   }
 
-  const isNoOp = operations.length === 0 || isDeepStrictEqual(workingTable, table);
+  // 历史模型在全部合并格均拆回 1×1 时，清理尾部多余零宽空占位 tc，使无样式单段表可自动回归简单表格
+  cleanupLegacyTrailingBlankCells(state);
+
+  const isNoOp =
+    state.operations.length === 0 || tablesSemanticallyEqual(state.workingTable, table);
 
   return {
     rowCount: initialGrid.rows.length,
     columnCount: initialGrid.columnCount,
-    model: tableModel,
+    model: state.tableModel,
     ruleCount: spec.rules.length,
-    appliedRuleCount,
-    noOpRuleCount,
-    droppedCellCount: isNoOp ? 0 : allDroppedCells.length,
-    droppedCells: isNoOp ? [] : allDroppedCells,
-    warnings,
+    appliedRuleCount: state.appliedRuleCount,
+    noOpRuleCount: state.noOpRuleCount,
+    droppedCellCount: isNoOp ? 0 : state.allDroppedCells.length,
+    droppedCells: isNoOp ? [] : state.allDroppedCells,
+    warnings: isNoOp ? [] : state.warnings,
     noOp: isNoOp,
-    rules: rulePreviews,
-    operations: isNoOp ? [] : operations,
-    expectedTable: isNoOp ? structuredClone(table) : workingTable,
+    rules: state.rulePreviews,
+    operations: isNoOp ? [] : state.operations,
+    expectedTable: isNoOp ? structuredClone(table) : state.workingTable,
   };
 }

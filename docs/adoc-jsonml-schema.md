@@ -485,7 +485,17 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 }
 ```
 
-#### 9.4 沙盒压缩与双态渲染实测记录
+#### 9.4 历史 `vMerge: "continue"` 兼容契约与验证边界
+
+- **现代原生基线与历史兼容的分界**：现代钉钉网页编辑器新建与编辑的合并表格统一采用 §9.1–9.3 已实测验证的 `hidden: true` 全矩阵占位模型；但历史文档或 OOXML 导入表格仍可能以 `vMerge: "continue"` 纵向延续格 + 同行被覆盖格省略 + 行尾多余 `1×1` 零宽空占位 `tc` 形态存储（历史读侧与着色样本见 §7、§8 及 `tests/fixtures/adoc-table-style-compaction.json`）。
+- **单表模型严格隔离（严禁混用）**：`table-merge` 在检测到既有表格属于历史 `vMerge` 模型时，始终沿用同一套历史结构执行原地变更，**绝不在同一张表格内混用 `hidden: true` 与 `vMerge: "continue"`**：
+  - **原地合并（`merge`）**：按行优先处理被合入格内容策略（`concat` 用 `t: 4` 移入起点格并剔除原空占位段、`keep-top-left` 丢弃被覆盖格内容），更新起点格 `rowSpan` / `colSpan`，删除同行横向被覆盖的 `tc`，并在跨行续行将左上角列槽位更新/补齐为 `{ colSpan: <起点列跨度>, rowSpan: 1, vMerge: "continue" }`。
+  - **原地拆分（`split`）与简单表格回归**：将起点格恢复为 `rowSpan: 1, colSpan: 1`，移除续行对应槽位的 `vMerge: "continue"` 并补齐横向缺失的 `1×1` 空单元格 `tc`；当全表所有合并单元格均拆回 `1×1` 时，自动清理残留的尾部零宽空占位 `tc`，使无自定义着色且单段落的历史表格满足 #56/#59 简单表格自动回归契约（可无损往返为标准 GFM 表格）。
+- **真机与离线验证边界说明**：
+  - §9.1–9.3 及下方 §9.5 中的真实钉钉沙盒快照压缩（`baseVersion === revision`、`appliedDeltaCount === 0`）与网页阅读态/编辑态禁用缓存硬刷新双验收，全部覆盖现代钉钉网页编辑器权威写侧模型（`hidden: true` 全矩阵）。
+  - 因现代钉钉网页编辑器已不再新生成 `vMerge: "continue"` 合并表格，历史模型的读侧/着色压缩样本来自 §7–§8 既有真实沙盒文档，而历史模型的 `table-merge` 写侧合并、拆分、批内编排与尾部零宽空占位清理则通过 `FakeAlidocsServer`、`foldDocumentDeltas` 与 `validateAdocBlocksSchema` 执行确定性离线回归验收（见 `tests/doc-update-table-merge.test.ts` 与 `tests/doc-table-merge-schema-and-compaction.test.ts`）。
+
+#### 9.5 沙盒压缩与双态渲染实测记录
 
 | 实测项 | 写前修订版本 | 服务端确认 | 压缩回读 `baseVersion / appliedDeltaCount` | 双态硬刷新与保真结论 |
 | --- | ---: | ---: | --- | --- |
@@ -503,5 +513,5 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。
-- 真实服务端写入压缩回归：`npm run smoke:live:write -- --allow-write [--suite core|inline|table-style|all]`（从本机 `.env.local` 读取 `DTDOC_SMOKE_DOC`）。
+- 真实服务端写入压缩回归：`npm run smoke:live:write -- --allow-write [--suite core|inline|table-style|table-merge|all]`（从本机 `.env.local` 读取 `DTDOC_SMOKE_DOC`）。
 - 真实 Web 渲染双态探针（严格只读、禁用缓存硬刷新、自动脱敏）：`node scripts/probe-web-render.mjs [--block-id <id>] [--edit]`。

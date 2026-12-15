@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { getElementAttrs, getElementChildren, isJsonMlElement } from "../../adapters/adoc/jsonml.js";
+import { getElementChildren, isJsonMlElement } from "../../adapters/adoc/jsonml.js";
 import { extractPlainText } from "../../adapters/adoc/normalize.js";
 import { listPhysicalTableCells, readVisibleTableGrid } from "../../adapters/adoc/table-grid.js";
 import {
@@ -7,11 +7,15 @@ import {
   planTableMergeUpdates,
   type TableMergeChangeSummary,
 } from "../../adapters/adoc/table-merge.js";
-import type { JsonMlElement } from "../../adapters/types.js";
 import { CliError } from "../../cli/errors.js";
 import { fingerprintDocumentContent } from "../content-fingerprint.js";
 import { toBlockPreview, type UpdateModeHandler } from "../update-pipeline.js";
 import type { AffectedOpaqueBlockSummary } from "./opaque-risk.js";
+import {
+  assertTargetedTableModeLocator,
+  computeExpectedTableFingerprint,
+  findUniqueBlockById,
+} from "./table-mode-helpers.js";
 import { verifyTargetedBodyReadBack } from "./targeted-body.js";
 
 /**
@@ -25,37 +29,20 @@ import { verifyTargetedBodyReadBack } from "./targeted-body.js";
 
 export const tableMergeUpdateModeHandler: UpdateModeHandler = {
   mode: "table-merge",
+  requiresExplicitRevision: true,
+  strictRevisionCheck: true,
+  requiresCompactedVerification: true,
+  revisionRequiredLabel: "表格合并（--mode table-merge）",
   plan({ nodeId, current, blockId, match, markdownContent, force, redactText, generateUuid }) {
-    if (match !== undefined) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
-        "表格合并（--mode table-merge）不支持模糊匹配 --match，请使用 --block-id 精确指定目标表格块。",
-        { field: "match" },
-      );
-    }
-    if (!blockId) {
-      throw new CliError(
-        "INVALID_ARGUMENT",
-        "表格合并（--mode table-merge）需要一个非空 --block-id。",
-        { field: "blockId" },
-      );
-    }
+    const resolvedBlockId = assertTargetedTableModeLocator({
+      blockId,
+      match,
+      modeLabel: "表格合并（--mode table-merge）",
+    });
 
     const spec = parseTableMergeSpec(markdownContent);
     const { document } = current;
-    const [block, duplicate] = document.blocks.filter(({ raw }) => {
-      const { uuid } = getElementAttrs(raw);
-      return typeof uuid === "string" && uuid.trim() === blockId;
-    });
-
-    if (!block) {
-      throw new CliError("TARGET_NOT_FOUND", `未找到文档块 ${blockId}。`, { blockId });
-    }
-    if (duplicate) {
-      throw new CliError("AMBIGUOUS_MATCH", `文档块 ID ${blockId} 命中多个目标。`, {
-        blockId,
-      });
-    }
+    const block = findUniqueBlockById(document, resolvedBlockId);
 
     const planned = planTableMergeUpdates({
       table: block.raw,
@@ -67,16 +54,14 @@ export const tableMergeUpdateModeHandler: UpdateModeHandler = {
       generateUuid,
     });
 
-    const expectedBody = document.body.slice() as JsonMlElement;
-    const firstChildIndex = expectedBody.length - getElementChildren(expectedBody).length;
-    expectedBody[firstChildIndex + block.index] = planned.expectedTable;
-    const expectedContentFingerprint = fingerprintDocumentContent({
-      ...document,
-      body: expectedBody,
-    });
+    const expectedContentFingerprint = computeExpectedTableFingerprint(
+      document,
+      block.index,
+      planned.expectedTable,
+    );
 
     const tableMergeChange: TableMergeChangeSummary = {
-      blockId,
+      blockId: resolvedBlockId,
       rowCount: planned.rowCount,
       columnCount: planned.columnCount,
       ruleCount: planned.ruleCount,
@@ -118,7 +103,7 @@ export const tableMergeUpdateModeHandler: UpdateModeHandler = {
               nodeId,
               mode: "table-merge",
               baseRevision: current.revision,
-              blockId,
+              blockId: resolvedBlockId,
               affectedOpaqueBlocks,
               droppedCells: opaqueDroppedCells,
             },
@@ -218,7 +203,7 @@ export const tableMergeUpdateModeHandler: UpdateModeHandler = {
         const targetMatches = isDeepStrictEqual(readBackTable, planned.expectedTable);
         return {
           ok: reasons.length === 0,
-          checkedBlockIds: [blockId, ...(extraCheckedBlockIds ?? [])],
+          checkedBlockIds: [resolvedBlockId, ...(extraCheckedBlockIds ?? [])],
           matchedBlockCount: Number(targetMatches) + (extraMatchedBlockCount ?? 0),
           reasons,
         };

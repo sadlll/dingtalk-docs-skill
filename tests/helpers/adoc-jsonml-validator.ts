@@ -191,6 +191,7 @@ function validateTableMergeStructure(
       const cells = getChildren(rawRows[r]!).filter(
         (child): child is JsonMlElement => isElement(child) && child[0] === "tc",
       );
+      const deferredColSpanChecks: Array<{ cellIdx: number; col: number; colSpan: number }> = [];
       let col = 0;
 
       for (let cellIdx = 0; cellIdx < cells.length; cellIdx += 1) {
@@ -220,10 +221,14 @@ function validateTableMergeStructure(
             `${pathLabel}.table.tr[${r}].tc[${cellIdx}]: rowSpan=${rowSpan} exceeds remaining rows`,
           );
         }
-        if (expectedColumnCount !== undefined && col + colSpan > expectedColumnCount) {
-          violations.push(
-            `${pathLabel}.table.tr[${r}].tc[${cellIdx}]: colSpan=${colSpan} exceeds declared column count ${expectedColumnCount}`,
-          );
+        if (expectedColumnCount !== undefined) {
+          if (col + colSpan > expectedColumnCount) {
+            violations.push(
+              `${pathLabel}.table.tr[${r}].tc[${cellIdx}]: colSpan=${colSpan} exceeds declared column count ${expectedColumnCount}`,
+            );
+          }
+        } else {
+          deferredColSpanChecks.push({ cellIdx, col, colSpan });
         }
 
         for (let dr = 0; dr < rowSpan; dr += 1) {
@@ -244,7 +249,23 @@ function validateTableMergeStructure(
         col += 1;
       }
 
+      const establishedColumnCount = expectedColumnCount === undefined;
       expectedColumnCount ??= col;
+      if (establishedColumnCount) {
+        for (const entry of deferredColSpanChecks) {
+          if (entry.col + entry.colSpan > expectedColumnCount) {
+            violations.push(
+              `${pathLabel}.table.tr[${r}].tc[${entry.cellIdx}]: colSpan=${entry.colSpan} exceeds column count ${expectedColumnCount}`,
+            );
+          }
+        }
+        for (const key of [...occupied]) {
+          const occupiedCol = Number(key.slice(key.indexOf(",") + 1));
+          if (occupiedCol >= expectedColumnCount) {
+            occupied.delete(key);
+          }
+        }
+      }
       if (col !== expectedColumnCount) {
         violations.push(
           `${pathLabel}.table.tr[${r}]: expected ${expectedColumnCount} matrix cells in hidden-cell table, got ${col}`,

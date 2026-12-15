@@ -2620,4 +2620,440 @@ describe("doc update --mode table-merge 原地拆分（split）与跨动作批�
       },
     });
   });
+
+  it("净零变更的相互抵消规则（省略 span 的简单表、含异色告警或 hidden:false 的现代表、以及重建 UUID 的历史 legacy 表）返回 noOp:true、清空 warnings 且零 WS 建连", async () => {
+    // 1. 省略 rowSpan/colSpan 且含异色底色与 hidden:false 的现代模型表：merge (1,1)-(1,2) 后立刻 split (1,1)
+    const simpleOmitSpanTable: JsonMlElement = [
+      "table",
+      { uuid: "tbl-noop-modern", colsWidth: [120, 120] },
+      [
+        "tr",
+        { uuid: "tr-m1" },
+        [
+          "tc",
+          { uuid: "tc-m1", fill: "#E8F2FE", hidden: false },
+          [
+            "p",
+            { uuid: "p-m1" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "表头一"]],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-m2", fill: "#FFF3CE", hidden: false },
+          [
+            "p",
+            { uuid: "p-m2" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+      ],
+      [
+        "tr",
+        { uuid: "tr-m2" },
+        [
+          "tc",
+          { uuid: "tc-m3" },
+          [
+            "p",
+            { uuid: "p-m3" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "值一"]],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-m4" },
+          [
+            "p",
+            { uuid: "p-m4" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "值二"]],
+          ],
+        ],
+      ],
+    ];
+
+    // 2. 历史 legacy 模型表（含 vMerge:"continue" 的其他合并格，对第 1 行 (1,1)-(1,2) 做 merge 后再 split，会重建 tc/p UUID）
+    const legacyTable: JsonMlElement = [
+      "table",
+      { uuid: "tbl-noop-legacy", colsWidth: [120, 120] },
+      [
+        "tr",
+        { uuid: "tr-l1" },
+        [
+          "tc",
+          { uuid: "tc-l1" },
+          [
+            "p",
+            { uuid: "p-l1" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "左格"]],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-l2" },
+          [
+            "p",
+            { uuid: "p-l2" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+      ],
+      [
+        "tr",
+        { uuid: "tr-l2" },
+        [
+          "tc",
+          { uuid: "tc-l3", rowSpan: 2, colSpan: 1 },
+          [
+            "p",
+            { uuid: "p-l3" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "跨行格"]],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-l4", rowSpan: 1, colSpan: 1 },
+          [
+            "p",
+            { uuid: "p-l4" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "右二"]],
+          ],
+        ],
+      ],
+      [
+        "tr",
+        { uuid: "tr-l3" },
+        [
+          "tc",
+          { uuid: "tc-l5", rowSpan: 1, colSpan: 1, vMerge: "continue" },
+          [
+            "p",
+            { uuid: "p-l5" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-l6", rowSpan: 1, colSpan: 1 },
+          [
+            "p",
+            { uuid: "p-l6" },
+            ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "右三"]],
+          ],
+        ],
+      ],
+    ];
+
+    const { server, run } = await setupDoc([keepParagraph, simpleOmitSpanTable, legacyTable]);
+
+    const cancelSpec = JSON.stringify({
+      rules: [
+        { action: "merge", range: { startRow: 1, endRow: 1, startColumn: 1, endColumn: 2 } },
+        { action: "split", cell: { row: 1, column: 1 } },
+      ],
+    });
+
+    const modernRes = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-noop-modern",
+      "--content",
+      cancelSpec,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(modernRes.exitCode, modernRes.stdout).toBe(0);
+    expect(modernRes.response, modernRes.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        applied: false,
+        noOp: true,
+        baseRevision: 10,
+        newRevision: 10,
+        operationCount: 0,
+        verified: true,
+        verificationStatus: "verified",
+        tableMergeChange: {
+          noOp: true,
+          droppedCellCount: 0,
+          droppedCells: [],
+          warnings: [],
+        },
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    const legacyRes = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-noop-legacy",
+      "--content",
+      cancelSpec,
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(legacyRes.exitCode, legacyRes.stdout).toBe(0);
+    expect(legacyRes.response, legacyRes.stdout).toMatchObject({
+      ok: true,
+      transport: "http",
+      data: {
+        applied: false,
+        noOp: true,
+        baseRevision: 10,
+        newRevision: 10,
+        operationCount: 0,
+        verified: true,
+        verificationStatus: "verified",
+        tableMergeChange: {
+          noOp: true,
+          droppedCellCount: 0,
+          droppedCells: [],
+          warnings: [],
+        },
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
+
+  it("keep-top-left 丢弃含嵌套 p 子节点的纯文本 blockquote 或 code 单元格不误报 affectsOpaqueBlocks；但嵌套图片、公式或批注锚点时仍触发 OPAQUE_BLOCK_PROTECTED", async () => {
+    const tableWithSafeAndOpaqueNestedBlocks: JsonMlElement = [
+      "table",
+      { uuid: "tbl-nested-block-opaque", colsWidth: [120, 120, 120] },
+      [
+        "tr",
+        { uuid: "tr-nb-1" },
+        buildLeafCell("tc-nb-1-1", "p-nb-1-1", "保留主格一"),
+        [
+          "tc",
+          { uuid: "tc-nb-1-2", colSpan: 1, rowSpan: 1 },
+          [
+            "blockquote",
+            { uuid: "bq-plain" },
+            [
+              "p",
+              { uuid: "p-bq-plain" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "纯文本引用"]],
+            ],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-nb-1-3", colSpan: 1, rowSpan: 1 },
+          [
+            "code",
+            { uuid: "code-plain", syntax: "ts" },
+            [
+              "p",
+              { uuid: "p-code-plain" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "const x = 1;"]],
+            ],
+          ],
+        ],
+      ],
+      [
+        "tr",
+        { uuid: "tr-nb-2" },
+        buildLeafCell("tc-nb-2-1", "p-nb-2-1", "保留主格二"),
+        [
+          "tc",
+          { uuid: "tc-nb-2-2", colSpan: 1, rowSpan: 1 },
+          [
+            "blockquote",
+            { uuid: "bq-with-img" },
+            [
+              "p",
+              { uuid: "p-bq-img" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+              [
+                "img",
+                {
+                  uuid: "img-nested-1",
+                  name: "demo.png",
+                  size: 128,
+                  width: 100,
+                  height: 60,
+                  src: "https://example.invalid/demo.png",
+                  extraData: {
+                    resourceId: "res-1",
+                    metaData: {
+                      size: 128,
+                      originWidth: 100,
+                      originHeight: 60,
+                      format: "png",
+                      ratio: 1,
+                    },
+                  },
+                },
+                ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+              ],
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+            ],
+          ],
+        ],
+        [
+          "tc",
+          { uuid: "tc-nb-2-3", colSpan: 1, rowSpan: 1 },
+          [
+            "blockquote",
+            { uuid: "bq-with-comment" },
+            [
+              "p",
+              { uuid: "p-bq-comment", commentIds: ["comment-1"] },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "带批注引用"]],
+            ],
+          ],
+        ],
+      ],
+      [
+        "tr",
+        { uuid: "tr-nb-3" },
+        buildLeafCell("tc-nb-3-1", "p-nb-3-1", "保留主格三"),
+        [
+          "tc",
+          { uuid: "tc-nb-3-2", colSpan: 1, rowSpan: 1 },
+          [
+            "blockquote",
+            { uuid: "bq-with-formula" },
+            [
+              "p",
+              { uuid: "p-bq-formula" },
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+              [
+                "tag",
+                { uuid: "tag-formula-1", tagType: "formula" },
+                ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, "x^2"]],
+              ],
+              ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+            ],
+          ],
+        ],
+        buildLeafCell("tc-nb-3-3", "p-nb-3-3", ""),
+      ],
+    ];
+
+    const { server, run } = await setupDoc([keepParagraph, tableWithSafeAndOpaqueNestedBlocks]);
+
+    // 1. 第 1 行丢弃纯文本 blockquote + code：affectsOpaqueBlocks 应为 false，无需 --force 直接落盘
+    const safeCommit = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-nested-block-opaque",
+      "--content",
+      JSON.stringify({
+        rules: [
+          {
+            action: "merge",
+            range: { startRow: 1, endRow: 1, startColumn: 1, endColumn: 3 },
+            contentPolicy: "keep-top-left",
+          },
+        ],
+      }),
+      "--revision",
+      "10",
+      "--yes",
+    ]);
+    expect(safeCommit.exitCode, safeCommit.stdout).toBe(0);
+    expect(safeCommit.response, safeCommit.stdout).toMatchObject({
+      ok: true,
+      data: {
+        applied: true,
+        verified: true,
+        riskSummary: {
+          level: "low",
+          affectsOpaqueBlocks: false,
+          affectedOpaqueBlocks: [],
+        },
+        tableMergeChange: {
+          droppedCellCount: 2,
+          droppedCells: [
+            expect.objectContaining({ row: 1, column: 2, hasOpaqueContent: false }),
+            expect.objectContaining({ row: 1, column: 3, hasOpaqueContent: false }),
+          ],
+        },
+      },
+    });
+    expect(submittedDeltas(server)).toHaveLength(1);
+
+    // 2. 第 2 行 blockquote 内含图片与批注锚点：未传 --force 时阻断 OPAQUE_BLOCK_PROTECTED
+    server.clearWsConnections();
+    const blockedImgAndComment = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-nested-block-opaque",
+      "--content",
+      JSON.stringify({
+        rules: [
+          {
+            action: "merge",
+            range: { startRow: 2, endRow: 2, startColumn: 1, endColumn: 3 },
+            contentPolicy: "keep-top-left",
+          },
+        ],
+      }),
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(blockedImgAndComment.exitCode).not.toBe(0);
+    expect(blockedImgAndComment.response, blockedImgAndComment.stdout).toMatchObject({
+      ok: false,
+      errorCode: "OPAQUE_BLOCK_PROTECTED",
+      details: {
+        droppedCells: [
+          expect.objectContaining({ row: 2, column: 2, hasOpaqueContent: true, opaqueTypes: ["img"] }),
+          expect.objectContaining({ row: 2, column: 3, hasOpaqueContent: true, opaqueTypes: ["comment"] }),
+        ],
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+
+    // 3. 第 3 行 blockquote 内含公式：同样触发 OPAQUE_BLOCK_PROTECTED
+    const blockedFormula = await run([
+      "update",
+      nodeId,
+      "--mode",
+      "table-merge",
+      "--block-id",
+      "tbl-nested-block-opaque",
+      "--content",
+      JSON.stringify({
+        rules: [
+          {
+            action: "merge",
+            range: { startRow: 3, endRow: 3, startColumn: 1, endColumn: 2 },
+            contentPolicy: "keep-top-left",
+          },
+        ],
+      }),
+      "--revision",
+      "11",
+      "--yes",
+    ]);
+    expect(blockedFormula.exitCode).not.toBe(0);
+    expect(blockedFormula.response, blockedFormula.stdout).toMatchObject({
+      ok: false,
+      errorCode: "OPAQUE_BLOCK_PROTECTED",
+      details: {
+        droppedCells: [
+          expect.objectContaining({ row: 3, column: 2, hasOpaqueContent: true, opaqueTypes: ["formula"] }),
+        ],
+      },
+    });
+    expect(server.wsConnections).toHaveLength(0);
+  });
 });

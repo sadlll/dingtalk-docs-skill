@@ -265,45 +265,32 @@ async function waitForEditableMode(page, timeoutMs = 10000) {
   return false;
 }
 
-async function resetScrollTop(frame) {
-  await frame
-    .evaluate(() => {
-      const candidates = [
-        document.scrollingElement,
-        ...Array.from(document.querySelectorAll("div, main, section")),
-      ].filter((el) => {
-        if (!el) return false;
-        const style = window.getComputedStyle(el);
-        const scrollableY =
-          el === document.scrollingElement ||
-          style.overflowY === "auto" ||
-          style.overflowY === "scroll" ||
-          style.overflowY === "overlay";
-        return scrollableY && el.scrollHeight > el.clientHeight + 40;
-      });
-      for (const el of candidates) {
-        el.scrollTop = 0;
-      }
-    })
-    .catch(() => {});
-}
-
-async function advanceScroll(frame) {
+async function scrollDocFrame(frame, action) {
   return frame
-    .evaluate(() => {
-      const candidates = [
-        document.scrollingElement,
-        ...Array.from(document.querySelectorAll("div, main, section")),
-      ].filter((el) => {
-        if (!el) return false;
-        const style = window.getComputedStyle(el);
-        const scrollableY =
-          el === document.scrollingElement ||
-          style.overflowY === "auto" ||
-          style.overflowY === "scroll" ||
-          style.overflowY === "overlay";
-        return scrollableY && el.scrollHeight > el.clientHeight + 40;
-      });
+    .evaluate((scrollAction) => {
+      const getScrollContainers = () =>
+        [
+          document.scrollingElement,
+          ...Array.from(document.querySelectorAll("div, main, section")),
+        ].filter((el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          const scrollableY =
+            el === document.scrollingElement ||
+            style.overflowY === "auto" ||
+            style.overflowY === "scroll" ||
+            style.overflowY === "overlay";
+          return scrollableY && el.scrollHeight > el.clientHeight + 40;
+        });
+
+      const candidates = getScrollContainers();
+      if (scrollAction === "reset") {
+        for (const el of candidates) {
+          el.scrollTop = 0;
+        }
+        return true;
+      }
+
       candidates.sort(
         (a, b) =>
           b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight),
@@ -316,8 +303,16 @@ async function advanceScroll(frame) {
       const delta = Math.max(400, Math.round(scroller.clientHeight * 0.75));
       scroller.scrollTop = Math.min(scroller.scrollHeight, beforeTop + delta);
       return scroller.scrollTop > beforeTop + 2;
-    })
+    }, action)
     .catch(() => false);
+}
+
+async function resetScrollTop(frame) {
+  await scrollDocFrame(frame, "reset");
+}
+
+async function advanceScroll(frame) {
+  return scrollDocFrame(frame, "advance");
 }
 
 function tableFingerprint(table) {
