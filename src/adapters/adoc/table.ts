@@ -40,6 +40,7 @@ const ALLOWED_TC_ATTR_KEYS = new Set([
   "vAlign",
   "colSpan",
   "rowSpan",
+  "hidden",
 ]);
 
 const ALLOWED_CELL_P_ATTR_KEYS = new Set([
@@ -151,6 +152,9 @@ function isAllowedTcAttrs(attrs: Record<string, unknown>): boolean {
       return false;
     }
     if ((key === "colSpan" || key === "rowSpan") && val !== 1) {
+      return false;
+    }
+    if (key === "hidden" && val !== false) {
       return false;
     }
   }

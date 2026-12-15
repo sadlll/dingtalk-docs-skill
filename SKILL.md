@@ -1,6 +1,6 @@
 ---
 name: dingtalk-docs-skill
-description: 钉钉网页版文字文档（adoc）读写、文档标题重命名、安全更新与声明式内嵌白板、脑图、画布流程图和路线图。通过 dtdoc 纯 HTTP 读取或改名（doc rename），并执行 append/insert/replace/delete/overwrite/inline/table-style 原子更新及离线白板 SVG 预检。适用于已知文档节点。
+description: 钉钉网页版文字文档（adoc）读写、文档标题重命名、安全更新与声明式内嵌白板、脑图、画布流程图和路线图。通过 dtdoc 纯 HTTP 读取或改名（doc rename），并执行 append/insert/replace/delete/overwrite/inline/table-style/table-merge 原子更新及离线白板 SVG 预检。适用于已知文档节点。
 metadata:
   cli_version: ">=0.1.0"
   requires:

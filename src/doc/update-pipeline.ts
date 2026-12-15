@@ -45,6 +45,7 @@ export const VALID_UPDATE_MODES = [
   "overwrite",
   "inline",
   "table-style",
+  "table-merge",
 ] as const;
 
 export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
@@ -275,7 +276,7 @@ export async function executeDocumentUpdate(
     throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 段内更新（--mode inline）的表格单元格替换。");
   }
   if (
-    (mode === "inline" || mode === "table-style") &&
+    (mode === "inline" || mode === "table-style" || mode === "table-merge") &&
     !dryRun &&
     yes &&
     expectedRevision === undefined
@@ -283,7 +284,9 @@ export async function executeDocumentUpdate(
     const modeLabel =
       mode === "inline"
         ? "段内更新（--mode inline）"
-        : "表格着色（--mode table-style）";
+        : mode === "table-style"
+          ? "表格着色（--mode table-style）"
+          : "表格合并（--mode table-merge）";
     throw new CliError(
       "INVALID_ARGUMENT",
       `${modeLabel}提交需要 --revision，请先预检并使用返回的 baseRevision。`,
@@ -308,7 +311,8 @@ export async function executeDocumentUpdate(
   });
 
   // 2. 乐观锁前置修订版本校验
-  const strictRevisionCheck = mode === "inline" || mode === "table-style";
+  const strictRevisionCheck =
+    mode === "inline" || mode === "table-style" || mode === "table-merge";
   if (
     expectedRevision !== undefined &&
     expectedRevision !== current.revision &&
@@ -402,7 +406,7 @@ export async function executeDocumentUpdate(
   }
 
   const requiresCompactedVerification =
-    plan.mode === "inline" || plan.mode === "table-style";
+    plan.mode === "inline" || plan.mode === "table-style" || plan.mode === "table-merge";
 
   // 5.5 目标内容/样式已与预期完全一致时短路返回 no-op（零 WebSocket 连接、不递增修订版本）
   if (plan.noOp) {

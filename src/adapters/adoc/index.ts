@@ -14,6 +14,7 @@ import {
   ADOC_RAW_CONTENT_TYPE,
   normalizeAdocBody,
 } from "./normalize.js";
+import { parseTableMergeSpec } from "./table-merge.js";
 import { parseTableStyleSpec } from "./table-style.js";
 
 /**
@@ -71,6 +72,24 @@ export {
   type WhiteboardStageSpec,
 } from "./whiteboard.js";
 export {
+  detectProtectedOpaqueInCell,
+  isCellEffectivelyEmpty,
+  parseTableMergeSpec,
+  planTableMergeUpdates,
+  type ParsedTableMergeMergeRule,
+  type ParsedTableMergeRule,
+  type ParsedTableMergeSpec,
+  type PlanTableMergeResult,
+  type TableMergeAction,
+  type TableMergeChangeSummary,
+  type TableMergeConflictCell,
+  type TableMergeContentPolicy,
+  type TableMergeDroppedCellPreview,
+  type TableMergeNonEmptyCell,
+  type TableMergeRange,
+  type TableMergeRuleChangePreview,
+} from "./table-merge.js";
+export {
   TABLE_STYLE_SEMANTIC_COLORS,
   parseTableStyleSpec,
   planTableStyleUpdates,
@@ -114,6 +133,7 @@ export const adocContentAdapter: ContentAdapter = {
     "overwrite",
     "inline",
     "table-style",
+    "table-merge",
   ],
   canHandle(rawContentType: string): boolean {
     return rawContentType === ADOC_RAW_CONTENT_TYPE;
@@ -135,6 +155,10 @@ export const adocContentAdapter: ContentAdapter = {
     }
     if (options.mode === "table-style") {
       parseTableStyleSpec(content);
+      return;
+    }
+    if (options.mode === "table-merge") {
+      parseTableMergeSpec(content);
       return;
     }
     preflightLocalImagesInMarkdown(content, options);
