@@ -2,7 +2,7 @@ import type { JsonMlElement } from "../types.js";
 import { isTextSpan, readTextLeaves } from "./inline-text.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
 
-interface PositionedCell {
+export interface PositionedCell {
   node: JsonMlElement;
   rowIndex: number;
   cellIndex: number;
@@ -11,7 +11,7 @@ interface PositionedCell {
   endRow: number;
 }
 
-interface TableGrid {
+export interface TableGrid {
   columnCount: number;
   rows: { node: JsonMlElement; cells: PositionedCell[] }[];
 }

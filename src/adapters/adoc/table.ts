@@ -10,6 +10,11 @@ import {
   type AdocBuildContext,
   type OpaqueDetection,
 } from "./jsonml.js";
+import {
+  hasCustomTextColorAttr,
+  isCellBackgroundAttrKey,
+  isUncoloredAttrValue,
+} from "./table-metadata.js";
 
 /**
  * 简单表格（GFM Markdown 表格 ↔ 钉钉原生 table/tr/tc）双向转换与严格白名单模块。
@@ -135,6 +140,12 @@ function isAllowedTcAttrs(attrs: Record<string, unknown>): boolean {
     if (val === undefined) {
       continue;
     }
+    if (isCellBackgroundAttrKey(key)) {
+      if (isUncoloredAttrValue(val)) {
+        continue;
+      }
+      return false;
+    }
     if (!ALLOWED_TC_ATTR_KEYS.has(key)) {
       return false;
     }
@@ -166,6 +177,9 @@ function isAllowedCellParagraph(
     if (!ALLOWED_CELL_P_ATTR_KEYS.has(key)) {
       return false;
     }
+  }
+  if (hasCustomTextColorAttr(element)) {
+    return false;
   }
   return helpers.detectOpaqueInElement(element, helpers.parts) === undefined;
 }

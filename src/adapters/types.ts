@@ -92,6 +92,36 @@ export interface Roadmap {
   milestones: Array<{ title: string; date: string }>;
 }
 
+export interface TableCellMetadata {
+  /** 从 1 开始的可见左上角行号 */
+  row: number;
+  /** 从 1 开始的可见左上角列号 */
+  column: number;
+  /** 行合并跨度（>= 1） */
+  rowSpan: number;
+  /** 列合并跨度（>= 1） */
+  colSpan: number;
+  /** 单元格纯文本单行预览（已脱敏与截断） */
+  textPreview: string;
+  /** 当前单元格底色（如 "#E8F2FE"），无底色时为 null */
+  background: string | null;
+  /** 当前单元格统一文字颜色（所有非空文本共用同一自定义色时为该色值；无色、空格或混合色时为 null） */
+  textColor: string | null;
+  /** 当前单元格内去重后的自定义文字颜色列表（按文档出现顺序；无自定义文字色时为空数组） */
+  textColors: string[];
+  /** 单元格内非空文本是否存在混合文字颜色（含多色混排或自定义文字色与默认色混排） */
+  hasMixedTextColors: boolean;
+}
+
+export interface TableMetadata {
+  /** 表格可见总行数 */
+  rowCount: number;
+  /** 表格可见总列数 */
+  columnCount: number;
+  /** 按可见行优先顺序排列的物理单元格元数据列表（不含纵向合并续占位与尾部零宽空格） */
+  cells: TableCellMetadata[];
+}
+
 export interface PluginPartPreview {
   whiteboard?: WhiteboardPreviewSummary;
 }
@@ -137,6 +167,8 @@ export interface NormalizedBlock {
   flowchart?: FlowchartGraph;
   /** 内嵌路线图从插件部件恢复的日历日规格。 */
   roadmap?: Roadmap;
+  /** 表格结构化元数据（普通简单表格与复杂表格均输出，排除分栏布局）。 */
+  table?: TableMetadata;
   /** 该块渲染后的 Markdown 文本（保留块为占位注释） */
   markdown: string;
   /** 该块提取出的纯文本内容 */

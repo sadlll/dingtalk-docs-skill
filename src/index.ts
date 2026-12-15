@@ -73,6 +73,8 @@ export type {
   PluginPartInit,
   RawDeltaEntry,
   RenderMarkdownOptions,
+  TableCellMetadata,
+  TableMetadata,
 } from "./adapters/types.js";
 export { PlaywrightLoginProvider } from "./auth/playwright-login-provider.js";
 export {

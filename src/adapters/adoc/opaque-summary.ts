@@ -4,6 +4,10 @@ import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.j
 import { decodeHtmlEntities } from "./html-text.js";
 import { summarizeMindmap } from "./mindmap.js";
 import { readVisibleTableGrid } from "./table-grid.js";
+import {
+  hasCellBackgroundColor,
+  readCellTextColorSummary,
+} from "./table-metadata.js";
 import { extractWhiteboardSummaryLabels } from "./whiteboard.js";
 
 interface OpaqueMetadata {
@@ -258,9 +262,10 @@ function summarizeOpaqueTable(
   if (cellAttrs.some((attrs) => spanSize(attrs.colSpan) > 1 || spanSize(attrs.rowSpan) > 1)) {
     reasons.push("含合并单元格");
   }
-  if (cellAttrs.some((attrs) => Object.keys(attrs).some(
-    (key) => /^(?:bgcolor|background(?:color)?|shading|fill)$/i.test(key),
-  ))) {
+  if (
+    cellAttrs.some(hasCellBackgroundColor) ||
+    cells.some((cell) => readCellTextColorSummary(cell).hasCustomTextColor)
+  ) {
     reasons.push("自定义着色");
   }
   if (cells.some((cell) => getElementChildren(cell).filter(isJsonMlElement).length > 1)) {
