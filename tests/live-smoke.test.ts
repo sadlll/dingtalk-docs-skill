@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { saveWebSession } from "../src/auth/session-store.js";
 import { ERROR_EXIT_CODES } from "../src/cli/errors.js";
+import { runCli } from "../src/cli/run-cli.js";
 import { createDefaultUpdateModeRegistry } from "../src/doc/modes/index.js";
 import { SecretRedactor } from "../src/security/redaction.js";
 import { runLiveSmoke } from "../src/smoke/live-smoke.js";
@@ -945,6 +946,7 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     expect(helpRes.exitCode).toBe(0);
     expect(helpRes.stdout).toContain("--suite");
     expect(helpRes.stdout).toContain("table-style");
+    expect(helpRes.stdout).toContain("table-merge");
     expect(helpRes.stdout).toContain("inline");
 
     const invalidRes = await runLiveWriteSmoke(
@@ -1018,7 +1020,76 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     );
   });
 
-  it("runs --suite inline,table-style and --suite all with complete cleanup and zero secret leaks", async () => {
+  it("runs --suite table-merge compaction regression (batch merge, concat, keep-top-left, split->merge reorg, full split to simple table & finally cleanup) without overwriting existing opaque blocks", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeTableMerge07";
+    const originalTitle = "含保留块的表格合并沙盒";
+    const initialPkg = createAdocPackageWithOpaqueBlock();
+    const initialBodyBlocks = structuredClone(
+      (
+        initialPkg as {
+          parts: Record<string, { data: { body: unknown[] } }>;
+        }
+      ).parts["00000000-0000-0000-0000-000000000001"]!.data.body.slice(2),
+    );
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 12,
+      packageContent: initialPkg,
+    });
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke(
+      [nodeId, "--allow-write", "--suite", "table-merge"],
+      {
+        env: {
+          DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+          DTDOC_SESSION_PATH: sessionPath,
+          DINGTALK_COOKIE:
+            "doc_atoken=TABLE_MERGE_SMOKE_SECRET_123; XSRF-TOKEN=TABLE_MERGE_SMOKE_XSRF_456",
+        },
+        pollIntervalMs: 0,
+      },
+    );
+
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.report.ok).toBe(true);
+    expect(result.report.secretLeakDetected).toBe(false);
+    expect(result.report.suites).toEqual(["table-merge"]);
+    const mergeSuite = result.report.suiteResults?.["table-merge"];
+    expect(mergeSuite).toMatchObject({
+      ok: true,
+      compacted: true,
+      cleanedUp: true,
+      appliedDeltaCount: 0,
+    });
+    expect(mergeSuite?.baseVersion).toBe(mergeSuite?.revision);
+    expect(result.report.rename).toBeUndefined();
+
+    // 不触发 doc rename，原有 3 个块（含保留块）完整保真，临时探针表格已清理干净
+    const renameRequests = server.requests.filter(
+      (r) => r.method === "PUT" && r.url === "/core/api/document/rename",
+    );
+    expect(renameRequests).toHaveLength(0);
+    const docAfter = server.getDocument(nodeId);
+    expect(docAfter?.title).toBe(originalTitle);
+    const bodyAfter = (
+      docAfter!.packageContent as {
+        parts: Record<string, { data: { body: unknown[] } }>;
+      }
+    ).parts["00000000-0000-0000-0000-000000000001"]!.data.body;
+    expect(bodyAfter.slice(2)).toEqual(initialBodyBlocks);
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(
+      "TABLE_MERGE_SMOKE_SECRET_123",
+    );
+  });
+
+  it("runs --suite inline,table-style,table-merge and --suite all with complete cleanup and zero secret leaks", async () => {
     const server = await startFakeAlidocsServer({ kind: "valid" });
     servers.push(server);
 
@@ -1050,7 +1121,12 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.report.ok).toBe(true);
     expect(result.report.secretLeakDetected).toBe(false);
-    expect(result.report.suites).toEqual(["core", "inline", "table-style"]);
+    expect(result.report.suites).toEqual([
+      "core",
+      "inline",
+      "table-style",
+      "table-merge",
+    ]);
     expect(result.report.suiteResults?.core).toMatchObject({
       ok: true,
       compacted: true,
@@ -1062,6 +1138,12 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
       appliedDeltaCount: 0,
     });
     expect(result.report.suiteResults?.["table-style"]).toMatchObject({
+      ok: true,
+      compacted: true,
+      cleanedUp: true,
+      appliedDeltaCount: 0,
+    });
+    expect(result.report.suiteResults?.["table-merge"]).toMatchObject({
       ok: true,
       compacted: true,
       cleanedUp: true,
@@ -1605,6 +1687,72 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "noOp: true",
     ]) {
       expect(readmeContent, `README.md 缺少 table-style 关键说明项: ${token}`).toContain(token);
+    }
+  });
+
+  it("SKILL 包、README.md 与 CLI 帮助同步覆盖 table-merge 契约、ADR-0009 及能力受限禁私自降级硬护栏 (#60)", async () => {
+    const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
+    const bundleContent = readSkillBundleContent();
+    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+
+    // 1. SKILL.md 体积硬预算 <= 8500 字节
+    expect(Buffer.byteLength(skillContent, "utf8")).toBeLessThanOrEqual(8500);
+
+    // 2. SKILL.md 顶层最小执行契约：能力受限立即暂停询问用户、严禁私自改写文档或表格结构作降级替代
+    expect(skillContent).not.toContain("改写合并结构");
+    expect(skillContent).toMatch(/立即暂停/);
+    expect(skillContent).toMatch(/严禁[^。\n]*(?:私自|擅自)改写[^。\n]*(?:文档|表格)结构/);
+    expect(skillContent).toContain("边框");
+    expect(skillContent).toContain("列宽");
+    expect(skillContent).toContain("增删行列");
+
+    // 3. SKILL 包覆盖 table-merge 闭环、contentPolicy、--force 边界与三态核验
+    for (const token of [
+      "table-merge",
+      "ADR-0009",
+      "doc read --format json --omit-raw",
+      "tableMergeChange",
+      "contentPolicy",
+      "fail",
+      "concat",
+      "keep-top-left",
+      "split",
+      "OPAQUE_BLOCK_PROTECTED",
+      "expectedContentFingerprint",
+      "noOp: true",
+    ]) {
+      expect(bundleContent, `SKILL 包缺少 table-merge 关键契约项: ${token}`).toContain(token);
+    }
+
+    // 4. README.md 同步覆盖 ADR-0009 与 table-merge 用法及冒烟套件
+    for (const token of [
+      "ADR-0009",
+      "0009-in-place-table-merge-and-split.md",
+      "--mode table-merge",
+      "contentPolicy",
+      "keep-top-left",
+      "concat",
+      "split",
+      "table-merge",
+    ]) {
+      expect(readmeContent, `README.md 缺少 table-merge 关键说明项: ${token}`).toContain(token);
+    }
+
+    // 5. CLI help 清晰说明 table-merge 闭环、contentPolicy（含默认 fail）与 --force 边界
+    const helpRes = await runCli(["doc", "update", "--help"]);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpRes.response.ok).toBe(true);
+    const helpText = JSON.stringify(helpRes.response);
+    for (const token of [
+      "table-merge",
+      "doc read --format json --omit-raw",
+      "contentPolicy",
+      "默认 fail",
+      "concat",
+      "keep-top-left",
+      "--force",
+    ]) {
+      expect(helpText, `doc update --help 缺少 table-merge 关键说明: ${token}`).toContain(token);
     }
   });
 });

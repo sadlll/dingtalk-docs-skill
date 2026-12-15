@@ -4,7 +4,7 @@
 
 在企业未开放钉钉开放平台应用授权（无法使用官方 `dws` CLI 与服务端 OpenAPI）的场景下，本项目通过用户本机钉钉网页版扫码产生的**网页会话（Web Session）**，以**纯 HTTP 读取 + Node.js 原生 WebSocket 增量写入**完成单篇文字文档的亚秒级原地更新，并内置乐观锁、保留块防误覆盖与写后回读校验等安全护栏。
 
-> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）、[`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）、[`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)（受控写入视觉/媒体块与纯协议底线）、[`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md)（独立纯 HTTP `doc rename` 文档标题修改与元数据边界）、[`ADR-0007`](docs/adr/0007-inline-update-and-rich-table-fidelity.md)（段内更新与复杂表格保真）与 [`ADR-0008`](docs/adr/0008-in-place-table-styling.md)（原地表格着色与表格读侧可观测性）。
+> 领域术语定义见 [`GLOSSARY.md`](GLOSSARY.md)。核心架构决策见 [`ADR-0001`](docs/adr/0001-web-session-http-first-with-playwright-fallback.md)（纯 HTTP/WS 协议与 Playwright 职责边界）、[`ADR-0002`](docs/adr/0002-single-document-node-scope-first.md)（首期单文档节点边界）、[`ADR-0003`](docs/adr/0003-lossless-rich-blocks-and-text-diagram-first.md)（富文本块白名单）、[`ADR-0004`](docs/adr/0004-atomic-block-crud-and-opaque-observability.md)（块级更新与保留块保护）、[`ADR-0005`](docs/adr/0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md)（受控写入视觉/媒体块与纯协议底线）、[`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md)（独立纯 HTTP `doc rename` 文档标题修改与元数据边界）、[`ADR-0007`](docs/adr/0007-inline-update-and-rich-table-fidelity.md)（段内更新与复杂表格保真）、[`ADR-0008`](docs/adr/0008-in-place-table-styling.md)（原地表格着色与表格读侧可观测性）与 [`ADR-0009`](docs/adr/0009-in-place-table-merge-and-split.md)（原地表格单元格合并与拆分）。
 
 ---
 
@@ -14,7 +14,7 @@
 - **日常读写零浏览器依赖**：
   - `dtdoc doc read`：100% 纯 HTTP 读取（`GET /i/nodes/<nodeId>` → `POST /api/document/data` → `GET /api/collab/v2/getDeltasWithVersion`），自动按版本升序折叠主文档 `body` 及同文档包插件 `part` 的未合并增量（`init_we_plugin` / `set_data`），计算权威**修订版本（Revision）**。
   - `dtdoc doc rename`：100% 纯 HTTP 修改单篇 `adoc` 的**文档标题（Document Title）**（`PUT /core/api/document/rename`，详见 [`ADR-0006`](docs/adr/0006-document-node-rename-command-and-metadata-boundary.md) 与 [协议契约](docs/doc-rename-http-protocol.md)），兼容知识库与个人文档空间，提供 `--expected-title` 标题级乐观锁、同名零写幂等与写后纯 HTTP 回读核验，与正文 WebSocket 及修订版本解耦。
-  - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）、整篇覆写（`overwrite`）、段内更新（`inline`）与原地表格着色（`table-style`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
+  - `dtdoc doc update` 支持末尾追加（`append`）、定点插入（`insert`）、单块或区间替换（`replace`）、块级删除（`delete`）、整篇覆写（`overwrite`）、段内更新（`inline`）、原地表格着色（`table-style`）与原地表格合并（`table-merge`）。实际更新通过 Node.js 原生 WebSocket 提交一个增量批次，包含主文档操作及关联插件 `init_we_plugin`，随后通过 HTTP 回读校验。
   - `playwright-core` 仅在 `dtdoc auth login` 时复用本机 Google Chrome 完成一次性扫码登录，不下载额外浏览器二进制。
 - **四类富文本块双向无损读写（`ADR-0003`）**：除标准标题、段落、列表、引用与代码块外，支持**简单表格**（GFM 表格）、**文本绘图**（`` ```mermaid ``）、**简单高亮块**（Markdown Alert）与**数学公式**（`$...$` / `$$...$$`）与钉钉原生块的双向无损往返；同时严格通过白名单将复杂表格、画布型流程图（`/lct`）、嵌套保留元素的高亮块等归入**保留块（Opaque Block）**加以保护。
 - **视觉与媒体块受控写入（`ADR-0005`）**：`dtdoc doc update` 支持本地 PNG 内联图片（`/tp`）、声明式内嵌白板（`/bb`）、内嵌脑图（`/nt`）、原生画布流程图（`/lct`）与内嵌路线图（`/lxt`）。写入后继续按**保留块（Opaque Block）**保护。
@@ -229,10 +229,11 @@ dtdoc doc rename "<nodeId>" --title "项目架构设计（终稿）"
 | `overwrite` | 省略定位 | 必填 | 文档含保留块时须传 `--force` |
 | `inline` | 单个 `--block-id`；替换时传 `--match`，表格单元格另传 `--row` 与 `--column` | 非空单行纯文本 | 保留原块及改动范围外的内容，阻断触及链接、批注和脚注锚点的改动 |
 | `table-style` | 单个既有表格 `--block-id`（排除 `sr: true` 分栏布局） | 声明式 JSON 规则（`{"rules":[...]}`） | 原地设置或清除单元格底色（`background`）与文字颜色（`textColor`），保留表格结构与富文本，操作复杂表格无需 `--force` |
+| `table-merge` | 单个既有表格 `--block-id`（排除 `sr: true` 分栏布局） | 声明式 JSON 规则（`{"rules":[...]}`） | 原地合并（`merge`）与拆分（`split`）单元格；无损合并/拆分及纯文本 `keep-top-left` 无需 `--force`，仅 `keep-top-left` 丢弃含保留元素单元格时须传 `--force` |
 
-- 各模式共用 `--revision <rev>`、`--dry-run` 和 `--yes`。段内更新提交须使用预检返回的修订版本；`table-style` 传入 `--revision` 时执行严格乐观锁校验（不可用 `--force` 跳过）。`--position` 仅供 `insert` 使用。
+- 各模式共用 `--revision <rev>`、`--dry-run` 和 `--yes`。`inline`、`table-style` 与 `table-merge` 正式提交须使用预检返回的修订版本并执行严格乐观锁校验（不可用 `--force` 跳过）。`--position` 仅供 `insert` 使用。
 - 块级定位方式互斥。`--match` 在可编辑块的纯文本中做子串匹配，须唯一命中。区间包含两端，起点必须在终点之前或与终点相同。`insert` 和单块 `replace` 的 `--block-id` 只接受一个非空、不含逗号的 ID。`delete` 支持逗号分隔、重复传入 `--block-id` 或将两种写法合用。遇到空 ID、重复 ID 或缺失目标时整体拒绝。
-- 通过 `--content <text>`、`--content-file <path>` 或标准输入三选一提供内容。块级写入使用 Markdown，段内更新使用非空单行纯文本，表格着色使用声明式 JSON 规则。
+- 通过 `--content <text>`、`--content-file <path>` 或标准输入三选一提供内容。块级写入使用 Markdown，段内更新使用非空单行纯文本，表格着色与表格合并使用声明式 JSON 规则。
 - 用 `doc read --with-ids` 得到最新的 `revision` 和块 ID。使用相同的内容、定位参数与修订版本先带 `--dry-run` 预览，确认后改用 `--yes` 提交。以下示例中的修订版本和块 ID 均需换成实际读到的值。
 
 ### 段内更新（`--mode inline`）
@@ -286,6 +287,33 @@ dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" \
 
 - **颜色双轨输入与色维隔离**：内置 7 组取自钉钉原生调色板的语义色（`gray`、`blue`、`green`、`yellow`、`orange`、`red`、`purple`，底色自动映射浅底色、文字色映射高可读前景色），同时支持任意 `#RRGGBB` 十六进制色值与 `"none"` 清除；后声明规则仅覆盖显式指定的色维，省略字段保持原样。无实际变化时短路返回 `noOp: true`（零 WS、不递增修订版本）。
 - **保真与安全边界**：完整保留合并结构、加粗/斜体/删除线/单线下划线、多段落、列表、批注与脚注锚点、`inlineCode`、公式及链接 `href`；选区部分横穿合并单元格或单格命中非左上角时预检阻断；空单元格改底色正常生效、改文字色跳过并在 `--dry-run` 明确提示；混合文字色在预检回显原色分布并支持整格覆盖或按段清除。写后遵循三态压缩快照核验（`verified` / `pending` / `WRITE_VERIFICATION_FAILED`），详见 [回读核验](references/error-recovery.md#段内更新的回读核验)。
+
+### 表格合并（`--mode table-merge`，`ADR-0009`）
+
+对既有普通简单表格与复杂保留块表格（排除 `sr: true` 分栏布局）按 1-based 可见网格坐标原地执行横向、纵向、矩形单元格合并（`merge`）与拆分为 `1×1`（`split`），支持单次原子批量合并与同批先 `split` 后 `merge` 顺序编排：
+
+```bash
+# 1. 先用 --format json --omit-raw 读取表格 blockId、可见坐标、rowSpan/colSpan 与文本预览
+dtdoc doc read "<nodeId>" --format json --omit-raw
+
+# 2. 预检：横向合并表头 + 纵向合并重复一级目录（keep-top-left）+ 矩形无损拼接（concat）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"merge","range":{"startRow":1,"endRow":1,"startColumn":2,"endColumn":3}},{"action":"merge","range":{"startRow":2,"endRow":4,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"},{"action":"merge","range":{"startRow":5,"endRow":6,"startColumn":2,"endColumn":3},"contentPolicy":"concat"}]}' \
+  --dry-run
+
+# 3. 使用预检返回的 baseRevision 提交（无损合并/拆分或纯文本丢弃均无需 --force）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"merge","range":{"startRow":1,"endRow":1,"startColumn":2,"endColumn":3}},{"action":"merge","range":{"startRow":2,"endRow":4,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"},{"action":"merge","range":{"startRow":5,"endRow":6,"startColumn":2,"endColumn":3},"contentPolicy":"concat"}]}' \
+  --revision 12 --yes
+
+# 4. 同批先 split 后 merge 重组，或将全部合并格拆回 1×1（无自定义着色/多块/保留元素时自动回归普通简单表格）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"split","cell":{"row":2,"column":1}},{"action":"merge","range":{"startRow":2,"endRow":3,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"}]}' \
+  --revision 13 --yes
+```
+
+- **内容策略（`contentPolicy`）与 `--force` 边界**：被合入非左上角单元格全空时直接合并；一旦任一被合入格非空，默认 `fail` 阻断并列出坐标，需显式声明 `concat`（行优先无损拼入左上角）或 `keep-top-left`（仅保留左上角，在 `--dry-run` 列出被丢弃预览）。无损合并、`split` 及仅丢弃纯文本的 `keep-top-left` 均无需 `--force`；仅当 `keep-top-left` 丢弃含图片、公式、批注或脚注锚点等保留元素的单元格时才置 `affectsOpaqueBlocks: true` 触发 `OPAQUE_BLOCK_PROTECTED`（须改用 `concat` 或传 `--force --yes`）。
+- **几何与核验边界**：部分横穿既有合并单元格或 `split` 命中非左上角坐标时 Fail-Fast 阻断；完整包含既有合并格时直接吸收；无变化时短路返回 `noOp: true`（零 WS、不递增修订版本）。写后遵循三态压缩快照核验（`verified` / `pending` / `WRITE_VERIFICATION_FAILED`），详见 [表格合并参考](references/visual-blocks.md#五表格合并--mode-table-merge) 与 [回读核验](references/error-recovery.md#段内更新的回读核验)。
 
 ### 局部替换（`--mode replace`）
 
@@ -619,7 +647,7 @@ JSON 回读中可解析的流程图块带有 `opaqueSubtype: "flowchart"` 和 `f
 | `AUTH_MISSING` | 3 | 缺少网页会话 |
 | `AUTH_EXPIRED` | 3 | 网页会话过期 |
 | `REVISION_CONFLICT` | 4 | 正文修订版本冲突、提交期间并发冲突，或 `doc rename` 的 `--expected-title` 与当前文档标题不匹配 |
-| `OPAQUE_BLOCK_PROTECTED` | 4 | `replace` 或 `delete` 会移除保留块，须经确认并传 `--force --yes` |
+| `OPAQUE_BLOCK_PROTECTED` | 4 | `replace` / `delete` 会移除保留块，或 `table-merge` 的 `keep-top-left` 将丢弃含保留元素的单元格，须经确认并传 `--force --yes` |
 | `UNSUPPORTED_OVERWRITE_RISK` | 4 | `overwrite` 会移除保留块，须经确认并传 `--force --yes` |
 | `CONFIRMATION_REQUIRED` | 4 | 通过写前检查后的实际写入或改名缺少 `--yes`（`doc rename` 同名幂等不触发） |
 | `TARGET_NOT_FOUND` | 5 | 指定的文档节点或块不存在，或 `--match` 未命中可编辑块 |
@@ -665,6 +693,10 @@ npm run smoke:live -- "<nodeId>" --skip-overwrite-dry-run
 # 沙盒写入回归（含 doc rename 往返闭环 + finally 自动还原原标题 + 正文快照压缩回归；需 --allow-write，默认读取本地 gitignored .env.local 中的 DTDOC_SMOKE_DOC）
 cp .env.example .env.local   # 在 .env.local 填入个人沙盒文档链接（绝不提交到 Git）
 npm run smoke:live:write -- --allow-write
+
+# 可选按套件回归 inline / table-style / table-merge 或全套件 all（临时块在 finally 自动清理）
+npm run smoke:live:write -- --allow-write --suite table-merge
+npm run smoke:live:write -- --allow-write --suite all
 ```
 
 ---
