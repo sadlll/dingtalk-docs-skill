@@ -2,7 +2,7 @@ import type { JsonMlElement } from "../types.js";
 import { isTextSpan, readTextLeaves } from "./inline-text.js";
 import { getElementAttrs, getElementChildren, isJsonMlElement } from "./jsonml.js";
 
-interface PositionedCell {
+export interface PositionedCell {
   node: JsonMlElement;
   rowIndex: number;
   cellIndex: number;
@@ -11,7 +11,7 @@ interface PositionedCell {
   endRow: number;
 }
 
-interface TableGrid {
+export interface TableGrid {
   columnCount: number;
   rows: { node: JsonMlElement; cells: PositionedCell[] }[];
 }
@@ -98,4 +98,18 @@ export function readVisibleTableGrid(table: JsonMlElement): TableGrid | undefine
   }
 
   return rows.length && columnCount ? { rows, columnCount } : undefined;
+}
+
+/**
+ * 按可见行优先、列递增顺序列出所有物理单元格（去重纵向合并跨行延续引用）。
+ */
+export function listPhysicalTableCells(grid: TableGrid): PositionedCell[] {
+  const physicalCells: PositionedCell[] = [];
+  for (const [rowIndex, row] of grid.rows.entries()) {
+    const rowPhysical = row.cells
+      .filter((cell) => cell.rowIndex === rowIndex)
+      .sort((left, right) => left.startColumn - right.startColumn);
+    physicalCells.push(...rowPhysical);
+  }
+  return physicalCells;
 }

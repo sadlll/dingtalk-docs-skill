@@ -35,6 +35,7 @@ import {
   WHITEBOARD_PLUGIN_TYPE,
 } from "./plugin-parts.js";
 import { tryNormalizeSimpleTable } from "./table.js";
+import { readTableMetadata } from "./table-metadata.js";
 import { tryNormalizeTextDiagramCard } from "./text-diagram.js";
 
 /**
@@ -405,6 +406,14 @@ function buildOpaqueBlock(
   const mindmap = attrs ? readMindmapCard(attrs, parts) : undefined;
   const flowchart = attrs ? readFlowchartCard(attrs, parts) : undefined;
   const roadmap = attrs ? readRoadmapCard(attrs, parts) : undefined;
+  const table =
+    raw[0] === "table" && type === "table"
+      ? readTableMetadata(raw, {
+          parts,
+          extractPlainText,
+          redactText,
+        })
+      : undefined;
   const metadata = describeOpaqueBlock(
     { raw, type, text, opaqueReason: reason, mindmap, flowchart },
     parts,
@@ -423,6 +432,7 @@ function buildOpaqueBlock(
     ...(mindmap ? { mindmap } : {}),
     ...(flowchart ? { flowchart } : {}),
     ...(roadmap ? { roadmap } : {}),
+    ...(table ? { table } : {}),
     markdown: formatOpaquePlaceholder(blockId, type, metadata),
     text,
     raw,
@@ -640,6 +650,11 @@ function normalizeSingleBlock(
       extractPlainText,
     });
     if (simpleTable) {
+      const table = readTableMetadata(child, {
+        parts: context.parts,
+        extractPlainText,
+        redactText: context.redactText,
+      });
       return {
         index,
         blockId: rawUuid,
@@ -647,6 +662,7 @@ function normalizeSingleBlock(
         tag,
         type: simpleTable.type,
         opaque: false,
+        ...(table ? { table } : {}),
         markdown: simpleTable.markdown,
         text: simpleTable.text,
         raw: child,

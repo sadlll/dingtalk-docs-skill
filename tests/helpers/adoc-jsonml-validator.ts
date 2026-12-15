@@ -18,6 +18,7 @@ const TEXT_CONTAINER_BLOCK_TAGS = new Set([
 ]);
 
 const NON_TEXT_INLINE_TAGS = new Set(["inlineCode", "a", "br", "tag", "img"]);
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 function isElement(node: unknown): node is JsonMlElement {
   return Array.isArray(node) && typeof node[0] === "string";
@@ -77,6 +78,37 @@ function validateNode(node: unknown, pathLabel: string, violations: string[]): v
   const tag = node[0];
   const attrs = getAttrs(node);
   const children = getChildren(node);
+
+  if (tag === "tc") {
+    if ("data" in attrs && isPlainObject(attrs.data)) {
+      violations.push(
+        `${pathLabel}.tc: unexpected nested data object (t=9 pr.data must be flattened into tc attrs)`,
+      );
+    }
+    if ("fill" in attrs && attrs.fill !== null && attrs.fill !== undefined) {
+      if (
+        typeof attrs.fill !== "string" ||
+        (attrs.fill.length > 0 && !HEX_COLOR_RE.test(attrs.fill))
+      ) {
+        violations.push(
+          `${pathLabel}.tc: invalid fill color (expected #RRGGBB, "", or null)`,
+        );
+      }
+    }
+  }
+
+  if (tag === "span" && attrs["data-type"] === "leaf") {
+    if ("color" in attrs && attrs.color !== undefined) {
+      if (
+        typeof attrs.color !== "string" ||
+        (attrs.color.length > 0 && !HEX_COLOR_RE.test(attrs.color))
+      ) {
+        violations.push(
+          `${pathLabel}.leaf: invalid color (expected #RRGGBB or "" plain string)`,
+        );
+      }
+    }
+  }
 
   if (tag === "inlineCode") {
     if (typeof attrs.uuid !== "string" || attrs.uuid.trim().length === 0) {

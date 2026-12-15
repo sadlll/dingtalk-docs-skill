@@ -29,8 +29,122 @@ export function readTextLeaves(span: JsonMlElement): TextLeaf[] | undefined {
 }
 
 function leafMarkValue(type: string, data: Record<string, unknown>): unknown {
+  if (type === "color" && typeof data.value === "string") {
+    return data.value;
+  }
   if (Object.keys(data).length) return structuredClone(data);
   return type === "underline" ? { value: "single" } : true;
+}
+
+function coalesceAdjacentLeaves(leaves: readonly TextLeaf[]): TextLeaf[] {
+  const merged: TextLeaf[] = [];
+  for (const leaf of leaves) {
+    const prev = merged.at(-1);
+    if (
+      prev &&
+      prev.text.length > 0 &&
+      leaf.text.length > 0 &&
+      isDeepStrictEqual(prev.attrs, leaf.attrs)
+    ) {
+      prev.text += leaf.text;
+    } else {
+      merged.push({ attrs: structuredClone(leaf.attrs), text: leaf.text });
+    }
+  }
+  return merged;
+}
+
+/**
+ * 折叠钉钉 `span[data-type="text"]` 上的标记增删操作（`t: 0` 添加/覆盖标记，`t: 5` 精确移除标记）：
+ * - `color` 标记按 #50 实测压缩形态写入叶子属性纯字符串（`leaf.color = "#RRGGBB"` 或 `""`）
+ * - `t: 5` 移除 `color` 时严格要求 `m.d.value` 为字符串且与当前叶子 `color` 完全一致（空 `m.d: {}` 与失配值保持原样）
+ * - 子区间命中时自动拆分叶子，操作完成后合并属性完全一致的相邻非空叶子
+ */
+export function applyTextSpanMarkDelta(
+  span: JsonMlElement,
+  type: 0 | 5,
+  offset: number,
+  length: number,
+  mark: InlineTextMark,
+): boolean {
+  const leaves = readTextLeaves(span);
+  if (
+    !leaves ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isSafeInteger(length) ||
+    length <= 0
+  ) {
+    return false;
+  }
+
+  const originalLen = leaves.reduce((sum, leaf) => sum + leaf.text.length, 0);
+  const end = offset + length;
+  if (end > originalLen) {
+    return false;
+  }
+
+  const nextLeaves: TextLeaf[] = [];
+  let start = 0;
+
+  for (const leaf of leaves) {
+    const next = start + leaf.text.length;
+    if (leaf.text.length === 0 || next <= offset || start >= end) {
+      nextLeaves.push({ attrs: structuredClone(leaf.attrs), text: leaf.text });
+      start = next;
+      continue;
+    }
+
+    const overlapStart = Math.max(start, offset);
+    const overlapEnd = Math.min(next, end);
+    if (overlapStart > start) {
+      nextLeaves.push({
+        attrs: structuredClone(leaf.attrs),
+        text: leaf.text.slice(0, overlapStart - start),
+      });
+    }
+
+    const middleAttrs = structuredClone(leaf.attrs);
+    if (type === 0) {
+      if (mark.t === "color") {
+        if (typeof mark.d.value === "string") {
+          middleAttrs.color = mark.d.value;
+        }
+      } else {
+        middleAttrs[mark.t] = leafMarkValue(mark.t, mark.d);
+      }
+    } else if (mark.t === "color") {
+      if (typeof mark.d.value === "string" && middleAttrs.color === mark.d.value) {
+        delete middleAttrs.color;
+      }
+    } else if (
+      Object.hasOwn(middleAttrs, mark.t) &&
+      isDeepStrictEqual(middleAttrs[mark.t], leafMarkValue(mark.t, mark.d))
+    ) {
+      delete middleAttrs[mark.t];
+    }
+
+    nextLeaves.push({
+      attrs: middleAttrs,
+      text: leaf.text.slice(overlapStart - start, overlapEnd - start),
+    });
+
+    if (next > overlapEnd) {
+      nextLeaves.push({
+        attrs: structuredClone(leaf.attrs),
+        text: leaf.text.slice(overlapEnd - start),
+      });
+    }
+
+    start = next;
+  }
+
+  const compacted = coalesceAdjacentLeaves(nextLeaves);
+  span.length = 2;
+  for (const leaf of compacted) {
+    span.push(["span", leaf.attrs, leaf.text]);
+  }
+  return true;
 }
 
 export function applyTextSpanDelta(

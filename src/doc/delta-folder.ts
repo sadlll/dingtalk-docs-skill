@@ -1,4 +1,9 @@
-import { applyTextSpanDelta, isTextSpan, type InlineTextMark } from "../adapters/adoc/inline-text.js";
+import {
+  applyTextSpanDelta,
+  applyTextSpanMarkDelta,
+  isTextSpan,
+  type InlineTextMark,
+} from "../adapters/adoc/inline-text.js";
 import type {
   AlidocsPackagePart,
   JsonMlElement,
@@ -13,8 +18,10 @@ import { isPlainObject } from "../utils/guards.js";
  * 的未合并增量按 version 去重并升序折叠到 JSONML body 树与同文档包插件 parts 映射上。
  *
  * 支持的核心主文档操作码（rt === "body"）：
+ * - t=0: 在文本 span 内按偏移与长度添加/覆盖样式标记（o + l + m）
  * - t=1: 插入节点（n）或按偏移插入文本（o + txt）
  * - t=2: 在文本 span 内按偏移和样式插入文本
+ * - t=5: 在文本 span 内按偏移与长度精确移除样式标记（o + l + m）
  * - t=6: 删除节点
  * - t=7: 删除文本字符（o + txt）
  * - t=9: 更新/移除节点属性（pr / ppr）
@@ -29,7 +36,9 @@ export interface DeltaOperationValue {
   p?: number[];
   n?: unknown;
   o?: number;
+  l?: number;
   txt?: string;
+  m?: InlineTextMark;
   ms?: InlineTextMark[];
   pr?: Record<string, unknown>;
   ppr?: Record<string, unknown>;
@@ -168,6 +177,22 @@ function applySingleOperation(
   const opPath = Array.isArray(opValue.p) ? opValue.p : [];
 
   switch (opValue.t) {
+    case 0:
+    case 5: {
+      const target = resolveElementAtPath(root, opPath);
+      if (
+        isTextSpan(target) &&
+        typeof opValue.o === "number" &&
+        typeof opValue.l === "number" &&
+        isPlainObject(opValue.m) &&
+        typeof opValue.m.t === "string" &&
+        isPlainObject(opValue.m.d)
+      ) {
+        applyTextSpanMarkDelta(target, opValue.t, opValue.o, opValue.l, opValue.m);
+      }
+      return;
+    }
+
     case 1: {
       // 插入节点（规范形式：n 存在）
       if (opValue.n !== undefined) {
@@ -282,6 +307,25 @@ function applySingleOperation(
       const attrs = target[1] as Record<string, unknown>;
       const nextProps = isPlainObject(opValue.pr) ? opValue.pr : {};
       const prevProps = isPlainObject(opValue.ppr) ? opValue.ppr : {};
+
+      // 钉钉表格单元格等属性更新将属性包裹在 pr.data / ppr.data 中，服务端压缩后展平至节点 attrs
+      if (isPlainObject(nextProps.data) || isPlainObject(prevProps.data)) {
+        const nextData = isPlainObject(nextProps.data) ? nextProps.data : {};
+        const prevData = isPlainObject(prevProps.data) ? prevProps.data : {};
+        for (const prevKey of Object.keys(prevData)) {
+          if (!(prevKey in nextData)) {
+            delete attrs[prevKey];
+          }
+        }
+        for (const [key, value] of Object.entries(nextData)) {
+          if (value === undefined) {
+            delete attrs[key];
+          } else {
+            attrs[key] = deepClone(value);
+          }
+        }
+        return;
+      }
 
       // 若属性出现在 ppr 但未出现在 pr，视为属性移除
       for (const prevKey of Object.keys(prevProps)) {

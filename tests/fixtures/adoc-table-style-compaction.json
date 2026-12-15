@@ -1,0 +1,3044 @@
+{
+  "nativePalettes": {
+    "source": "DingTalk web editor bi-toolbar-table-fill & bi-toolbar-color",
+    "defaultTextColor": "#2C2C2B",
+    "standard": [
+      [
+        "#C10002",
+        "#FE0300",
+        "#FCC102",
+        "#FEFF00",
+        "#92D04F",
+        "#00B14D",
+        "#04B0F1",
+        "#0071C1",
+        "#00205C",
+        "#6E30A4"
+      ],
+      [
+        "#FFFFFF",
+        "#000000",
+        "#E8E6E7",
+        "#44536B",
+        "#4472C6",
+        "#ED7D33",
+        "#A5A5A5",
+        "#FFC000",
+        "#579AD5",
+        "#70AD48"
+      ],
+      [
+        "#F3F3F3",
+        "#7F7F7F",
+        "#CFCECF",
+        "#D7DCE5",
+        "#DAE2F6",
+        "#F9E5D7",
+        "#ECECEC",
+        "#FFF3CE",
+        "#DFEBF6",
+        "#E4EDDB"
+      ],
+      [
+        "#D8D8D8",
+        "#595959",
+        "#B0ABAC",
+        "#AEB9CC",
+        "#B2C7E6",
+        "#F6CCAC",
+        "#DBDBDB",
+        "#FEE598",
+        "#BDD8EE",
+        "#C5DFB4"
+      ],
+      [
+        "#BFBFBF",
+        "#3F3F3F",
+        "#76716F",
+        "#8495B1",
+        "#90A9DC",
+        "#F7B07F",
+        "#CACACA",
+        "#FFD966",
+        "#9EC3E7",
+        "#A9D08D"
+      ],
+      [
+        "#A4A5A5",
+        "#262626",
+        "#3A3839",
+        "#333E4E",
+        "#305299",
+        "#C65A14",
+        "#7B7B7B",
+        "#BF900A",
+        "#3076B6",
+        "#558036"
+      ],
+      [
+        "#7E7F7F",
+        "#0C0C0C",
+        "#191718",
+        "#222A35",
+        "#1F3762",
+        "#88370A",
+        "#525252",
+        "#7F6100",
+        "#224E7C",
+        "#375621"
+      ]
+    ],
+    "art": [
+      [
+        "#222328",
+        "#9B9A97",
+        "#64473A",
+        "#D9730D",
+        "#DFAB01",
+        "#0F7B6C",
+        "#408BFB",
+        "#6940A5",
+        "#AD1A72",
+        "#E03E3E"
+      ],
+      [
+        "#FFFFFF",
+        "#F5F6F7",
+        "#F5F1F0",
+        "#FEF6E9",
+        "#FFFAE5",
+        "#ECF9F0",
+        "#E8F2FE",
+        "#F0EBF7",
+        "#FCEFF3",
+        "#FEF3F3"
+      ],
+      [
+        "#858689",
+        "#E6E7E7",
+        "#D7CCC8",
+        "#F9DDB2",
+        "#FFF8B9",
+        "#D8ECE7",
+        "#B7DCFB",
+        "#D5C8EE",
+        "#F4B9CD",
+        "#F2BABA"
+      ],
+      [
+        "#646568",
+        "#CBCCCD",
+        "#C0A9A1",
+        "#FFA726",
+        "#FFEE58",
+        "#B0D4CC",
+        "#72B7EF",
+        "#9C79D9",
+        "#EB6793",
+        "#EE7268"
+      ],
+      [
+        "#434448",
+        "#B6B8B9",
+        "#9F786B",
+        "#FB8C00",
+        "#FDD835",
+        "#5DBEAC",
+        "#0089FF",
+        "#6C3BCF",
+        "#D81B60",
+        "#E53935"
+      ],
+      [
+        "#222328",
+        "#979A9B",
+        "#704F43",
+        "#D16A15",
+        "#DFB600",
+        "#16816D",
+        "#1564DC",
+        "#44279B",
+        "#A41D57",
+        "#BB2626"
+      ]
+    ],
+    "semanticMapping": {
+      "gray": {
+        "background": "#F5F6F7",
+        "textColor": "#646568",
+        "backgroundSource": "art[1][1]",
+        "textColorSource": "art[3][0]"
+      },
+      "blue": {
+        "background": "#E8F2FE",
+        "textColor": "#1564DC",
+        "backgroundSource": "art[1][6]",
+        "textColorSource": "art[5][6]"
+      },
+      "green": {
+        "background": "#ECF9F0",
+        "textColor": "#0F7B6C",
+        "backgroundSource": "art[1][5]",
+        "textColorSource": "art[0][5]"
+      },
+      "yellow": {
+        "background": "#FFF3CE",
+        "textColor": "#7F6100",
+        "backgroundSource": "standard[2][7]",
+        "textColorSource": "standard[6][7]"
+      },
+      "orange": {
+        "background": "#FEF6E9",
+        "textColor": "#C65A14",
+        "backgroundSource": "art[1][3]",
+        "textColorSource": "standard[5][5]"
+      },
+      "red": {
+        "background": "#FEF3F3",
+        "textColor": "#BB2626",
+        "backgroundSource": "art[1][9]",
+        "textColorSource": "art[5][9]"
+      },
+      "purple": {
+        "background": "#F0EBF7",
+        "textColor": "#6940A5",
+        "backgroundSource": "art[1][7]",
+        "textColorSource": "art[0][7]"
+      }
+    },
+    "arbitraryHexSupported": true,
+    "verifiedArbitraryHexSamples": {
+      "background": "#E6F7FF",
+      "textColor": "#123456"
+    }
+  },
+  "cellBackgroundSetNativePalette": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 3
+    },
+    "beforeSnapshot": {
+      "revision": 208,
+      "baseVersion": 207,
+      "appliedDeltaCount": 1
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 209
+    },
+    "firstHttpRead": {
+      "revision": 209,
+      "baseVersion": 207,
+      "appliedDeltaCount": 2
+    },
+    "compactedHttpRead": {
+      "revision": 209,
+      "baseVersion": 209,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          0,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E8F2FE"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": null
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E8F2FE"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "cellBackgroundSetArbitraryHex": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 3
+    },
+    "beforeSnapshot": {
+      "revision": 211,
+      "baseVersion": 210,
+      "appliedDeltaCount": 1
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 212
+    },
+    "firstHttpRead": {
+      "revision": 212,
+      "baseVersion": 210,
+      "appliedDeltaCount": 2
+    },
+    "compactedHttpRead": {
+      "revision": 212,
+      "baseVersion": 212,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          0,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E6F7FF"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E8F2FE"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E6F7FF"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "cellBackgroundClearOmitKey": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 3
+    },
+    "beforeSnapshot": {
+      "revision": 212,
+      "baseVersion": 212,
+      "appliedDeltaCount": 0
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 213
+    },
+    "firstHttpRead": {
+      "revision": 213,
+      "baseVersion": 212,
+      "appliedDeltaCount": 1
+    },
+    "compactedHttpRead": {
+      "revision": 213,
+      "baseVersion": 213,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          0,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E6F7FF"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "beforeCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E6F7FF"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "nativeWebUiClearArtifacts": {
+    "description": "DingTalk web editor clear buttons emit fill:null (for table fill) and t:5 + t:0 value:'' (for text color), which compact to tc.fill=null and leaf.color=''",
+    "compactedHttpRead": {
+      "revision": 197,
+      "baseVersion": 197,
+      "appliedDeltaCount": 0
+    },
+    "webUiClearFillOperationValue": {
+      "t": 9,
+      "p": [
+        42,
+        0,
+        1
+      ],
+      "pr": {
+        "data": {
+          "uuid": "sample-tc-2",
+          "colSpan": 1,
+          "rowSpan": 1,
+          "fill": null
+        }
+      },
+      "ppr": {
+        "data": {
+          "uuid": "sample-tc-2",
+          "colSpan": 1,
+          "rowSpan": 1,
+          "fill": "#FFF3CE"
+        },
+        "type": "table-cell"
+      },
+      "v": 1,
+      "rt": "body"
+    },
+    "webUiClearTextColorOperationValues": [
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 6,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#04B0F1"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 6,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": ""
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "compactedCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": null
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "",
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "cellTextColorSet": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 3
+    },
+    "beforeSnapshot": {
+      "revision": 214,
+      "baseVersion": 213,
+      "appliedDeltaCount": 1
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 215
+    },
+    "firstHttpRead": {
+      "revision": 215,
+      "baseVersion": 213,
+      "appliedDeltaCount": 2
+    },
+    "compactedHttpRead": {
+      "revision": 215,
+      "baseVersion": 215,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 6,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#1564DC"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E8F2FE"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#1564DC",
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "cellTextColorOverwriteArbitraryHex": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 3
+    },
+    "beforeSnapshot": {
+      "revision": 215,
+      "baseVersion": 215,
+      "appliedDeltaCount": 0
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 216
+    },
+    "firstHttpRead": {
+      "revision": 216,
+      "baseVersion": 215,
+      "appliedDeltaCount": 1
+    },
+    "compactedHttpRead": {
+      "revision": 216,
+      "baseVersion": 216,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 6,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#123456"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "beforeCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E8F2FE"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#1564DC",
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E8F2FE"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#123456",
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "cellTextColorClearExactValue": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 3
+    },
+    "beforeSnapshot": {
+      "revision": 217,
+      "baseVersion": 217,
+      "appliedDeltaCount": 0
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 218
+    },
+    "firstHttpRead": {
+      "revision": 218,
+      "baseVersion": 217,
+      "appliedDeltaCount": 1
+    },
+    "compactedHttpRead": {
+      "revision": 218,
+      "baseVersion": 218,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 6,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#123456"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "beforeCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E8F2FE"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#123456",
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-2",
+        "colSpan": 1,
+        "rowSpan": 1,
+        "fill": "#E8F2FE"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-3"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "状态：待评审"
+          ]
+        ]
+      ]
+    ]
+  },
+  "complexTableAtomicStyling": {
+    "beforeSnapshot": {
+      "revision": 219,
+      "baseVersion": 219,
+      "appliedDeltaCount": 0
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 220
+    },
+    "firstHttpRead": {
+      "revision": 220,
+      "baseVersion": 219,
+      "appliedDeltaCount": 1
+    },
+    "compactedHttpRead": {
+      "revision": 220,
+      "baseVersion": 220,
+      "appliedDeltaCount": 0
+    },
+    "topLevelBlockIndex": 42,
+    "operationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          0,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-1",
+            "colSpan": 2,
+            "rowSpan": 2,
+            "fill": "#F5F6F7"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-1",
+            "colSpan": 2,
+            "rowSpan": 2
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 21,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          0
+        ],
+        "o": 0,
+        "l": 3,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          2
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          4
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          5,
+          0
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          6
+        ],
+        "o": 0,
+        "l": 3,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          0,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E6F7FF"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E8F2FE"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          0,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 6,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#123456"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          1,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-4",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#FEF3F3"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-4",
+            "colSpan": 1,
+            "rowSpan": 1
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-5",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E8F2FE"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-5",
+            "colSpan": 1,
+            "rowSpan": 1
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          2,
+          0,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 3,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#BB2626"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          2,
+          0,
+          0,
+          1,
+          0
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#BB2626"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          2,
+          0,
+          0,
+          2
+        ],
+        "o": 0,
+        "l": 3,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#BB2626"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-6",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#ECF9F0"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-6",
+            "colSpan": 1,
+            "rowSpan": 1
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 0,
+        "p": [
+          42,
+          2,
+          1,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#0F7B6C"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "before": [
+      "table",
+      {
+        "uuid": "sample-table-1",
+        "colsWidth": [
+          180,
+          180,
+          180
+        ],
+        "styleId": 0,
+        "tblLook": 0
+      },
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-1"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-1",
+            "colSpan": 2,
+            "rowSpan": 2
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "DTDOC50 合并格 "
+              ],
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "加粗"
+              ],
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                " "
+              ],
+              [
+                "span",
+                {
+                  "italic": true,
+                  "data-type": "leaf"
+                },
+                "斜体"
+              ],
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                " "
+              ],
+              [
+                "span",
+                {
+                  "strike": true,
+                  "data-type": "leaf"
+                },
+                "删除线"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "代码 "
+              ]
+            ],
+            [
+              "inlineCode",
+              {
+                "uuid": "sample-ic-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "v2.1"
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                " 公式 "
+              ]
+            ],
+            [
+              "tag",
+              {
+                "tagType": "hetu",
+                "height": 28,
+                "width": 98,
+                "metadata": {
+                  "id": "sample-formula-part-1",
+                  "type": "application/x-alidocs-plugin-formula"
+                },
+                "uuid": "sample-tag-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                " 链接 "
+              ]
+            ],
+            [
+              "a",
+              {
+                "href": "https://example.com/spec",
+                "uuid": "sample-a-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "设计文档"
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                " 尾段"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E8F2FE"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-3"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "状态：待评审"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-trailing-1"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-trailing-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-2"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-3",
+            "colSpan": 2,
+            "rowSpan": 1,
+            "vMerge": "continue"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-4"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-4",
+            "colSpan": 1,
+            "rowSpan": 1
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-5"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-trailing-2"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-trailing-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-3"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-5",
+            "colSpan": 1,
+            "rowSpan": 1
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-6"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "查看 "
+              ]
+            ],
+            [
+              "a",
+              {
+                "href": "https://example.com/table-link",
+                "uuid": "sample-a-2"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "参考规范"
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                " 详情"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-6",
+            "colSpan": 1,
+            "rowSpan": 1
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-7"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "普通数据"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-7",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#FFF3CE"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-8"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "保留底色"
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "after": [
+      "table",
+      {
+        "uuid": "sample-table-1",
+        "colsWidth": [
+          180,
+          180,
+          180
+        ],
+        "styleId": 0,
+        "tblLook": 0
+      },
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-1"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-1",
+            "colSpan": 2,
+            "rowSpan": 2,
+            "fill": "#F5F6F7"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                "DTDOC50 合并格 "
+              ],
+              [
+                "span",
+                {
+                  "bold": true,
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                "加粗"
+              ],
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                " "
+              ],
+              [
+                "span",
+                {
+                  "italic": true,
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                "斜体"
+              ],
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                " "
+              ],
+              [
+                "span",
+                {
+                  "strike": true,
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                "删除线"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                "代码 "
+              ]
+            ],
+            [
+              "inlineCode",
+              {
+                "uuid": "sample-ic-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "color": "#646568",
+                    "data-type": "leaf"
+                  },
+                  "v2.1"
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                " 公式 "
+              ]
+            ],
+            [
+              "tag",
+              {
+                "tagType": "hetu",
+                "height": 28,
+                "width": 98,
+                "metadata": {
+                  "id": "sample-formula-part-1",
+                  "type": "application/x-alidocs-plugin-formula"
+                },
+                "uuid": "sample-tag-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                " 链接 "
+              ]
+            ],
+            [
+              "a",
+              {
+                "href": "https://example.com/spec",
+                "uuid": "sample-a-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "color": "#646568",
+                    "data-type": "leaf"
+                  },
+                  "设计文档"
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#646568",
+                  "data-type": "leaf"
+                },
+                " 尾段"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-2",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E6F7FF"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-3"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#123456",
+                  "data-type": "leaf"
+                },
+                "状态：待评审"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-trailing-1"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-trailing-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-2"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-3",
+            "colSpan": 2,
+            "rowSpan": 1,
+            "vMerge": "continue"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-4"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-4",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#FEF3F3"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-5"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-trailing-2"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-trailing-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-3"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-5",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#E8F2FE"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-6"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#BB2626",
+                  "data-type": "leaf"
+                },
+                "查看 "
+              ]
+            ],
+            [
+              "a",
+              {
+                "href": "https://example.com/table-link",
+                "uuid": "sample-a-2"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "color": "#BB2626",
+                    "data-type": "leaf"
+                  },
+                  "参考规范"
+                ]
+              ]
+            ],
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#BB2626",
+                  "data-type": "leaf"
+                },
+                " 详情"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-6",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#ECF9F0"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-7"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "color": "#0F7B6C",
+                  "data-type": "leaf"
+                },
+                "普通数据"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-7",
+            "colSpan": 1,
+            "rowSpan": 1,
+            "fill": "#FFF3CE"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-8"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "保留底色"
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "otherBlocksMatched": true,
+    "nonMainPartsMatched": true,
+    "untouchedCellMatched": true,
+    "hardRefreshVerification": {
+      "readModeAndEditModeMatched": true,
+      "cells": [
+        {
+          "visibleCoordinate": {
+            "row": 1,
+            "column": 1
+          },
+          "rowSpan": 2,
+          "colSpan": 2,
+          "computedBg": "rgb(245, 246, 247)",
+          "computedTextColor": "rgb(100, 101, 104)",
+          "boldWeight": "700",
+          "italicStyle": "italic",
+          "strikeDecoration": "line-through",
+          "inlineCodeInnerSpanColor": "rgb(100, 101, 104)",
+          "formulaRendered": true,
+          "linkElementAndInnerSpanColor": "rgb(100, 101, 104)",
+          "linkHrefPreserved": "https://example.com/spec"
+        },
+        {
+          "visibleCoordinate": {
+            "row": 1,
+            "column": 3
+          },
+          "computedBg": "rgb(230, 247, 255)",
+          "computedTextColor": "rgb(18, 52, 86)",
+          "note": "arbitrary non-palette hex (#E6F7FF bg, #123456 fg)"
+        },
+        {
+          "visibleCoordinate": {
+            "row": 2,
+            "column": 3
+          },
+          "computedBg": "rgb(254, 243, 243)",
+          "note": "empty cell background only"
+        },
+        {
+          "visibleCoordinate": {
+            "row": 3,
+            "column": 1
+          },
+          "computedBg": "rgb(232, 242, 254)",
+          "computedTextColor": "rgb(187, 38, 38)",
+          "linkElementAndInnerSpanColor": "rgb(187, 38, 38)",
+          "linkHrefPreserved": "https://example.com/table-link",
+          "note": "DingTalk web frontend applies leaf color to both <a> and inner <span> in read and edit modes"
+        },
+        {
+          "visibleCoordinate": {
+            "row": 3,
+            "column": 2
+          },
+          "computedBg": "rgb(236, 249, 240)",
+          "computedTextColor": "rgb(15, 123, 108)"
+        },
+        {
+          "visibleCoordinate": {
+            "row": 3,
+            "column": 3
+          },
+          "computedBg": "rgb(255, 243, 206)",
+          "computedTextColor": "rgb(44, 44, 43)",
+          "note": "untouched cell preserved verbatim"
+        }
+      ]
+    }
+  },
+  "complexMergedCellClear": {
+    "visibleCoordinate": {
+      "row": 1,
+      "column": 1
+    },
+    "beforeSnapshot": {
+      "revision": 220,
+      "baseVersion": 220,
+      "appliedDeltaCount": 0
+    },
+    "websocket": {
+      "path": "/s/delta",
+      "status": 200,
+      "type": "ack",
+      "version": 221
+    },
+    "firstHttpRead": {
+      "revision": 221,
+      "baseVersion": 220,
+      "appliedDeltaCount": 1
+    },
+    "compactedHttpRead": {
+      "revision": 221,
+      "baseVersion": 221,
+      "appliedDeltaCount": 0
+    },
+    "operationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          0,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-1",
+            "colSpan": 2,
+            "rowSpan": 2
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-1",
+            "colSpan": 2,
+            "rowSpan": 2,
+            "fill": "#F5F6F7"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          0,
+          0
+        ],
+        "o": 0,
+        "l": 21,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          0
+        ],
+        "o": 0,
+        "l": 3,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          2
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          4
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          5,
+          0
+        ],
+        "o": 0,
+        "l": 4,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 5,
+        "p": [
+          42,
+          0,
+          0,
+          1,
+          6
+        ],
+        "o": 0,
+        "l": 3,
+        "m": {
+          "t": "color",
+          "d": {
+            "value": "#646568"
+          }
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "beforeCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-1",
+        "colSpan": 2,
+        "rowSpan": 2,
+        "fill": "#F5F6F7"
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-1"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            "DTDOC50 合并格 "
+          ],
+          [
+            "span",
+            {
+              "bold": true,
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            "加粗"
+          ],
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            " "
+          ],
+          [
+            "span",
+            {
+              "italic": true,
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            "斜体"
+          ],
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            " "
+          ],
+          [
+            "span",
+            {
+              "strike": true,
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            "删除线"
+          ]
+        ]
+      ],
+      [
+        "p",
+        {
+          "uuid": "sample-p-2"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            "代码 "
+          ]
+        ],
+        [
+          "inlineCode",
+          {
+            "uuid": "sample-ic-1"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "color": "#646568",
+                "data-type": "leaf"
+              },
+              "v2.1"
+            ]
+          ]
+        ],
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            " 公式 "
+          ]
+        ],
+        [
+          "tag",
+          {
+            "tagType": "hetu",
+            "height": 28,
+            "width": 98,
+            "metadata": {
+              "id": "sample-formula-part-1",
+              "type": "application/x-alidocs-plugin-formula"
+            },
+            "uuid": "sample-tag-1"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "data-type": "leaf"
+              },
+              ""
+            ]
+          ]
+        ],
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            " 链接 "
+          ]
+        ],
+        [
+          "a",
+          {
+            "href": "https://example.com/spec",
+            "uuid": "sample-a-1"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "color": "#646568",
+                "data-type": "leaf"
+              },
+              "设计文档"
+            ]
+          ]
+        ],
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "color": "#646568",
+              "data-type": "leaf"
+            },
+            " 尾段"
+          ]
+        ]
+      ]
+    ],
+    "afterCell": [
+      "tc",
+      {
+        "uuid": "sample-tc-1",
+        "colSpan": 2,
+        "rowSpan": 2
+      },
+      [
+        "p",
+        {
+          "uuid": "sample-p-1"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "DTDOC50 合并格 "
+          ],
+          [
+            "span",
+            {
+              "bold": true,
+              "data-type": "leaf"
+            },
+            "加粗"
+          ],
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            " "
+          ],
+          [
+            "span",
+            {
+              "italic": true,
+              "data-type": "leaf"
+            },
+            "斜体"
+          ],
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            " "
+          ],
+          [
+            "span",
+            {
+              "strike": true,
+              "data-type": "leaf"
+            },
+            "删除线"
+          ]
+        ]
+      ],
+      [
+        "p",
+        {
+          "uuid": "sample-p-2"
+        },
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            "代码 "
+          ]
+        ],
+        [
+          "inlineCode",
+          {
+            "uuid": "sample-ic-1"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "data-type": "leaf"
+              },
+              "v2.1"
+            ]
+          ]
+        ],
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            " 公式 "
+          ]
+        ],
+        [
+          "tag",
+          {
+            "tagType": "hetu",
+            "height": 28,
+            "width": 98,
+            "metadata": {
+              "id": "sample-formula-part-1",
+              "type": "application/x-alidocs-plugin-formula"
+            },
+            "uuid": "sample-tag-1"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "data-type": "leaf"
+              },
+              ""
+            ]
+          ]
+        ],
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            " 链接 "
+          ]
+        ],
+        [
+          "a",
+          {
+            "href": "https://example.com/spec",
+            "uuid": "sample-a-1"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "data-type": "leaf"
+              },
+              "设计文档"
+            ]
+          ]
+        ],
+        [
+          "span",
+          {
+            "data-type": "text"
+          },
+          [
+            "span",
+            {
+              "data-type": "leaf"
+            },
+            " 尾段"
+          ]
+        ]
+      ]
+    ]
+  },
+  "compactedNoOps": [
+    {
+      "description": "flat t=9 on tc without pr.data wrapper",
+      "beforeSnapshot": {
+        "revision": 209,
+        "baseVersion": 209,
+        "appliedDeltaCount": 0
+      },
+      "websocket": {
+        "path": "/s/delta",
+        "status": 200,
+        "type": "ack",
+        "version": 210
+      },
+      "firstHttpRead": {
+        "revision": 210,
+        "baseVersion": 209,
+        "appliedDeltaCount": 1
+      },
+      "compactedHttpRead": {
+        "revision": 210,
+        "baseVersion": 210,
+        "appliedDeltaCount": 0
+      },
+      "topLevelBlockIndex": 42,
+      "operationValues": [
+        {
+          "t": 9,
+          "p": [
+            42,
+            2,
+            1
+          ],
+          "pr": {
+            "fill": "#ECF9F0"
+          },
+          "ppr": {},
+          "v": 1,
+          "rt": "body"
+        }
+      ],
+      "cellUnchanged": true
+    },
+    {
+      "description": "t=9 directly targeting span[data-type='leaf'] path",
+      "beforeSnapshot": {
+        "revision": 207,
+        "baseVersion": 207,
+        "appliedDeltaCount": 0
+      },
+      "websocket": {
+        "path": "/s/delta",
+        "status": 200,
+        "type": "ack",
+        "version": 208
+      },
+      "compactedWithNextRevision": {
+        "revision": 209,
+        "baseVersion": 209,
+        "appliedDeltaCount": 0
+      },
+      "topLevelBlockIndex": 42,
+      "operationValues": [
+        {
+          "t": 9,
+          "p": [
+            42,
+            0,
+            1,
+            0,
+            0,
+            0
+          ],
+          "pr": {
+            "data": {
+              "data-type": "leaf",
+              "color": "#BB2626"
+            }
+          },
+          "ppr": {
+            "data": {
+              "data-type": "leaf"
+            }
+          },
+          "v": 1,
+          "rt": "body"
+        }
+      ],
+      "leafUnchanged": true
+    },
+    {
+      "description": "t=5 remove color mark with empty d:{} instead of exact current color value",
+      "beforeSnapshot": {
+        "revision": 216,
+        "baseVersion": 216,
+        "appliedDeltaCount": 0
+      },
+      "websocket": {
+        "path": "/s/delta",
+        "status": 200,
+        "type": "ack",
+        "version": 217
+      },
+      "firstHttpRead": {
+        "revision": 217,
+        "baseVersion": 216,
+        "appliedDeltaCount": 1
+      },
+      "compactedHttpRead": {
+        "revision": 217,
+        "baseVersion": 217,
+        "appliedDeltaCount": 0
+      },
+      "topLevelBlockIndex": 42,
+      "operationValues": [
+        {
+          "t": 5,
+          "p": [
+            42,
+            0,
+            1,
+            0,
+            0
+          ],
+          "o": 0,
+          "l": 6,
+          "m": {
+            "t": "color",
+            "d": {}
+          },
+          "v": 1,
+          "rt": "body"
+        }
+      ],
+      "leafUnchanged": true
+    }
+  ]
+}

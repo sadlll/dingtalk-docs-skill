@@ -24,20 +24,28 @@ import type { BlockLocatorOptions } from "./modes/target.js";
 
 /**
  * 共享文档安全写入管线：
- * 供 append、insert、replace、delete、overwrite、inline 更新模式共同复用。
+ * 供 append、insert、replace、delete、overwrite、inline、table-style 更新模式共同复用。
  *
  * 强制安全执行顺序：
  * 1. 纯 HTTP 读取目标文字文档，获取最新修订版本（Revision）、docKey、accessToken 与规范化块列表
- * 2. 乐观锁校验：inline 提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
+ * 2. 乐观锁校验：inline 与 table-style 提交必须传入 --revision 且强制校验；其余模式可用 --force 跳过前置校验
  * 3. 调用对应更新模式（Update Mode）处理器生成变更计划（OT 操作序列、目标块、新增块、风险评估、回读校验器）
  * 4. --dry-run 门禁：直接返回变更计划，零 WebSocket 建连、零远端写入
  * 5. 模式级写前硬护栏（如 overwrite 的 UNSUPPORTED_OVERWRITE_RISK）
  * 6. --yes 确认门禁：未显式传入 --yes 时拒绝提交，返回 CONFIRMATION_REQUIRED
  * 7. 原生 WebSocket /ws/editing/v3.2 提交 /create -> /s/delta -> ack
- * 8. 纯 HTTP 回读校验。inline 收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
+ * 8. 纯 HTTP 回读校验。inline 与 table-style 收到 ack 后如尚无可核验的压缩快照，返回已提交待核验
  */
 
-export const VALID_UPDATE_MODES = ["append", "insert", "replace", "delete", "overwrite", "inline"] as const;
+export const VALID_UPDATE_MODES = [
+  "append",
+  "insert",
+  "replace",
+  "delete",
+  "overwrite",
+  "inline",
+  "table-style",
+] as const;
 
 export type UpdateMode = (typeof VALID_UPDATE_MODES)[number];
 export type InsertPosition = "before" | "after";
@@ -104,6 +112,8 @@ export interface UpdatePlan {
   addedBlocks: BlockPreview[];
   removedBlocks?: BlockPreview[];
   riskSummary: UpdateRiskSummary;
+  /** 当目标节点已与预期结果完全一致时短路返回 no-op（零 WebSocket 连接、不递增修订版本） */
+  noOp?: boolean;
   /** 模式级写前阻断错误（例如 overwrite 在未传 --force 时命中保留块），允许 --dry-run 先预览风险，真正提交时阻断 */
   preWriteError?: CliError;
   /** 全部写前门禁（revision / --dry-run / preWriteError / --yes）通过后、WS 提交前的异步准备钩子（如本地 PNG 纯 HTTP 上传） */
@@ -133,6 +143,7 @@ export interface UpdatePlanContext extends BlockLocatorOptions {
   force: boolean;
   position?: InsertPosition;
   cell?: TableCellCoordinate;
+  redactText?: (text: string) => string;
   generateUuid?: () => string;
 }
 
@@ -263,16 +274,29 @@ export async function executeDocumentUpdate(
   if (cell && mode !== "inline") {
     throw new CliError("INVALID_ARGUMENT", "--row 与 --column 仅适用于 段内更新（--mode inline）的表格单元格替换。");
   }
-  if (mode === "inline" && !dryRun && yes && expectedRevision === undefined) {
-    throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）提交需要 --revision，请先预检并使用返回的 baseRevision。");
+  if (
+    (mode === "inline" || mode === "table-style") &&
+    !dryRun &&
+    yes &&
+    expectedRevision === undefined
+  ) {
+    const modeLabel =
+      mode === "inline"
+        ? "段内更新（--mode inline）"
+        : "表格着色（--mode table-style）";
+    throw new CliError(
+      "INVALID_ARGUMENT",
+      `${modeLabel}提交需要 --revision，请先预检并使用返回的 baseRevision。`,
+      { field: "revision" },
+    );
   }
 
-  // 0.5 在发起任何网络请求前通过已注册内容适配器执行同步 Fail-Fast 预检（如本地 PNG 校验）
+  // 0.5 在发起任何网络请求前执行同步 Fail-Fast 预检（如 table-style 声明式规则校验、本地 PNG 校验）
   const resolvedAdapterRegistry =
     adapterRegistry ?? createDefaultContentAdapterRegistry();
   if (mode !== "delete" && mode !== "inline") {
     for (const adapter of resolvedAdapterRegistry.listAdapters()) {
-      adapter.preflightUpdateContent?.(markdownContent, { contentBaseDir });
+      adapter.preflightUpdateContent?.(markdownContent, { mode, contentBaseDir });
     }
   }
 
@@ -284,14 +308,15 @@ export async function executeDocumentUpdate(
   });
 
   // 2. 乐观锁前置修订版本校验
+  const strictRevisionCheck = mode === "inline" || mode === "table-style";
   if (
     expectedRevision !== undefined &&
     expectedRevision !== current.revision &&
-    (mode === "inline" || !force)
+    (strictRevisionCheck || !force)
   ) {
     throw new CliError(
       "REVISION_CONFLICT",
-      `文档修订版本冲突：预期 revision=${expectedRevision}，服务端当前为 ${current.revision}。${mode === "inline" ? "请重新读取并预检。" : "请重新读取后再更新，或显式使用 --force 跳过前置版本校验。"}`,
+      `文档修订版本冲突：预期 revision=${expectedRevision}，服务端当前为 ${current.revision}。${strictRevisionCheck ? "请重新读取并预检。" : "请重新读取后再更新，或显式使用 --force 跳过前置版本校验。"}`,
       {
         stage: "pre_check",
         nodeId,
@@ -316,6 +341,7 @@ export async function executeDocumentUpdate(
     match,
     position,
     cell,
+    redactText: (text) => httpClient.redactor.redactString(text),
     generateUuid,
   };
 
@@ -357,6 +383,7 @@ export async function executeDocumentUpdate(
         mode: plan.mode,
         dryRun: true,
         applied: false,
+        ...(plan.noOp !== undefined ? { noOp: plan.noOp } : {}),
         baseRevision: current.revision,
         ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         forced: force,
@@ -374,6 +401,33 @@ export async function executeDocumentUpdate(
     throw plan.preWriteError;
   }
 
+  const requiresCompactedVerification =
+    plan.mode === "inline" || plan.mode === "table-style";
+
+  // 5.5 目标内容/样式已与预期完全一致时短路返回 no-op（零 WebSocket 连接、不递增修订版本）
+  if (plan.noOp) {
+    return {
+      nodeId,
+      transport: "http",
+      data: {
+        mode: plan.mode,
+        dryRun: false,
+        applied: false,
+        noOp: true,
+        baseRevision: current.revision,
+        newRevision: current.revision,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        forced: force,
+        verified: true,
+        ...(requiresCompactedVerification ? { verificationStatus: "verified" } : {}),
+        ...planBlocks,
+        operationCount: 0,
+        riskSummary: plan.riskSummary,
+        ...(plan.extraData ?? {}),
+      },
+    };
+  }
+
   // 6. 显式确认门禁（未传 --yes 拒绝建立 WS 或提交写入）
   if (!yes) {
     throw new CliError(
@@ -387,7 +441,7 @@ export async function executeDocumentUpdate(
         ...planBlocks,
         operationCount: plan.operations.length,
         riskSummary: plan.riskSummary,
-        ...(plan.mode === "inline" ? plan.extraData : {}),
+        ...(requiresCompactedVerification ? plan.extraData : {}),
       },
     );
   }
@@ -398,7 +452,6 @@ export async function executeDocumentUpdate(
   }
 
   // 7. 原生 WebSocket 提交增量操作序列
-  const isInline = plan.mode === "inline";
   let wsResult: SubmitCollabDeltaResult;
   try {
     wsResult = await submitCollabDelta({
@@ -412,15 +465,22 @@ export async function executeDocumentUpdate(
       WebSocketImpl,
     });
   } catch (error) {
-    if (!isInline || !(error instanceof CliError) || error.details?.submissionStatus !== "unknown") throw error;
+    if (
+      !requiresCompactedVerification ||
+      !(error instanceof CliError) ||
+      error.details?.submissionStatus !== "unknown"
+    ) {
+      throw error;
+    }
+    const repeatAction = plan.mode === "inline" ? "避免重复追加" : "避免重复提交";
     throw new CliError(
       error.errorCode,
-      `提交结果不明确。请先用 doc read 回读当前状态，避免重复追加。${error.message}`,
+      `提交结果不明确。请先用 doc read 回读当前状态，${repeatAction}。${error.message}`,
       { ...error.details, nodeId, mode, baseRevision: current.revision, ...(plan.extraData ?? {}) },
     );
   }
 
-  // 8. 写后自动纯 HTTP 回读。段内更新等待覆盖 ack 的压缩快照，再比较目标结构。
+  // 8. 写后自动纯 HTTP 回读。段内更新与表格着色等待覆盖 ack 的压缩快照，再比较目标结构。
   const acknowledgedWrite = {
     mode: plan.mode,
     dryRun: false,
@@ -441,10 +501,11 @@ export async function executeDocumentUpdate(
     try {
       readBack = await readDocumentNode({ nodeId, httpClient, registry: resolvedAdapterRegistry });
       readBackError = undefined;
-      snapshotCompacted = readBack.appliedDeltaCount === 0 &&
-        (!isInline || readBack.baseVersion >= wsResult.ackVersion);
+      snapshotCompacted =
+        readBack.appliedDeltaCount === 0 &&
+        (!requiresCompactedVerification || readBack.baseVersion >= wsResult.ackVersion);
     } catch (error) {
-      if (!isInline) throw error;
+      if (!requiresCompactedVerification) throw error;
       readBackError = httpClient.redactor.redactString(
         error instanceof Error ? error.message : String(error),
       );
@@ -463,7 +524,7 @@ export async function executeDocumentUpdate(
     } : {}),
     snapshotCompacted,
   };
-  if (!readBack || (isInline && !snapshotCompacted)) {
+  if (!readBack || (requiresCompactedVerification && !snapshotCompacted)) {
     return {
       nodeId,
       transport: "ws",
@@ -523,7 +584,7 @@ export async function executeDocumentUpdate(
       ...acknowledgedWrite,
       newRevision: readBack.revision,
       verified: true,
-      ...(isInline ? { verificationStatus: "verified" } : {}),
+      ...(requiresCompactedVerification ? { verificationStatus: "verified" } : {}),
       verification: {
         ...verificationSnapshot,
         readBackTransport: "http",
