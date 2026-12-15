@@ -69,6 +69,22 @@ export {
   type WhiteboardStageSpec,
 } from "./whiteboard.js";
 export {
+  TABLE_STYLE_SEMANTIC_COLORS,
+  parseTableStyleSpec,
+  planTableStyleUpdates,
+  resolveTableStyleColorValue,
+  type ParsedTableStyleRule,
+  type ParsedTableStyleSpec,
+  type PlanTableStyleResult,
+  type TableStyleCellChangePreview,
+  type TableStyleChangeSummary,
+  type TableStyleColorAction,
+  type TableStyleColorDimension,
+  type TableStyleConflictCell,
+  type TableStyleRuleTarget,
+  type TableStyleSemanticColor,
+} from "./table-style.js";
+export {
   markdownToAdoc,
   markdownToAdocBlocks,
   parseMarkdownInlines,
@@ -88,7 +104,15 @@ export const adocContentAdapter: ContentAdapter = {
   id: "adoc",
   displayName: "文字文档（adoc）",
   supportedRawContentTypes: [ADOC_RAW_CONTENT_TYPE],
-  supportedUpdateModes: ["append", "insert", "replace", "delete", "overwrite", "inline"],
+  supportedUpdateModes: [
+    "append",
+    "insert",
+    "replace",
+    "delete",
+    "overwrite",
+    "inline",
+    "table-style",
+  ],
   canHandle(rawContentType: string): boolean {
     return rawContentType === ADOC_RAW_CONTENT_TYPE;
   },

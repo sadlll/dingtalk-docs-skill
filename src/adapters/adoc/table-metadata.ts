@@ -182,7 +182,7 @@ export function hasCustomTextColorAttr(node: JsonMlElement): boolean {
   return false;
 }
 
-function formatCellTextPreview(
+export function formatCellTextPreview(
   cell: JsonMlElement,
   options: ReadTableMetadataOptions,
 ): string {

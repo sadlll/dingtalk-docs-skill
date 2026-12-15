@@ -1069,6 +1069,7 @@ describe("dtdoc doc update --mode append 原生 WebSocket 末尾追加、乐观�
       "delete",
       "overwrite",
       "inline",
+      "table-style",
     ]);
 
     // 2. 自定义 ContentAdapter 包装 adocContentAdapter 时，doc update 通过其 planUpdate 调度

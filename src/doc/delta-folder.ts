@@ -283,6 +283,25 @@ function applySingleOperation(
       const nextProps = isPlainObject(opValue.pr) ? opValue.pr : {};
       const prevProps = isPlainObject(opValue.ppr) ? opValue.ppr : {};
 
+      // 钉钉表格单元格等属性更新将属性包裹在 pr.data / ppr.data 中，服务端压缩后展平至节点 attrs
+      if (isPlainObject(nextProps.data) || isPlainObject(prevProps.data)) {
+        const nextData = isPlainObject(nextProps.data) ? nextProps.data : {};
+        const prevData = isPlainObject(prevProps.data) ? prevProps.data : {};
+        for (const prevKey of Object.keys(prevData)) {
+          if (!(prevKey in nextData)) {
+            delete attrs[prevKey];
+          }
+        }
+        for (const [key, value] of Object.entries(nextData)) {
+          if (value === undefined) {
+            delete attrs[key];
+          } else {
+            attrs[key] = deepClone(value);
+          }
+        }
+        return;
+      }
+
       // 若属性出现在 ppr 但未出现在 pr，视为属性移除
       for (const prevKey of Object.keys(prevProps)) {
         if (!(prevKey in nextProps)) {
