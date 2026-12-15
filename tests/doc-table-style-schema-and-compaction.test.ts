@@ -53,10 +53,35 @@ function loadFixture(): TableStyleCompactionFixture {
 }
 
 function wrapCellInTable(cell: JsonMlElement): JsonMlElement {
+  const attrs = (cell[1] ?? {}) as Record<string, unknown>;
+  const colSpan = typeof attrs.colSpan === "number" && attrs.colSpan >= 1 ? attrs.colSpan : 1;
+  const rowSpan = typeof attrs.rowSpan === "number" && attrs.rowSpan >= 1 ? attrs.rowSpan : 1;
+  const makeHiddenCell = (r: number, c: number): JsonMlElement => [
+    "tc",
+    { uuid: `test-hidden-tc-${r}-${c}`, colSpan: 1, rowSpan: 1, hidden: true },
+    [
+      "p",
+      { uuid: `test-hidden-p-${r}-${c}` },
+      ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]],
+    ],
+  ];
+  const rows: JsonMlElement[] = [];
+  for (let r = 0; r < rowSpan; r += 1) {
+    const rowCells: JsonMlElement[] = [];
+    for (let c = 0; c < colSpan; c += 1) {
+      rowCells.push(r === 0 && c === 0 ? cell : makeHiddenCell(r, c));
+    }
+    rows.push(["tr", { uuid: `test-tr-${r + 1}` }, ...rowCells]);
+  }
   return [
     "table",
-    { uuid: "test-table-1", colsWidth: [180], styleId: 0, tblLook: 0 },
-    ["tr", { uuid: "test-tr-1" }, cell],
+    {
+      uuid: "test-table-1",
+      colsWidth: Array.from({ length: colSpan }, () => 180),
+      styleId: 0,
+      tblLook: 0,
+    },
+    ...rows,
   ];
 }
 

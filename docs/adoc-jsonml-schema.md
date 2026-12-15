@@ -408,6 +408,98 @@ Chrome 模拟上述两个时区并禁用缓存硬刷新后，事项都显示 12 
 
 > 工程实现说明：本地增量折叠器 `src/doc/delta-folder.ts` 已实现 `t: 9` 的 `pr.data` 展平与 `t: 0` / `t: 5` 标记增删折叠，并通过 `tests/doc-table-style-schema-and-compaction.test.ts` 与 `tests/doc-update-table-style.test.ts` 基于 #50 实测压缩样本验证与上述真实服务端压缩结果一致。
 
+### 9. 表格单元格合并与拆分（#57）
+
+本节记录真实钉钉沙盒文档经网页编辑器原生操作录制、纯协议 WebSocket 协同增量验证、服务端快照压缩（`baseVersion === revision`、`appliedDeltaCount === 0`）与网页阅读态/编辑态禁用缓存硬刷新双验收后的表格合并与拆分协议规范，完整脱敏样本见 [adoc-table-merge-compaction.json](../tests/fixtures/adoc-table-merge-compaction.json)。
+
+#### 9.1 两种并存的合并表格结构模型
+
+1. **现代钉钉网页编辑器原生模型（`hidden: true` 全矩阵占位，#57 实测权威写侧结构）**
+   - 表格中每一行 `tr` 始终保留完整 `columnCount` 个物理 `tc` 节点，合并与拆分全程不删除也不增插 `tc`。
+   - 合并区域左上角起点格携带 `{ uuid, ..., rowSpan: R, colSpan: C }`（省略 `hidden` 或 `hidden: false`）。
+   - 合并区域内所有被覆盖的非左上角单元格原位保留在各自 `tr[r]` 的 `tc[c]` 槽位，携带 `{ uuid, ..., rowSpan: 1, colSpan: 1, hidden: true }` 及一个空占位段落 `p`。
+   - 不写入 `vMerge`，也不会产生尾部零宽空占位 `tc`。
+2. **历史 / OOXML 导入模型（`vMerge: "continue"` + 可选尾部零宽空 `tc`，见 §7 与 §8）**
+   - 同行横向被覆盖格省略，跨行纵向延续格携带 `{ uuid, colSpan: <起点列跨度>, rowSpan: 1, vMerge: "continue" }`，行尾可能保留多余的 `1×1` 零宽空占位 `tc`。
+   - 同一张表格内严禁混用 `hidden: true` 与 `vMerge: "continue"`；且超出 `colsWidth.length` 的尾部溢出单元格仅在历史压缩表格且满足 `1×1` 空段落时合法。
+
+#### 9.2 原地合并（`merge`）WebSocket 增量序列
+
+- **起点格与被覆盖格属性更新（`t: 9`）**：使用与 §8.1 相同的 `pr.data` / `ppr.data` + `ppr.type: "table-cell"` 包装，将起点格更新为目标 `rowSpan` / `colSpan`，将被覆盖格更新为 `rowSpan: 1, colSpan: 1, hidden: true`。
+- **原生非空单元格内容拼接（`t: 4` 移动节点 + `t: 1` 补空段落）**：钉钉网页编辑器按行优先顺序发出 `t: 4`（`p` 为源块路径、`np` 为目标路径）将非空被合入格的内部块无损移入左上角单元格末尾，随后用 `t: 1` 在原被合入格补回一个空段落 `p`；若被合入格原本为空，则仅发 `t: 9` 标记 `hidden: true`：
+
+```json
+[
+  {
+    "t": 9,
+    "p": [42, 0, 0],
+    "pr": { "data": { "uuid": "<originTcUuid>", "fill": "#E8F2FE", "rowSpan": 1, "colSpan": 2 } },
+    "ppr": { "data": { "uuid": "<originTcUuid>", "fill": "#E8F2FE" }, "type": "table-cell" },
+    "v": 1,
+    "rt": "body"
+  },
+  {
+    "t": 9,
+    "p": [42, 0, 1],
+    "pr": { "data": { "uuid": "<coveredTcUuid>", "fill": "#FFF3CE", "rowSpan": 1, "colSpan": 1, "hidden": true } },
+    "ppr": { "data": { "uuid": "<coveredTcUuid>", "fill": "#FFF3CE" }, "type": "table-cell" },
+    "v": 1,
+    "rt": "body"
+  },
+  {
+    "t": 4,
+    "p": [42, 0, 1, 0],
+    "np": [42, 0, 0, 1],
+    "v": 1,
+    "rt": "body"
+  },
+  {
+    "t": 1,
+    "p": [42, 0, 1, 0],
+    "n": ["p", { "uuid": "<emptyPUuid>" }, ["span", { "data-type": "text" }, ["span", { "data-type": "leaf" }, ""]]],
+    "v": 1,
+    "rt": "body"
+  }
+]
+```
+
+- **纯协议 `keep-top-left` 丢弃内容（`t: 6` + `t: 1`）**：对非空被合入格不发 `t: 4`，改发 `t: 6` 删除原内部块并用 `t: 1` 补回空段落 `p`（实测修订版本 242→243 压缩存活且阅读态/编辑态硬刷新渲染一致）。
+- **二次包含合并**：当选区完整包含既有合并单元格（如已纵向合并 `(2,1)–(3,1)` 后再扩展合并为 `(2,1)–(3,2)`）时，更新起点格跨度为 `rowSpan: 2, colSpan: 2`，仅对新增被覆盖格标记 `hidden: true` 并处理其内容；原已隐藏格保持不变。
+
+#### 9.3 原地拆分（`split`）、带底色格底色表现与简单表格回归
+
+- **钉钉原生拆分与带底色格继承规则（已实测锁定）**：
+  - 钉钉原生「拆分单元格」对合并区域内每个物理 `tc` 发出 `t: 9`，仅更新 `rowSpan: 1, colSpan: 1, hidden: false`，**不改写任何物理 `tc` 既有的 `fill` 属性**；原合并格内全部段落保留在左上角格，新拆出格显示空段落。
+  - 在钉钉网页编辑器中给**已合并单元格**着色（实测 `#F9DDB2`）时，编辑器会向该合并区域的**全部物理 `tc`（含全部 `hidden: true` 被覆盖格）**同时写入该 `fill`。因此拆分「合并后着色的单元格」时，新拆出的所有单元格均继承该底色（网页渲染为 `rgb(249, 221, 178)`）。
+  - 若底色是在合并**之前**分别设置在各格上的（如 `(1,1)` `#E8F2FE` 与 `(1,2)` `#FFF3CE`，或 `(2,1)` `#ECF9F0` 与其余无底色格），原生合并不会改写被隐藏格的 `fill`，拆分后各物理格分别显露各自原有底色（原无底色格保持无底色，原有底色格恢复其原底色）。
+- **纯协议省略 `hidden` 键恢复普通简单表格**：钉钉原生拆分会在 `tc[1]` 上残留 `"hidden": false`；实测表明，纯协议拆分时在 `pr.data` 中**省略 `hidden` 键**（同时在 `ppr.data` 保留 `"hidden": true`），服务端压缩后会彻底删除 `hidden` 属性，使全表拆回 `1×1` 且无自定义着色、单段落的表格自动回归普通简单表格（`opaque: false`），且阅读态与编辑态硬刷新渲染均正常：
+
+```json
+{
+  "t": 9,
+  "p": [43, 0, 1],
+  "pr": { "data": { "uuid": "<coveredTcUuid>", "rowSpan": 1, "colSpan": 1 } },
+  "ppr": { "data": { "uuid": "<coveredTcUuid>", "rowSpan": 1, "colSpan": 1, "hidden": true }, "type": "table-cell" },
+  "v": 1,
+  "rt": "body"
+}
+```
+
+#### 9.4 沙盒压缩与双态渲染实测记录
+
+| 实测项 | 写前修订版本 | 服务端确认 | 压缩回读 `baseVersion / appliedDeltaCount` | 双态硬刷新与保真结论 |
+| --- | ---: | ---: | --- | --- |
+| 原生横向合并（非空拼接 + 异色底色） | 231 | 232 | 随 235 压缩 `235 / 0` | `(1,1)` 1×2 底色 `#E8F2FE`，含两段；`(1,2)` `hidden: true` |
+| 原生纵向合并（顶格着色 + 底格为空） | 232 | 233 | 随 235 压缩 `235 / 0` | `(2,1)` 2×1 底色 `#ECF9F0`；`(3,1)` `hidden: true` |
+| 原生矩形 2×2 合并（4 格非空 + 异色底色） | 233 | 234 | 随 235 压缩 `235 / 0` | `(2,3)` 2×2 底色 `#F0EBF7`，`t: 4` 按行优先拼入 4 段 |
+| 原生二次包含合并（吸收既有纵向合并格） | 234 | 235 | `235 / 0` | `(2,1)` 扩为 2×2，其余 42 块与 `(4,4)` 未触及底色全保真；阅读/编辑双态渲染一致 |
+| 原生拆分带底色横向与矩形合并格至全 `1×1` | 235 | 236–238 | `238 / 0` | 各格恢复自身物理 `fill`（原无底色保持无色，原异色恢复原色）；阅读/编辑双态一致 |
+| 原生给已合并 2×2 格着色后拆分 | 238 | 239–242 | `242 / 0` | 着色时写入 4 个物理 `tc`，拆分后 4 格全部保留 `#F9DDB2`（`rgb(249, 221, 178)`） |
+| 纯协议 `keep-top-left` 2×2 合并（`t: 9 + t: 6 + t: 1`） | 242 | 243 | `243 / 0` | 2×2 合并存活，仅保留左上角内容，阅读/编辑硬刷新渲染一致 |
+| 纯协议省略 `hidden` 拆回全 `1×1` | 243 | 244 | `244 / 0` | `hidden` 键彻底移除，自动恢复 `opaque: false` 简单表格，阅读/编辑硬刷新渲染一致 |
+
+> 工程实现说明：本地增量折叠器 `src/doc/delta-folder.ts` 已新增 `t: 4`（节点移动 `p -> np`）支持，离线校验器 `tests/helpers/adoc-jsonml-validator.ts` 已覆盖现代 `hidden: true` 全矩阵模型与历史 `vMerge: "continue"` + 尾部零宽空占位 `tc` 模型的合法与非法结构校验，并通过 `tests/doc-table-merge-schema-and-compaction.test.ts` 验证全量压缩样本折叠逐字段一致。
+
 ## 配套确定性校验与沙盒回归
 
 - 离线确定性校验：`tests/helpers/adoc-jsonml-validator.ts`（`validateAdocBlocksSchema`）与 `tests/helpers/fake-alidocs-server.ts` 压缩过滤。
