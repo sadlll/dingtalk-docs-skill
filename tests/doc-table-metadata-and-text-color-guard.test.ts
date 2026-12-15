@@ -961,7 +961,9 @@ describe("表格读侧结构化元数据与文字色保留块保护 (#51)", () =
             buildLeafCell("tc-cl-3", "p-cl-3", "普通", {
               leafAttrs: { italic: true, strike: false, color: null },
             }),
-            buildLeafCell("tc-cl-4", "p-cl-4", "已清除"),
+            buildLeafCell("tc-cl-4", "p-cl-4", "已清除", {
+              leafAttrs: { bold: null, italic: null, strike: null },
+            }),
           ],
         ],
       ]),
@@ -1003,6 +1005,59 @@ describe("表格读侧结构化元数据与文字色保留块保护 (#51)", () =
     expect(JSON.parse(clearedOverwriteRes.stdout)).toMatchObject({
       ok: true,
       data: { applied: true, verified: true, requiresForce: false },
+    });
+
+    // wrapper span[data-type="text"] 上的非颜色样式属性（如 fontSize）也应一致触发自定义文字样式保护
+    const wrapperStyledNodeId = "nodeTableWrapperSpanStyle03";
+    server.setDocument({
+      nodeId: wrapperStyledNodeId,
+      title: "文本包裹 span 非颜色样式保护测试",
+      baseVersion: 8,
+      packageContent: buildAdocPackage([
+        [
+          "table",
+          { uuid: "blk-wrapper-style-table", colsWidth: [160, 200] },
+          [
+            "tr",
+            { uuid: "tr-ws-1" },
+            buildLeafCell("tc-ws-1", "p-ws-1", "项", { leafAttrs: { bold: true } }),
+            buildLeafCell("tc-ws-2", "p-ws-2", "值", { leafAttrs: { bold: true } }),
+          ],
+          [
+            "tr",
+            { uuid: "tr-ws-2" },
+            buildLeafCell("tc-ws-3", "p-ws-3", "包裹字号"),
+            [
+              "tc",
+              { uuid: "tc-ws-4" },
+              [
+                "p",
+                { uuid: "p-ws-4" },
+                [
+                  "span",
+                  { "data-type": "text", fontSize: 18 },
+                  ["span", { "data-type": "leaf" }, "大字包裹"],
+                ],
+              ],
+            ],
+          ],
+        ],
+      ]),
+    });
+
+    const wrapperReadRes = await runCli(
+      ["doc", "read", wrapperStyledNodeId, "--format", "json", "--omit-raw"],
+      { env },
+    );
+    expect(wrapperReadRes.exitCode, wrapperReadRes.stdout).toBe(0);
+    const wrapperData = JSON.parse(wrapperReadRes.stdout).data;
+    expect(wrapperData.opaqueBlockCount).toBe(1);
+    expect(wrapperData.blocks[0]).toMatchObject({
+      blockId: "blk-wrapper-style-table",
+      type: "table",
+      opaque: true,
+      opaqueSubtype: "complex_table",
+      opaqueSummary: "2行×2列，自定义文字样式 · 首行：项 | 值",
     });
   });
 });

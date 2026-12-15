@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -20,24 +21,96 @@ interface ExtractedImport {
   isTypeOnly: boolean;
 }
 
-const STATIC_IMPORT_RE =
-  /(?:^|\n)\s*(?:import|export)\s+(type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
-const DYNAMIC_IMPORT_RE = /\bimport\(\s*["']([^"']+)["']\s*\)/g;
+function isTypeOnlyImportClause(clause: ts.ImportClause | undefined): boolean {
+  if (!clause) {
+    return false;
+  }
+  if (clause.isTypeOnly) {
+    return true;
+  }
+  if (clause.name) {
+    return false;
+  }
+  const bindings = clause.namedBindings;
+  if (bindings && ts.isNamedImports(bindings) && bindings.elements.length > 0) {
+    return bindings.elements.every((el) => el.isTypeOnly);
+  }
+  return false;
+}
 
-function extractImportSpecifiers(source: string): ExtractedImport[] {
+function isTypeOnlyExportDeclaration(node: ts.ExportDeclaration): boolean {
+  if (node.isTypeOnly) {
+    return true;
+  }
+  const clause = node.exportClause;
+  if (clause && ts.isNamedExports(clause) && clause.elements.length > 0) {
+    return clause.elements.every((el) => el.isTypeOnly);
+  }
+  return false;
+}
+
+function extractImportSpecifiers(
+  source: string,
+  fileName = "module.ts",
+): ExtractedImport[] {
+  const sourceFile = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
   const results: ExtractedImport[] = [];
-  for (const match of source.matchAll(STATIC_IMPORT_RE)) {
-    results.push({
-      isTypeOnly: Boolean(match[1]),
-      specifier: match[2]!,
-    });
-  }
-  for (const match of source.matchAll(DYNAMIC_IMPORT_RE)) {
-    results.push({
-      isTypeOnly: false,
-      specifier: match[1]!,
-    });
-  }
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      results.push({
+        specifier: node.moduleSpecifier.text,
+        isTypeOnly: isTypeOnlyImportClause(node.importClause),
+      });
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      results.push({
+        specifier: node.moduleSpecifier.text,
+        isTypeOnly: isTypeOnlyExportDeclaration(node),
+      });
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteral(node.moduleReference.expression)
+    ) {
+      results.push({
+        specifier: node.moduleReference.expression.text,
+        isTypeOnly: node.isTypeOnly,
+      });
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+      const firstArg = node.arguments[0];
+      if (firstArg && ts.isStringLiteralLike(firstArg)) {
+        results.push({
+          specifier: firstArg.text,
+          isTypeOnly: false,
+        });
+      }
+    } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      results.push({
+        specifier: node.argument.literal.text,
+        isTypeOnly: true,
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
   return results;
 }
 
@@ -77,7 +150,7 @@ function findAdocBoundaryViolations(
     const fileRel = path.relative(SRC_ROOT, fileAbs).split(path.sep).join("/");
     const allowed = allowedRelImportsByFile[fileRel];
     const source = fs.readFileSync(fileAbs, "utf8");
-    for (const imp of extractImportSpecifiers(source)) {
+    for (const imp of extractImportSpecifiers(source, fileAbs)) {
       const targetRel = resolveImportToSrcRel(fileAbs, imp.specifier);
       if (!targetRel?.startsWith("adapters/adoc/")) {
         continue;
@@ -121,7 +194,7 @@ describe("architecture layer boundary guardrails", () => {
     for (const fileAbs of adocFiles) {
       const fileRel = path.relative(SRC_ROOT, fileAbs).split(path.sep).join("/");
       const source = fs.readFileSync(fileAbs, "utf8");
-      for (const imp of extractImportSpecifiers(source)) {
+      for (const imp of extractImportSpecifiers(source, fileAbs)) {
         if (imp.isTypeOnly) {
           continue;
         }
@@ -138,14 +211,33 @@ describe("architecture layer boundary guardrails", () => {
     expect(violations).toEqual([]);
   });
 
-  it("detects both static and dynamic private adoc imports in boundary scanner", () => {
+  it("detects static, re-export, inline type-only, and dynamic imports accurately via AST without cross-statement or string/comment false positives", () => {
     const syntheticSource = [
       'import { readTableMetadata } from "../adapters/adoc/table-metadata.js";',
       'import type { JsonMlElement } from "../adapters/types.js";',
+      'import { type TableCell, type TableRow } from "../transport/http-client.js";',
+      'import { type SessionInfo, loadSession } from "../auth/session-store.js";',
+      'export type { Foo } from "../transport/ws-client.js";',
+      'export { type Bar } from "../auth/types.js";',
+      'export { helper } from "../adapters/adoc/jsonml.js";',
+      'import { ok } from "./ok.js"; const decoy = "something from \'../adapters/adoc/decoy.js\'";',
+      '// import { commented } from "../adapters/adoc/commented.js";',
       'const mod = await import("../adapters/adoc/table-style.js");',
     ].join("\n");
 
     const extracted = extractImportSpecifiers(syntheticSource);
+    expect(extracted).toEqual([
+      { specifier: "../adapters/adoc/table-metadata.js", isTypeOnly: false },
+      { specifier: "../adapters/types.js", isTypeOnly: true },
+      { specifier: "../transport/http-client.js", isTypeOnly: true },
+      { specifier: "../auth/session-store.js", isTypeOnly: false },
+      { specifier: "../transport/ws-client.js", isTypeOnly: true },
+      { specifier: "../auth/types.js", isTypeOnly: true },
+      { specifier: "../adapters/adoc/jsonml.js", isTypeOnly: false },
+      { specifier: "./ok.js", isTypeOnly: false },
+      { specifier: "../adapters/adoc/table-style.js", isTypeOnly: false },
+    ]);
+
     const fakeFileAbs = path.join(SRC_ROOT, "doc", "update-pipeline.ts");
     const adocTargets = extracted
       .map((imp) => resolveImportToSrcRel(fakeFileAbs, imp.specifier))
@@ -153,6 +245,7 @@ describe("architecture layer boundary guardrails", () => {
 
     expect(adocTargets).toEqual([
       "adapters/adoc/table-metadata.ts",
+      "adapters/adoc/jsonml.ts",
       "adapters/adoc/table-style.ts",
     ]);
   });

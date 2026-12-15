@@ -556,9 +556,16 @@ export async function runLiveWriteSmoke(
 
   let renamedToTemp = false;
   const mismatches: string[] = [];
+  const coreMismatches: string[] = [];
   let failureExitCode = 0;
   let failureErrorCode: ErrorCode | undefined;
   let failureMessage: string | undefined;
+  let coreFailed = false;
+
+  const recordCoreMismatch = (message: string): void => {
+    coreMismatches.push(message);
+    mismatches.push(message);
+  };
 
   let compactedData: Record<string, unknown> | undefined;
   let expectedBlockCount: number | undefined;
@@ -576,10 +583,14 @@ export async function runLiveWriteSmoke(
     exitCode: number,
     errorCode: ErrorCode,
     message: string,
+    isCoreFailure = false,
   ): void => {
     failureExitCode = exitCode || 1;
     failureErrorCode = errorCode;
     failureMessage = message;
+    if (isCoreFailure) {
+      coreFailed = true;
+    }
     emitStderr(`[smoke:live:write] ${message}`);
   };
 
@@ -694,6 +705,8 @@ export async function runLiveWriteSmoke(
       if (remaining.length > 0) {
         errors.push(`清理后仍残留临时块：${remaining.join(", ")}`);
       }
+    } else {
+      errors.push(`清理后回读校验失败：${finalRead.message}`);
     }
 
     if (errors.length > 0) {
@@ -704,21 +717,73 @@ export async function runLiveWriteSmoke(
     return { cleanedUp: true };
   };
 
-  const runInlineSuite = async (): Promise<LiveWriteSmokeSuiteResult> => {
+  interface TempBlockSuiteContext {
+    suiteMismatches: string[];
+    tempBlockIds: string[];
+    getLastCompacted: () => Record<string, unknown> | undefined;
+    setLastCompacted: (data: Record<string, unknown>) => void;
+  }
+
+  const runTempBlockSuite = async (
+    suiteLabel: string,
+    execute: (ctx: TempBlockSuiteContext) => Promise<void>,
+  ): Promise<LiveWriteSmokeSuiteResult> => {
     const suiteMismatches: string[] = [];
     const tempBlockIds: string[] = [];
     let lastCompacted: Record<string, unknown> | undefined;
+    let cleanupResult: { cleanedUp: boolean; cleanupError?: string } = {
+      cleanedUp: true,
+    };
 
     try {
+      await execute({
+        suiteMismatches,
+        tempBlockIds,
+        getLastCompacted: () => lastCompacted,
+        setLastCompacted: (data) => {
+          lastCompacted = data;
+        },
+      });
+    } catch (err) {
+      suiteMismatches.push(
+        `${suiteLabel} 套件异常：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      cleanupResult = await cleanupTempBlocks(tempBlockIds);
+      if (!cleanupResult.cleanedUp && cleanupResult.cleanupError) {
+        suiteMismatches.push(cleanupResult.cleanupError);
+      }
+    }
+
+    const appliedDeltaCount =
+      typeof lastCompacted?.appliedDeltaCount === "number"
+        ? lastCompacted.appliedDeltaCount
+        : undefined;
+    const compacted = appliedDeltaCount === 0;
+    const { cleanedUp, cleanupError } = cleanupResult;
+
+    return {
+      ok: suiteMismatches.length === 0 && compacted && cleanedUp,
+      compacted,
+      cleanedUp,
+      ...(typeof lastCompacted?.revision === "number"
+        ? { revision: lastCompacted.revision }
+        : {}),
+      ...(typeof lastCompacted?.baseVersion === "number"
+        ? { baseVersion: lastCompacted.baseVersion }
+        : {}),
+      ...(appliedDeltaCount !== undefined ? { appliedDeltaCount } : {}),
+      ...(cleanupError ? { cleanupError } : {}),
+      ...(suiteMismatches.length > 0 ? { mismatches: suiteMismatches } : {}),
+    };
+  };
+
+  const runInlineSuite = (): Promise<LiveWriteSmokeSuiteResult> =>
+    runTempBlockSuite("inline", async (ctx) => {
       const initialRead = await waitForCompactedRead();
       if (!initialRead.ok) {
-        suiteMismatches.push(`inline 预读失败：${initialRead.message}`);
-        return {
-          ok: false,
-          compacted: false,
-          cleanedUp: true,
-          mismatches: suiteMismatches,
-        };
+        ctx.suiteMismatches.push(`inline 预读失败：${initialRead.message}`);
+        return;
       }
       const existingIds = new Set(
         extractBlocks(initialRead.data)
@@ -750,34 +815,24 @@ export async function runLiveWriteSmoke(
         "--yes",
       ]);
       if (appendRes.exitCode !== 0 || !appendRes.response.ok) {
-        suiteMismatches.push(
+        ctx.suiteMismatches.push(
           `inline 探针块追加失败：${!appendRes.response.ok ? appendRes.response.message : appendRes.stderr}`,
         );
-        return {
-          ok: false,
-          compacted: false,
-          cleanedUp: true,
-          mismatches: suiteMismatches,
-        };
+        return;
       }
 
       const afterAppend = await waitForCompactedRead();
       if (!afterAppend.ok) {
-        suiteMismatches.push(`inline 追加后回读失败：${afterAppend.message}`);
-        return {
-          ok: false,
-          compacted: false,
-          cleanedUp: true,
-          mismatches: suiteMismatches,
-        };
+        ctx.suiteMismatches.push(`inline 追加后回读失败：${afterAppend.message}`);
+        return;
       }
-      lastCompacted = afterAppend.data;
+      ctx.setLastCompacted(afterAppend.data);
       const newBlocks = extractBlocks(afterAppend.data).filter(
         (b) => typeof b.blockId === "string" && !existingIds.has(b.blockId),
       );
       for (const b of newBlocks) {
         if (typeof b.blockId === "string") {
-          tempBlockIds.push(b.blockId);
+          ctx.tempBlockIds.push(b.blockId);
         }
       }
       const paraBlock = newBlocks.find(
@@ -787,13 +842,8 @@ export async function runLiveWriteSmoke(
         (b) => b.type === "table" && typeof b.blockId === "string",
       );
       if (!paraBlock || !tableBlock) {
-        suiteMismatches.push("inline 未找到追加的探针段落或表格块");
-        return {
-          ok: false,
-          compacted: afterAppend.data.appliedDeltaCount === 0,
-          cleanedUp: false,
-          mismatches: suiteMismatches,
-        };
+        ctx.suiteMismatches.push("inline 未找到追加的探针段落或表格块");
+        return;
       }
 
       const paraId = paraBlock.blockId as string;
@@ -819,33 +869,34 @@ export async function runLiveWriteSmoke(
         "--yes",
       ]);
       if (step1.exitCode !== 0 || !step1.response.ok) {
-        suiteMismatches.push(
+        ctx.suiteMismatches.push(
           `inline 段尾追加失败：${!step1.response.ok ? step1.response.message : step1.stderr}`,
         );
       }
 
       const afterStep1 = await waitForCompactedRead();
       if (!afterStep1.ok) {
-        suiteMismatches.push(`inline 段尾追加回读失败：${afterStep1.message}`);
+        ctx.suiteMismatches.push(`inline 段尾追加回读失败：${afterStep1.message}`);
       } else {
-        lastCompacted = afterStep1.data;
+        ctx.setLastCompacted(afterStep1.data);
         const p1 = extractBlocks(afterStep1.data).find((b) => b.blockId === paraId);
         if (
           afterStep1.data.appliedDeltaCount !== 0 ||
           typeof p1?.text !== "string" ||
           !p1.text.includes("段内原词（已追加）")
         ) {
-          suiteMismatches.push(
+          ctx.suiteMismatches.push(
             `inline 段尾追加压缩核验失败（appliedDeltaCount=${String(afterStep1.data.appliedDeltaCount)}，text=${String(p1?.text ?? "")}）`,
           );
         }
       }
 
       // 2. 段内替换
-      if (suiteMismatches.length === 0 && lastCompacted) {
+      const afterStep1Data = ctx.getLastCompacted();
+      if (ctx.suiteMismatches.length === 0 && afterStep1Data) {
         const rev2 =
-          typeof lastCompacted.revision === "number"
-            ? lastCompacted.revision
+          typeof afterStep1Data.revision === "number"
+            ? afterStep1Data.revision
             : rev1 + 1;
         const step2 = await invokeDtdoc([
           "doc",
@@ -864,22 +915,22 @@ export async function runLiveWriteSmoke(
           "--yes",
         ]);
         if (step2.exitCode !== 0 || !step2.response.ok) {
-          suiteMismatches.push(
+          ctx.suiteMismatches.push(
             `inline 段内替换失败：${!step2.response.ok ? step2.response.message : step2.stderr}`,
           );
         }
         const afterStep2 = await waitForCompactedRead();
         if (!afterStep2.ok) {
-          suiteMismatches.push(`inline 段内替换回读失败：${afterStep2.message}`);
+          ctx.suiteMismatches.push(`inline 段内替换回读失败：${afterStep2.message}`);
         } else {
-          lastCompacted = afterStep2.data;
+          ctx.setLastCompacted(afterStep2.data);
           const p2 = extractBlocks(afterStep2.data).find((b) => b.blockId === paraId);
           if (
             afterStep2.data.appliedDeltaCount !== 0 ||
             typeof p2?.text !== "string" ||
             !p2.text.includes("段内新词（已追加）")
           ) {
-            suiteMismatches.push(
+            ctx.suiteMismatches.push(
               `inline 段内替换压缩核验失败（appliedDeltaCount=${String(afterStep2.data.appliedDeltaCount)}，text=${String(p2?.text ?? "")}）`,
             );
           }
@@ -887,10 +938,11 @@ export async function runLiveWriteSmoke(
       }
 
       // 3. 表格单元格替换
-      if (suiteMismatches.length === 0 && lastCompacted) {
+      const afterStep2Data = ctx.getLastCompacted();
+      if (ctx.suiteMismatches.length === 0 && afterStep2Data) {
         const rev3 =
-          typeof lastCompacted.revision === "number"
-            ? lastCompacted.revision
+          typeof afterStep2Data.revision === "number"
+            ? afterStep2Data.revision
             : rev1 + 2;
         const step3 = await invokeDtdoc([
           "doc",
@@ -913,15 +965,15 @@ export async function runLiveWriteSmoke(
           "--yes",
         ]);
         if (step3.exitCode !== 0 || !step3.response.ok) {
-          suiteMismatches.push(
+          ctx.suiteMismatches.push(
             `inline 表格单元格替换失败：${!step3.response.ok ? step3.response.message : step3.stderr}`,
           );
         }
         const afterStep3 = await waitForCompactedRead();
         if (!afterStep3.ok) {
-          suiteMismatches.push(`inline 表格替换回读失败：${afterStep3.message}`);
+          ctx.suiteMismatches.push(`inline 表格替换回读失败：${afterStep3.message}`);
         } else {
-          lastCompacted = afterStep3.data;
+          ctx.setLastCompacted(afterStep3.data);
           const t3 = extractBlocks(afterStep3.data).find((b) => b.blockId === tableId);
           const cells =
             isPlainObject(t3?.table) && Array.isArray(t3.table.cells)
@@ -935,61 +987,20 @@ export async function runLiveWriteSmoke(
             afterStep3.data.appliedDeltaCount !== 0 ||
             cell21?.textPreview !== "单元格新词"
           ) {
-            suiteMismatches.push(
+            ctx.suiteMismatches.push(
               `inline 表格单元格压缩核验失败（appliedDeltaCount=${String(afterStep3.data.appliedDeltaCount)}，cell(2,1)=${String(cell21?.textPreview ?? "")}）`,
             );
           }
         }
       }
-    } catch (err) {
-      suiteMismatches.push(
-        `inline 套件异常：${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      const cleanup = await cleanupTempBlocks(tempBlockIds);
-      if (!cleanup.cleanedUp && cleanup.cleanupError) {
-        suiteMismatches.push(cleanup.cleanupError);
-      }
-    }
+    });
 
-    const appliedDeltaCount =
-      typeof lastCompacted?.appliedDeltaCount === "number"
-        ? lastCompacted.appliedDeltaCount
-        : undefined;
-    const compacted = appliedDeltaCount === 0;
-    const cleanedUp = !suiteMismatches.some(
-      (m) => m.includes("删除临时块") || m.includes("残留临时块"),
-    );
-    return {
-      ok: suiteMismatches.length === 0 && compacted && cleanedUp,
-      compacted,
-      cleanedUp,
-      ...(typeof lastCompacted?.revision === "number"
-        ? { revision: lastCompacted.revision }
-        : {}),
-      ...(typeof lastCompacted?.baseVersion === "number"
-        ? { baseVersion: lastCompacted.baseVersion }
-        : {}),
-      ...(appliedDeltaCount !== undefined ? { appliedDeltaCount } : {}),
-      ...(suiteMismatches.length > 0 ? { mismatches: suiteMismatches } : {}),
-    };
-  };
-
-  const runTableStyleSuite = async (): Promise<LiveWriteSmokeSuiteResult> => {
-    const suiteMismatches: string[] = [];
-    const tempBlockIds: string[] = [];
-    let lastCompacted: Record<string, unknown> | undefined;
-
-    try {
+  const runTableStyleSuite = (): Promise<LiveWriteSmokeSuiteResult> =>
+    runTempBlockSuite("table-style", async (ctx) => {
       const initialRead = await waitForCompactedRead();
       if (!initialRead.ok) {
-        suiteMismatches.push(`table-style 预读失败：${initialRead.message}`);
-        return {
-          ok: false,
-          compacted: false,
-          cleanedUp: true,
-          mismatches: suiteMismatches,
-        };
+        ctx.suiteMismatches.push(`table-style 预读失败：${initialRead.message}`);
+        return;
       }
       const existingIds = new Set(
         extractBlocks(initialRead.data)
@@ -1019,47 +1030,32 @@ export async function runLiveWriteSmoke(
         "--yes",
       ]);
       if (appendRes.exitCode !== 0 || !appendRes.response.ok) {
-        suiteMismatches.push(
+        ctx.suiteMismatches.push(
           `table-style 探针表格追加失败：${!appendRes.response.ok ? appendRes.response.message : appendRes.stderr}`,
         );
-        return {
-          ok: false,
-          compacted: false,
-          cleanedUp: true,
-          mismatches: suiteMismatches,
-        };
+        return;
       }
 
       const afterAppend = await waitForCompactedRead();
       if (!afterAppend.ok) {
-        suiteMismatches.push(`table-style 追加后回读失败：${afterAppend.message}`);
-        return {
-          ok: false,
-          compacted: false,
-          cleanedUp: true,
-          mismatches: suiteMismatches,
-        };
+        ctx.suiteMismatches.push(`table-style 追加后回读失败：${afterAppend.message}`);
+        return;
       }
-      lastCompacted = afterAppend.data;
+      ctx.setLastCompacted(afterAppend.data);
       const newBlocks = extractBlocks(afterAppend.data).filter(
         (b) => typeof b.blockId === "string" && !existingIds.has(b.blockId),
       );
       for (const b of newBlocks) {
         if (typeof b.blockId === "string") {
-          tempBlockIds.push(b.blockId);
+          ctx.tempBlockIds.push(b.blockId);
         }
       }
       const tableBlock = newBlocks.find(
         (b) => b.type === "table" && typeof b.blockId === "string",
       );
       if (!tableBlock) {
-        suiteMismatches.push("table-style 未找到追加的探针表格块");
-        return {
-          ok: false,
-          compacted: afterAppend.data.appliedDeltaCount === 0,
-          cleanedUp: false,
-          mismatches: suiteMismatches,
-        };
+        ctx.suiteMismatches.push("table-style 未找到追加的探针表格块");
+        return;
       }
       const tableId = tableBlock.blockId as string;
 
@@ -1093,16 +1089,16 @@ export async function runLiveWriteSmoke(
         "--yes",
       ]);
       if (setRes.exitCode !== 0 || !setRes.response.ok) {
-        suiteMismatches.push(
+        ctx.suiteMismatches.push(
           `table-style 设色失败：${!setRes.response.ok ? setRes.response.message : setRes.stderr}`,
         );
       }
 
       const afterSet = await waitForCompactedRead();
       if (!afterSet.ok) {
-        suiteMismatches.push(`table-style 设色后回读失败：${afterSet.message}`);
+        ctx.suiteMismatches.push(`table-style 设色后回读失败：${afterSet.message}`);
       } else {
-        lastCompacted = afterSet.data;
+        ctx.setLastCompacted(afterSet.data);
         const styledBlock = extractBlocks(afterSet.data).find(
           (b) => b.blockId === tableId,
         );
@@ -1129,17 +1125,18 @@ export async function runLiveWriteSmoke(
           c22?.background !== "#E6F7FF" ||
           c22?.textColor !== "#123456"
         ) {
-          suiteMismatches.push(
+          ctx.suiteMismatches.push(
             `table-style 设色压缩核验未通过（appliedDeltaCount=${String(afterSet.data.appliedDeltaCount)}，opaque=${String(styledBlock?.opaque)}）`,
           );
         }
       }
 
       // 2. 清色并验证回归无损简单表格
-      if (suiteMismatches.length === 0 && lastCompacted) {
+      const afterSetData = ctx.getLastCompacted();
+      if (ctx.suiteMismatches.length === 0 && afterSetData) {
         const rev2 =
-          typeof lastCompacted.revision === "number"
-            ? lastCompacted.revision
+          typeof afterSetData.revision === "number"
+            ? afterSetData.revision
             : rev1 + 1;
         const clearPayload = JSON.stringify({
           rules: [
@@ -1162,16 +1159,16 @@ export async function runLiveWriteSmoke(
           "--yes",
         ]);
         if (clearRes.exitCode !== 0 || !clearRes.response.ok) {
-          suiteMismatches.push(
+          ctx.suiteMismatches.push(
             `table-style 清色失败：${!clearRes.response.ok ? clearRes.response.message : clearRes.stderr}`,
           );
         }
 
         const afterClear = await waitForCompactedRead();
         if (!afterClear.ok) {
-          suiteMismatches.push(`table-style 清色后回读失败：${afterClear.message}`);
+          ctx.suiteMismatches.push(`table-style 清色后回读失败：${afterClear.message}`);
         } else {
-          lastCompacted = afterClear.data;
+          ctx.setLastCompacted(afterClear.data);
           const clearedBlock = extractBlocks(afterClear.data).find(
             (b) => b.blockId === tableId,
           );
@@ -1190,45 +1187,13 @@ export async function runLiveWriteSmoke(
             clearedBlock?.opaque !== false ||
             !allCleared
           ) {
-            suiteMismatches.push(
+            ctx.suiteMismatches.push(
               `table-style 清色压缩核验未通过（appliedDeltaCount=${String(afterClear.data.appliedDeltaCount)}，opaque=${String(clearedBlock?.opaque)}）`,
             );
           }
         }
       }
-    } catch (err) {
-      suiteMismatches.push(
-        `table-style 套件异常：${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      const cleanup = await cleanupTempBlocks(tempBlockIds);
-      if (!cleanup.cleanedUp && cleanup.cleanupError) {
-        suiteMismatches.push(cleanup.cleanupError);
-      }
-    }
-
-    const appliedDeltaCount =
-      typeof lastCompacted?.appliedDeltaCount === "number"
-        ? lastCompacted.appliedDeltaCount
-        : undefined;
-    const compacted = appliedDeltaCount === 0;
-    const cleanedUp = !suiteMismatches.some(
-      (m) => m.includes("删除临时块") || m.includes("残留临时块"),
-    );
-    return {
-      ok: suiteMismatches.length === 0 && compacted && cleanedUp,
-      compacted,
-      cleanedUp,
-      ...(typeof lastCompacted?.revision === "number"
-        ? { revision: lastCompacted.revision }
-        : {}),
-      ...(typeof lastCompacted?.baseVersion === "number"
-        ? { baseVersion: lastCompacted.baseVersion }
-        : {}),
-      ...(appliedDeltaCount !== undefined ? { appliedDeltaCount } : {}),
-      ...(suiteMismatches.length > 0 ? { mismatches: suiteMismatches } : {}),
-    };
-  };
+    });
 
   try {
     if (runCore) {
@@ -1257,6 +1222,7 @@ export async function runLiveWriteSmoke(
             ? renameDry.response.errorCode
             : "PROTOCOL_ERROR",
           `doc rename --dry-run 失败：${detail}`,
+          true,
         );
       } else {
         renameSummary.dryRunOk = true;
@@ -1281,6 +1247,7 @@ export async function runLiveWriteSmoke(
             renameApply.exitCode || 1,
             renameApply.response.errorCode,
             `doc rename 失败：${renameApply.response.errorCode} - ${renameApply.response.message}`,
+            true,
           );
         } else {
           const rData = renameApply.response.data;
@@ -1302,6 +1269,7 @@ export async function runLiveWriteSmoke(
               6,
               "WRITE_VERIFICATION_FAILED",
               `doc rename 回读校验未通过：applied=${String(rData.applied)}, verified=${String(rData.verified)}, readBackTitle=${String(verif?.readBackTitle ?? "")}`,
+              true,
             );
           }
         }
@@ -1329,6 +1297,7 @@ export async function runLiveWriteSmoke(
             dry.exitCode || 1,
             !dry.response.ok ? dry.response.errorCode : "PROTOCOL_ERROR",
             `dry-run 失败：${!dry.response.ok ? dry.response.message : dry.stderr}`,
+            true,
           );
         } else {
           expectedBlocks = Array.isArray(dry.response.data.addedBlocks)
@@ -1369,6 +1338,7 @@ export async function runLiveWriteSmoke(
             upd.exitCode || 1,
             errCode,
             `写入或写后校验失败：${errCode} - ${errMsg}`,
+            true,
           );
         }
       }
@@ -1381,6 +1351,7 @@ export async function runLiveWriteSmoke(
             compactedRead.exitCode,
             compactedRead.errorCode,
             compactedRead.message,
+            true,
           );
         } else {
           compactedData = compactedRead.data;
@@ -1401,17 +1372,17 @@ export async function runLiveWriteSmoke(
               : 0;
 
         if (appliedDeltaCount !== 0) {
-          mismatches.push(
+          recordCoreMismatch(
             `未在超时前完成服务端快照压缩（appliedDeltaCount=${appliedDeltaCount}）`,
           );
         }
         if (compactedData.title !== tempTitle) {
-          mismatches.push(
+          recordCoreMismatch(
             `正文覆写后文档标题意外变更：预期 "${tempTitle}"，实际 "${String(compactedData.title ?? "")}"`,
           );
         }
         if (actualBlockCount !== expectedBlocks.length) {
-          mismatches.push(
+          recordCoreMismatch(
             `总块数不匹配：预期 ${expectedBlocks.length}，实际 ${actualBlockCount}`,
           );
         }
@@ -1420,7 +1391,7 @@ export async function runLiveWriteSmoke(
           ...Object.keys(actualCounts),
         ])) {
           if ((expectedCounts[type] ?? 0) !== (actualCounts[type] ?? 0)) {
-            mismatches.push(
+            recordCoreMismatch(
               `块类型 ${type} 不匹配：预期 ${expectedCounts[type] ?? 0}，实际 ${actualCounts[type] ?? 0}`,
             );
           }
@@ -1431,7 +1402,7 @@ export async function runLiveWriteSmoke(
             : "";
         for (const needle of EXPECTED_CONTENT_NEEDLES) {
           if (!markdownText.includes(needle)) {
-            mismatches.push(`回读正文缺失预期内容：${needle}`);
+            recordCoreMismatch(`回读正文缺失预期内容：${needle}`);
           }
         }
 
@@ -1465,7 +1436,7 @@ export async function runLiveWriteSmoke(
             const msg = !restoreRes.response.ok
               ? restoreRes.response.message
               : "unknown";
-            mismatches.push(`测试后恢复原文档失败：${msg}`);
+            recordCoreMismatch(`测试后恢复原文档失败：${msg}`);
           }
         }
       }
@@ -1517,7 +1488,7 @@ export async function runLiveWriteSmoke(
             renameSummary.restoreVerified = false;
             const reason = `恢复原标题回读校验未通过：readBackTitle=${String(rVerif?.readBackTitle ?? rData.oldTitle ?? "")}`;
             renameSummary.restoreError = reason;
-            mismatches.push(reason);
+            recordCoreMismatch(reason);
             emitStderr(`[smoke:live:write] ${reason}`);
           }
         } else {
@@ -1527,7 +1498,7 @@ export async function runLiveWriteSmoke(
           renameSummary.restored = false;
           renameSummary.restoreVerified = false;
           renameSummary.restoreError = reason;
-          mismatches.push(`恢复原文档标题失败：${reason}`);
+          recordCoreMismatch(`恢复原文档标题失败：${reason}`);
           emitStderr(`[smoke:live:write] 恢复原文档标题失败：${reason}`);
         }
       } catch (restoreErr) {
@@ -1536,7 +1507,7 @@ export async function runLiveWriteSmoke(
         renameSummary.restored = false;
         renameSummary.restoreVerified = false;
         renameSummary.restoreError = reason;
-        mismatches.push(`恢复原文档标题异常：${reason}`);
+        recordCoreMismatch(`恢复原文档标题异常：${reason}`);
         emitStderr(`[smoke:live:write] 恢复原文档标题异常：${reason}`);
       }
     }
@@ -1546,18 +1517,22 @@ export async function runLiveWriteSmoke(
 
   if (runCore) {
     const coreCompacted = compactedData?.appliedDeltaCount === 0;
+    const coreCleanedUp = renameSummary.restoreVerified;
     suiteResults.core = {
       ok:
-        failureExitCode === 0 &&
+        !coreFailed &&
         coreCompacted &&
         renameSummary.dryRunOk &&
         renameSummary.applied &&
         renameSummary.verified &&
         renameSummary.restored &&
-        renameSummary.restoreVerified &&
-        mismatches.length === 0,
+        coreCleanedUp &&
+        coreMismatches.length === 0,
       compacted: coreCompacted,
-      cleanedUp: renameSummary.restoreVerified,
+      cleanedUp: coreCleanedUp,
+      ...(renameSummary.restoreError
+        ? { cleanupError: renameSummary.restoreError }
+        : {}),
       ...(typeof compactedData?.revision === "number"
         ? { revision: compactedData.revision }
         : {}),
@@ -1567,6 +1542,7 @@ export async function runLiveWriteSmoke(
       ...(typeof compactedData?.appliedDeltaCount === "number"
         ? { appliedDeltaCount: compactedData.appliedDeltaCount }
         : {}),
+      ...(coreMismatches.length > 0 ? { mismatches: coreMismatches } : {}),
     };
   }
 

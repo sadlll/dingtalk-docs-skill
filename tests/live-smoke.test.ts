@@ -1080,6 +1080,124 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     );
   });
 
+  it("keeps suiteResults.core.ok true when core passes and a later suite fails under --suite all, and accurately reports cleanedUp and cleanupError", async () => {
+    const server = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server);
+
+    const nodeId = "nodeWriteSmokeCoreIsolation08";
+    const originalTitle = "核心套件隔离与清理状态验证文档";
+    server.setDocument({
+      nodeId,
+      title: originalTitle,
+      baseVersion: 20,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+
+    // core 使用 2 次 WS（overwrite + restore），inline 追加探针块使用第 3 次 WS；
+    // 在第 3 次 WS 完成后注入 WS delta 错误，使 inline 更新与 finally 删除临时块均失败，
+    // 而 core（含 finally 恢复原标题）完整通过。
+    let wsFailureInjected = false;
+    const wrappedFetch: typeof fetch = async (input, init) => {
+      if (!wsFailureInjected && server.wsConnections.length >= 3) {
+        wsFailureInjected = true;
+        server.setWsBehavior({
+          kind: "delta_error",
+          status: 500,
+          message: "simulated inline update and cleanup ws failure",
+        });
+      }
+      return fetch(input, init);
+    };
+
+    const sessionPath = createTempSessionPath();
+    const result = await runLiveWriteSmoke(
+      [nodeId, "--allow-write", "--suite=all"],
+      {
+        env: {
+          DTDOC_ALIDOCS_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_BASE_URL: server.baseUrl,
+          DTDOC_COLLAB_WS_URL: server.wsBaseUrl,
+          DTDOC_SESSION_PATH: sessionPath,
+          DINGTALK_COOKIE:
+            "doc_atoken=CORE_ISO_SMOKE_SECRET_123; XSRF-TOKEN=CORE_ISO_XSRF_456",
+        },
+        fetchImpl: wrappedFetch,
+        pollIntervalMs: 0,
+      },
+    );
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.report.ok).toBe(false);
+    expect(result.report.secretLeakDetected).toBe(false);
+    // core 自身完全通过（含原标题还原），不得被后续套件失败污染为 false
+    expect(result.report.suiteResults?.core).toMatchObject({
+      ok: true,
+      compacted: true,
+      cleanedUp: true,
+    });
+    expect(result.report.suiteResults?.core?.mismatches).toBeUndefined();
+    expect(result.report.suiteResults?.core?.cleanupError).toBeUndefined();
+    expect(server.getDocument(nodeId)?.title).toBe(originalTitle);
+
+    // inline 套件失败且 finally 清理失败，必须精确透出 cleanedUp=false 与 cleanupError
+    expect(result.report.suiteResults?.inline).toMatchObject({
+      ok: false,
+      cleanedUp: false,
+    });
+    expect(result.report.suiteResults?.inline?.cleanupError).toBeTruthy();
+
+    // 若 inline 阶段中途失败但 finally 清理成功，cleanedUp 必须为 true 且无 cleanupError
+    const server2 = await startFakeAlidocsServer({ kind: "valid" });
+    servers.push(server2);
+    const nodeId2 = "nodeWriteSmokeCleanupSuccess09";
+    server2.setDocument({
+      nodeId: nodeId2,
+      title: "清理成功状态验证文档",
+      baseVersion: 5,
+      packageContent: createSimpleAdocPackageWithoutOpaqueBlocks(),
+    });
+    let injectedOnce = false;
+    let clearedAfterFail = false;
+    const wrappedFetch2: typeof fetch = async (input, init) => {
+      if (!injectedOnce && server2.wsConnections.length >= 1) {
+        injectedOnce = true;
+        server2.setWsBehavior({
+          kind: "delta_error",
+          status: 500,
+          message: "simulated transient inline ws failure",
+        });
+      } else if (injectedOnce && !clearedAfterFail && server2.wsConnections.length >= 2) {
+        clearedAfterFail = true;
+        server2.setWsBehavior({ kind: "normal" });
+      }
+      return fetch(input, init);
+    };
+
+    const result2 = await runLiveWriteSmoke(
+      [nodeId2, "--allow-write", "--suite=inline"],
+      {
+        env: {
+          DTDOC_ALIDOCS_BASE_URL: server2.baseUrl,
+          DTDOC_COLLAB_BASE_URL: server2.baseUrl,
+          DTDOC_COLLAB_WS_URL: server2.wsBaseUrl,
+          DTDOC_SESSION_PATH: sessionPath,
+          DINGTALK_COOKIE:
+            "doc_atoken=CLEANUP_OK_SECRET_123; XSRF-TOKEN=CLEANUP_OK_XSRF_456",
+        },
+        fetchImpl: wrappedFetch2,
+        pollIntervalMs: 0,
+      },
+    );
+
+    expect(result2.exitCode).not.toBe(0);
+    expect(result2.report.ok).toBe(false);
+    expect(result2.report.suiteResults?.inline).toMatchObject({
+      ok: false,
+      cleanedUp: true,
+    });
+    expect(result2.report.suiteResults?.inline?.cleanupError).toBeUndefined();
+  });
+
   it("scripts/probe-web-render.mjs supports --help and fails fast with exitCode 2 when doc ref is missing", async () => {
     expect(fs.existsSync(PROBE_WEB_RENDER_SCRIPT_PATH)).toBe(true);
 
@@ -1116,6 +1234,67 @@ describe("manual live write smoke runner (doc rename roundtrip + body compaction
     };
     expect(parsed.ok).toBe(false);
     expect(parsed.errorCode).toBe("INVALID_NODE_REF");
+
+    if (!fs.existsSync(path.join(REPO_ROOT, "dist", "cli", "run-cli.js"))) {
+      const tscPath = path.join(
+        REPO_ROOT,
+        "node_modules",
+        "typescript",
+        "bin",
+        "tsc",
+      );
+      execFileSync(process.execPath, [tscPath, "-p", "tsconfig.json"], {
+        cwd: REPO_ROOT,
+        stdio: "pipe",
+      });
+    }
+
+    const fakeNodeId = "SENSITIVE_NODE_ID_999";
+    const fakeQueryToken = "LEAK_QUERY_TOKEN_XYZ_777";
+    const fakeCookieToken = "PROBE_COOKIE_SECRET_888";
+    const invalidRefProc = await runNodeScript(
+      PROBE_WEB_RENDER_SCRIPT_PATH,
+      [
+        `https://alidocs.dingtalk.com/i/nodes/${fakeNodeId}/extra?token=${fakeQueryToken}`,
+      ],
+      {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        DTDOC_SESSION_PATH: createTempSessionPath(),
+        DINGTALK_COOKIE: `doc_atoken=${fakeCookieToken}; XSRF-TOKEN=PROBE_XSRF_999`,
+      },
+    );
+    expect(invalidRefProc.status, invalidRefProc.stderr).toBe(2);
+    const invalidParsed = JSON.parse(invalidRefProc.stdout) as {
+      ok: boolean;
+      errorCode: string;
+      message: string;
+    };
+    expect(invalidParsed.ok).toBe(false);
+    expect(invalidParsed.errorCode).toBe("INVALID_NODE_REF");
+    expect(invalidParsed.message).toBeTruthy();
+
+    const combinedInvalidOutput = `${invalidRefProc.stdout}\n${invalidRefProc.stderr}`;
+    expect(combinedInvalidOutput).not.toContain(fakeNodeId);
+    expect(combinedInvalidOutput).not.toContain(fakeQueryToken);
+    expect(combinedInvalidOutput).not.toContain(fakeCookieToken);
+    expect(combinedInvalidOutput).not.toContain("PROBE_XSRF_999");
+
+    const invalidShortRefProc = await runNodeScript(
+      PROBE_WEB_RENDER_SCRIPT_PATH,
+      ["bad!id"],
+      {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        DTDOC_SESSION_PATH: createTempSessionPath(),
+        DINGTALK_COOKIE: `doc_atoken=${fakeCookieToken}; XSRF-TOKEN=PROBE_XSRF_999`,
+      },
+    );
+    expect(invalidShortRefProc.status, invalidShortRefProc.stderr).toBe(2);
+    expect(JSON.parse(invalidShortRefProc.stdout)).toMatchObject({
+      ok: false,
+      errorCode: "INVALID_NODE_REF",
+    });
   });
 });
 

@@ -124,11 +124,71 @@ function parseArgs(argv) {
   return { targetRef, blockId, edit, headless, waitMs, envDir, help, error };
 }
 
+const FALLBACK_QUERY_TOKEN_RE =
+  /([?&](?:token|access_token|accessToken|cookie|xsrf|csrf|doc_atoken|auth|code|ticket)=)[^&\s"'<>]+/gi;
+const FALLBACK_HEADER_OR_ASSIGNMENT_RE =
+  /\b(doc_atoken|XSRF-TOKEN|x-xsrf-token|csrf_token|csrfToken|x-csrf-token|a-token|x:a_token|accessToken|access_token|DINGTALK_COOKIE)\s*([:=])\s*([^\s;,"'{}<>]+)/gi;
+const FALLBACK_COOKIE_LINE_RE =
+  /(\b(?:cookie|set-cookie|authorization)\s*:\s*)([^\r\n]+)/gi;
+const FALLBACK_BEARER_RE = /(\bBearer\s+)[^\s"'<>]+/gi;
+const NODE_URL_RE =
+  /https?:\/\/alidocs\.dingtalk\.com\/i\/nodes\/[A-Za-z0-9_-]+/g;
+const NODE_PATH_RE = /\/i\/nodes\/[A-Za-z0-9_-]+/g;
+
+const errorRedactionState = {
+  redactor: undefined,
+  nodeId: undefined,
+};
+
+function redactText(input, redactor, nodeId) {
+  let output = typeof input === "string" ? input : String(input ?? "");
+  if (redactor && typeof redactor.redactString === "function") {
+    output = redactor.redactString(output);
+  } else {
+    output = output
+      .replace(FALLBACK_QUERY_TOKEN_RE, "$1<REDACTED>")
+      .replace(FALLBACK_COOKIE_LINE_RE, "$1<REDACTED>")
+      .replace(FALLBACK_HEADER_OR_ASSIGNMENT_RE, "$1$2<REDACTED>")
+      .replace(FALLBACK_BEARER_RE, "$1<REDACTED>");
+  }
+  output = output
+    .replace(NODE_URL_RE, "https://alidocs.dingtalk.com/i/nodes/<NODE_ID>")
+    .replace(NODE_PATH_RE, "/i/nodes/<NODE_ID>");
+  if (nodeId && nodeId.length >= 4) {
+    output = output.split(nodeId).join("<NODE_ID>");
+  }
+  return output;
+}
+
 function sanitizeOutput(value, redactor, nodeId) {
-  const redacted = redactor.redactValue(value);
-  const serialized = JSON.stringify(redacted, null, 2)
-    .replace(/https?:\/\/alidocs\.dingtalk\.com\/i\/nodes\/[A-Za-z0-9_-]+/g, "https://alidocs.dingtalk.com/i/nodes/<NODE_ID>");
-  return nodeId ? serialized.split(nodeId).join("<NODE_ID>") : serialized;
+  const redacted =
+    redactor && typeof redactor.redactValue === "function"
+      ? redactor.redactValue(value)
+      : value;
+  return redactText(JSON.stringify(redacted, null, 2), redactor, nodeId);
+}
+
+async function clickExactEditButton(page) {
+  const exactRoleBtn = page
+    .getByRole("button", { name: "编辑", exact: true })
+    .first();
+  const clickedByRole = await exactRoleBtn
+    .click({ timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  if (clickedByRole) {
+    return true;
+  }
+
+  // 安全兜底：仅匹配 button / [role="button"] 且去除首尾空白后文本严格等于「编辑」的按钮，避免误点「可编辑」「编辑权限」
+  const fallbackBtn = page
+    .locator('button, [role="button"]')
+    .filter({ hasText: /^\s*编辑\s*$/ })
+    .first();
+  return fallbackBtn
+    .click({ timeout: 3000 })
+    .then(() => true)
+    .catch(() => false);
 }
 
 async function collectComputedDomSnapshot(page, targetBlockId) {
@@ -224,9 +284,10 @@ async function main() {
   }
 
   if (opts.error) {
-    process.stderr.write(`[probe-web-render] ${opts.error}\n`);
+    const safeError = redactText(opts.error);
+    process.stderr.write(`[probe-web-render] ${safeError}\n`);
     process.stdout.write(
-      `${JSON.stringify({ ok: false, errorCode: "INVALID_ARGUMENT", message: opts.error }, null, 2)}\n`,
+      `${JSON.stringify({ ok: false, errorCode: "INVALID_ARGUMENT", message: safeError }, null, 2)}\n`,
     );
     process.exitCode = 2;
     return;
@@ -262,7 +323,7 @@ async function main() {
   const { loadWebSession } = await import(
     pathToFileURL(path.join(repoRoot, "dist", "auth", "session-store.js")).href
   );
-  const { parseDocumentNodeRef } = await import(
+  const { parseNodeRef } = await import(
     pathToFileURL(path.join(repoRoot, "dist", "doc", "node-ref.js")).href
   );
   const { SecretRedactor } = await import(
@@ -270,7 +331,30 @@ async function main() {
   );
 
   const redactor = new SecretRedactor();
+  errorRedactionState.redactor = redactor;
   const config = resolveRuntimeConfig(process.env);
+  if (config.cookieEnv) {
+    redactor.registerCookieHeader(config.cookieEnv);
+  }
+
+  let nodeId;
+  try {
+    ({ nodeId } = parseNodeRef(opts.targetRef));
+  } catch (err) {
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const safeMessage = redactText(rawMessage, redactor);
+    process.stderr.write(`[probe-web-render] ${safeMessage}\n`);
+    process.stdout.write(
+      `${sanitizeOutput(
+        { ok: false, errorCode: "INVALID_NODE_REF", message: safeMessage },
+        redactor,
+      )}\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+  errorRedactionState.nodeId = nodeId;
+
   const session = loadWebSession(config.sessionPath, config.cookieEnv, redactor);
   if (!session || !session.hasAuthCookie) {
     const message = "未检测到有效网页会话，请先执行 dtdoc auth login。";
@@ -281,8 +365,6 @@ async function main() {
     process.exitCode = 3;
     return;
   }
-
-  const { nodeId } = parseDocumentNodeRef(opts.targetRef);
 
   // 1. 纯 HTTP 读取压缩快照摘要
   const readRes = await runCli(
@@ -364,13 +446,7 @@ async function main() {
 
     let editModeDom;
     if (opts.edit) {
-      const editBtn = page
-        .locator('button:has-text("编辑"), [role="button"]:has-text("编辑")')
-        .first();
-      const clicked = await editBtn
-        .click({ timeout: 5000 })
-        .then(() => true)
-        .catch(() => false);
+      const clicked = await clickExactEditButton(page);
       if (clicked) {
         await page.waitForTimeout(opts.waitMs);
       }
@@ -400,7 +476,20 @@ async function main() {
 }
 
 main().catch((err) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`[probe-web-render] 未预期错误：${message}\n`);
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const safeMessage = redactText(
+    rawMessage,
+    errorRedactionState.redactor,
+    errorRedactionState.nodeId,
+  );
+  const errPayload = {
+    ok: false,
+    errorCode: "PROTOCOL_ERROR",
+    message: safeMessage,
+  };
+  process.stderr.write(`[probe-web-render] 未预期错误：${safeMessage}\n`);
+  process.stdout.write(
+    `${sanitizeOutput(errPayload, errorRedactionState.redactor, errorRedactionState.nodeId)}\n`,
+  );
   process.exitCode = 1;
 });
