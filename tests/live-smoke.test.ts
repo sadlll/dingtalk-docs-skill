@@ -1393,7 +1393,9 @@ function readSkillBundleContent(): string {
   return [skillContent, ...refContents].join("\n\n");
 }
 
-describe("SKILL.md 与 README.md 契约一致性", () => {
+describe("SKILL.md 与用户文档契约一致性", () => {
+  const cliGuide = fs.readFileSync(path.join(REPO_ROOT, "docs/cli.md"), "utf8");
+
   it("SKILL.md 具备有效 Agent Skill frontmatter、控制核心体积并指向完整 references 包，覆盖全部 dtdoc 命令、参数、更新模式与标准错误码", () => {
     const skillPath = path.join(REPO_ROOT, "SKILL.md");
     expect(fs.existsSync(skillPath)).toBe(true);
@@ -1487,55 +1489,58 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(bundleContent).toMatch(/整块.*replace|replace.*--block-id/);
   });
 
-  it("README.md 包含完整的安装、认证、CLI 用法、手工冒烟与 Agent Skill 挂载说明", () => {
-    const readmePath = path.join(REPO_ROOT, "README.md");
-    const content = fs.readFileSync(readmePath, "utf8");
-
+  it("README.md 提供安装、登录、读写、Agent 接入和详细手册入口", () => {
+    const readme = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
     for (const expected of [
+      "npm ci",
+      "npm run build",
+      "npm link",
       "dtdoc auth login",
       "dtdoc auth status",
-      "dtdoc auth logout",
-      "DINGTALK_COOKIE",
       "dtdoc doc read",
       "dtdoc doc update",
-      "npm run smoke:live",
-      "SKILL.md",
-      "ADR",
-      "GLOSSARY.md",
+      "--dry-run",
+      "](SKILL.md)",
+      "](docs/cli.md)",
+      "](GLOSSARY.md)",
+      "](docs/adr/)",
     ]) {
-      expect(content).toContain(expected);
+      expect(readme).toContain(expected);
     }
   });
 
-  it("README.md 与 GLOSSARY.md、ADR-0003 及四类富文本块白名单/保留块边界保持一致", () => {
-    const readmePath = path.join(REPO_ROOT, "README.md");
-    const content = fs.readFileSync(readmePath, "utf8");
-
-    // 引用 ADR-0003 与四类双向无损富文本块语法
-    expect(content).toContain("ADR-0003");
-    expect(content).toContain("0003-lossless-rich-blocks-and-text-diagram-first.md");
-    expect(content).toContain("简单表格");
-    expect(content).toContain("文本绘图");
-    expect(content).toContain("```mermaid");
-    expect(content).toContain("简单高亮块");
-    for (const alertType of ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]) {
-      expect(content).toContain(alertType);
+  it("CLI 手册包含会话管理与手工冒烟命令", () => {
+    for (const expected of ["dtdoc auth logout", "DINGTALK_COOKIE", "npm run smoke:live"]) {
+      expect(cliGuide).toContain(expected);
     }
-    expect(content).toContain("$...$");
-    expect(content).toContain("$$...$$");
+  });
+
+  it("CLI 手册与 GLOSSARY.md、ADR-0003 及四类富文本块白名单/保留块边界保持一致", () => {
+    // 引用 ADR-0003 与四类双向无损富文本块语法
+    expect(cliGuide).toContain("ADR-0003");
+    expect(cliGuide).toContain("0003-lossless-rich-blocks-and-text-diagram-first.md");
+    expect(cliGuide).toContain("简单表格");
+    expect(cliGuide).toContain("文本绘图");
+    expect(cliGuide).toContain("```mermaid");
+    expect(cliGuide).toContain("简单高亮块");
+    for (const alertType of ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]) {
+      expect(cliGuide).toContain(alertType);
+    }
+    expect(cliGuide).toContain("$...$");
+    expect(cliGuide).toContain("$$...$$");
 
     // 区分无损简单块与复杂保留块白名单，避免过时的一刀切表述
-    expect(content).toContain("合并单元格");
-    expect(content).toContain("画布型流程图");
-    expect(content).toContain("UNSUPPORTED_OVERWRITE_RISK");
-    expect(content).not.toContain(
+    expect(cliGuide).toContain("合并单元格");
+    expect(cliGuide).toContain("画布型流程图");
+    expect(cliGuide).toContain("UNSUPPORTED_OVERWRITE_RISK");
+    expect(cliGuide).not.toContain(
       "表格、高亮块、白板/群聊卡片、附件、内嵌图片、@提及、公式、脚注及评论挂载块等无法无损转纯 Markdown 的复杂块",
     );
 
     // 手工线上冒烟校验（Live Smoke）章节需同步说明四类无损富文本块与最新 overwrite/保留块风险语义
     const liveSmokeSectionMatch =
       /### 手工线上冒烟校验（Live Smoke）([\s\S]*?)(?:\n---\n|\n## |$)/.exec(
-        content,
+        cliGuide,
       );
     expect(liveSmokeSectionMatch).not.toBeNull();
     const liveSmokeSection = liveSmokeSectionMatch?.[1] ?? "";
@@ -1548,10 +1553,9 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(liveSmokeSection).toContain("UNSUPPORTED_OVERWRITE_RISK");
   });
 
-  it("SKILL 包与 README.md 同步覆盖本地 PNG（/tp）与声明式内嵌白板（/bb）契约、限制边界与保留块门禁 (#29)", () => {
+  it("SKILL 包与 CLI 手册同步覆盖本地 PNG（/tp）与声明式内嵌白板（/bb）契约、限制边界与保留块门禁 (#29)", () => {
     const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
     const bundleContent = readSkillBundleContent();
-    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
 
     // SKILL 包：本地 PNG 与白板（含 subtitle / footer / edges[].style / edges[].color / whiteboard preview）契约
     for (const token of [
@@ -1584,7 +1588,7 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(skillContent).not.toContain("评论/图片与附件上传");
     expect(skillContent).not.toContain("尚未支持的块类型（如图片、画布型流程图 `/lct`、复杂合并/着色表格、白板、脑图等）");
 
-    // README.md：引用 ADR-0005，覆盖本地 PNG 与声明式白板完整示例、限制边界、写后回读校验与保留块保护
+    // CLI 手册：引用 ADR-0005，覆盖本地 PNG 与声明式白板完整示例、限制边界、写后回读校验与保留块保护
     for (const token of [
       "ADR-0005",
       "0005-structured-writable-opaque-blocks-and-pure-protocol-boundary.md",
@@ -1605,13 +1609,12 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "OPAQUE_BLOCK_PROTECTED",
       "UNSUPPORTED_OVERWRITE_RISK",
     ]) {
-      expect(readmeContent, `README.md 缺少关键说明项: ${token}`).toContain(token);
+      expect(cliGuide, `CLI 手册 缺少关键说明项: ${token}`).toContain(token);
     }
   });
 
-  it("SKILL 包与 README.md 同步覆盖 dtdoc doc rename 纯 HTTP 改名契约、ADR-0006、错误码与产品边界 (#34)", () => {
+  it("SKILL 包与 CLI 手册同步覆盖 dtdoc doc rename 纯 HTTP 改名契约、ADR-0006、错误码与产品边界 (#34)", () => {
     const bundleContent = readSkillBundleContent();
-    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
 
     for (const token of [
       "dtdoc doc rename",
@@ -1643,12 +1646,12 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "WRITE_VERIFICATION_FAILED",
       "smoke:live:write",
     ]) {
-      expect(readmeContent, `README.md 缺少 doc rename 关键说明项: ${token}`).toContain(token);
+      expect(cliGuide, `CLI 手册 缺少 doc rename 关键说明项: ${token}`).toContain(token);
     }
 
     const liveSmokeSectionMatch =
       /### 手工线上冒烟校验（Live Smoke）([\s\S]*?)(?:\n---\n|\n## |$)/.exec(
-        readmeContent,
+        cliGuide,
       );
     expect(liveSmokeSectionMatch).not.toBeNull();
     const liveSmokeSection = liveSmokeSectionMatch?.[1] ?? "";
@@ -1656,10 +1659,9 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
     expect(liveSmokeSection).toContain("finally");
   });
 
-  it("SKILL 包与 README.md 同步覆盖 table-style 表格着色路由、双色规则、三态核验与 ADR-0008 边界 (#53)", () => {
+  it("SKILL 包与 CLI 手册同步覆盖 table-style 表格着色路由、双色规则、三态核验与 ADR-0008 边界 (#53)", () => {
     const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
     const bundleContent = readSkillBundleContent();
-    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
 
     expect(skillContent).not.toContain("改写合并关系或单元格样式");
     for (const token of [
@@ -1686,14 +1688,13 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "background",
       "noOp: true",
     ]) {
-      expect(readmeContent, `README.md 缺少 table-style 关键说明项: ${token}`).toContain(token);
+      expect(cliGuide, `CLI 手册 缺少 table-style 关键说明项: ${token}`).toContain(token);
     }
   });
 
-  it("SKILL 包、README.md 与 CLI 帮助同步覆盖 table-merge 契约、ADR-0009 及能力受限禁私自降级硬护栏 (#60)", async () => {
+  it("SKILL 包、CLI 手册与 CLI 帮助同步覆盖 table-merge 契约、ADR-0009 及能力受限禁私自降级硬护栏 (#60)", async () => {
     const skillContent = fs.readFileSync(path.join(REPO_ROOT, "SKILL.md"), "utf8");
     const bundleContent = readSkillBundleContent();
-    const readmeContent = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
 
     // 1. SKILL.md 体积硬预算 <= 8500 字节
     expect(Buffer.byteLength(skillContent, "utf8")).toBeLessThanOrEqual(8500);
@@ -1724,7 +1725,7 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       expect(bundleContent, `SKILL 包缺少 table-merge 关键契约项: ${token}`).toContain(token);
     }
 
-    // 4. README.md 同步覆盖 ADR-0009 与 table-merge 用法及冒烟套件
+    // 4. CLI 手册同步覆盖 ADR-0009 与 table-merge 用法及冒烟套件
     for (const token of [
       "ADR-0009",
       "0009-in-place-table-merge-and-split.md",
@@ -1735,7 +1736,7 @@ describe("SKILL.md 与 README.md 契约一致性", () => {
       "split",
       "table-merge",
     ]) {
-      expect(readmeContent, `README.md 缺少 table-merge 关键说明项: ${token}`).toContain(token);
+      expect(cliGuide, `CLI 手册 缺少 table-merge 关键说明项: ${token}`).toContain(token);
     }
 
     // 5. CLI help 清晰说明 table-merge 闭环、contentPolicy（含默认 fail）与 --force 边界

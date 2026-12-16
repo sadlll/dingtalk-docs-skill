@@ -89,13 +89,13 @@
 
 ### 4. 声明式原生画布流程图（`card`，`/lct`）
 
-- 使用顶层 `dingtalk-flowchart` JSON 围栏，`schemaVersion` 为 `"1.0"`。字段包括 `lanes: [{ id, text }]`、`nodes: [{ id, laneId, type, text }]`、`edges: [{ source, target, label? }]`。节点类型为 `start`、`action`、`decision` 或 `end`。[三泳道示例](../README.md#4-原生画布流程图lct)
+- 使用顶层 `dingtalk-flowchart` JSON 围栏，`schemaVersion` 为 `"1.0"`。字段包括 `lanes: [{ id, text }]`、`nodes: [{ id, laneId, type, text }]`、`edges: [{ source, target, label? }]`。节点类型为 `start`、`action`、`decision` 或 `end`。[三泳道示例](../docs/cli.md#原生画布流程图)
 - 泳道按声明顺序排列。泳道与节点的 ID 必须唯一，连线端点须引用已声明的节点。CLI 生成布局，并在 `addedBlocks[].flowchart` 预览泳道、节点归属和带标签的端点。
 - 用 `dtdoc doc read '<nodeId>' --format json --omit-raw` 核验 `opaqueSubtype: "flowchart"` 块的 `flowchart` 字段。网页原生编辑器可调整泳道、移动节点和修改分支。CLI 写入使用 `insert`、`append` 或整块 `replace`。
 
 ### 5. 声明式内嵌路线图（`card`，`/lxt`）
 
-用 [路线图示例](../README.md#5-内嵌路线图lxt) 构造 Markdown 顶层的 `dingtalk-roadmap` 围栏，通过 `insert`、`append` 或 `replace` 提交。核对 `--dry-run` 的 `data.addedBlocks[].roadmap`，写后用 `doc read --format json --omit-raw` 核对 `data.blocks[].roadmap` 中的输入时区、阶段、事项和全局里程碑。网页端保存的日期在回读时按输入时区解释。
+用 [路线图示例](../docs/cli.md#内嵌路线图) 构造 Markdown 顶层的 `dingtalk-roadmap` 围栏，通过 `insert`、`append` 或 `replace` 提交。核对 `--dry-run` 的 `data.addedBlocks[].roadmap`，写后用 `doc read --format json --omit-raw` 核对 `data.blocks[].roadmap` 中的输入时区、阶段、事项和全局里程碑。网页端保存的日期在回读时按输入时区解释。
 
 ## 三、表格单元格内替换
 
