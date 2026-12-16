@@ -17,6 +17,14 @@ import {
   readCellTextColorSummary,
   type ReadTableMetadataOptions,
 } from "./table-metadata.js";
+import {
+  formatTableConflictCellList,
+  invalidTableRule,
+  rejectUnknownTableRuleKeys,
+  requirePositiveTableRuleInt,
+  toTableConflictCell,
+  type TableConflictCell,
+} from "./table-rule-utils.js";
 
 /**
  * 原地表格着色（--mode table-style）协议常量、声明式规则校验与原地属性变更规划器。
@@ -67,12 +75,7 @@ export interface ParsedTableStyleSpec {
   rules: ParsedTableStyleRule[];
 }
 
-export interface TableStyleConflictCell {
-  row: number;
-  column: number;
-  rowSpan: number;
-  colSpan: number;
-}
+export type TableStyleConflictCell = TableConflictCell;
 
 export interface TableStyleCellChangePreview {
   row: number;
@@ -138,15 +141,14 @@ const ALLOWED_CELL_KEYS = new Set(["row", "column"]);
 const ALLOWED_RANGE_KEYS = new Set(["startRow", "endRow", "startColumn", "endColumn"]);
 const SEMANTIC_COLOR_NAMES = Object.keys(TABLE_STYLE_SEMANTIC_COLORS);
 
+const RULE_ERROR_PREFIX = "表格着色规则校验失败";
+
 function invalidRule(
   message: string,
   field: string,
   extraDetails?: Record<string, unknown>,
 ): never {
-  throw new CliError("INVALID_ARGUMENT", `表格着色规则校验失败：${message}`, {
-    field,
-    ...(extraDetails ?? {}),
-  });
+  invalidTableRule(RULE_ERROR_PREFIX, message, field, extraDetails);
 }
 
 function rejectUnknownKeys(
@@ -154,19 +156,11 @@ function rejectUnknownKeys(
   allowed: ReadonlySet<string>,
   prefix: string,
 ): void {
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) {
-      const field = prefix ? `${prefix}.${key}` : key;
-      invalidRule(`存在不支持的字段 "${field}"。`, field);
-    }
-  }
+  rejectUnknownTableRuleKeys(RULE_ERROR_PREFIX, obj, allowed, prefix);
 }
 
 function requirePositiveInt(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    invalidRule(`字段 "${field}" 必须为从 1 开始的正整数。`, field);
-  }
-  return value;
+  return requirePositiveTableRuleInt(RULE_ERROR_PREFIX, value, field);
 }
 
 export function resolveTableStyleColorValue(
@@ -336,20 +330,8 @@ export function parseTableStyleSpec(rawContent: string): ParsedTableStyleSpec {
   return { rules };
 }
 
-function toConflictCell(cell: PositionedCell): TableStyleConflictCell {
-  return {
-    row: cell.rowIndex + 1,
-    column: cell.startColumn + 1,
-    rowSpan: cell.endRow - cell.rowIndex,
-    colSpan: cell.endColumn - cell.startColumn,
-  };
-}
-
-function formatConflictCellList(conflicts: readonly TableStyleConflictCell[]): string {
-  return conflicts
-    .map((c) => `(${c.row}, ${c.column})（跨度 ${c.rowSpan}行×${c.colSpan}列）`)
-    .join("、");
-}
+const toConflictCell = toTableConflictCell;
+const formatConflictCellList = formatTableConflictCellList;
 
 interface CellTextSpanTarget {
   path: number[];

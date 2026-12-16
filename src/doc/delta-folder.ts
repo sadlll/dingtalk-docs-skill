@@ -21,6 +21,7 @@ import { isPlainObject } from "../utils/guards.js";
  * - t=0: 在文本 span 内按偏移与长度添加/覆盖样式标记（o + l + m）
  * - t=1: 插入节点（n）或按偏移插入文本（o + txt）
  * - t=2: 在文本 span 内按偏移和样式插入文本
+ * - t=4: 将节点从源路径（p）移动到目标路径（np）
  * - t=5: 在文本 span 内按偏移与长度精确移除样式标记（o + l + m）
  * - t=6: 删除节点
  * - t=7: 删除文本字符（o + txt）
@@ -34,6 +35,7 @@ import { isPlainObject } from "../utils/guards.js";
 export interface DeltaOperationValue {
   t: number;
   p?: number[];
+  np?: number[];
   n?: unknown;
   o?: number;
   l?: number;
@@ -243,6 +245,40 @@ function applySingleOperation(
       ) {
         applyTextSpanDelta(target, 2, opValue.o, opValue.txt, opValue.ms);
       }
+      return;
+    }
+
+    case 4: {
+      // 移动节点（p -> np）：先从源路径摘除，再按目标路径插入；若目标路径无效则回滚
+      const targetPath = Array.isArray(opValue.np) ? opValue.np : undefined;
+      if (!targetPath || opPath.length === 0 || targetPath.length === 0) {
+        return;
+      }
+      if (
+        opPath.length <= targetPath.length &&
+        opPath.every((segment, index) => targetPath[index] === segment)
+      ) {
+        return;
+      }
+      const source = resolveParentAndRawIndex(root, opPath);
+      if (
+        !source ||
+        source.rawIndex < source.childrenStart ||
+        source.rawIndex >= source.parent.length
+      ) {
+        return;
+      }
+      const [moved] = source.parent.splice(source.rawIndex, 1);
+      const destination = resolveParentAndRawIndex(root, targetPath);
+      if (!destination) {
+        source.parent.splice(source.rawIndex, 0, moved);
+        return;
+      }
+      const insertAt = Math.max(
+        destination.childrenStart,
+        Math.min(destination.rawIndex, destination.parent.length),
+      );
+      destination.parent.splice(insertAt, 0, moved);
       return;
     }
 

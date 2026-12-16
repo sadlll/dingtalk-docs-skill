@@ -564,6 +564,22 @@ function parseDocUpdateArgs(args: string[]): ParsedDocUpdateArgs {
       );
     }
     locator.blockId = blockId.trim();
+  } else if (mode === "table-merge") {
+    if (match !== undefined) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "表格合并（--mode table-merge）不支持模糊匹配 --match，请使用 --block-id 精确指定目标表格块。",
+        { field: "match" },
+      );
+    }
+    if (blockIds.length !== 1 || !blockId?.trim() || blockId.includes(",")) {
+      throw new CliError(
+        "INVALID_ARGUMENT",
+        "表格合并（--mode table-merge）需要一个非空、无逗号的 --block-id。",
+        { field: "blockId" },
+      );
+    }
+    locator.blockId = blockId.trim();
   } else if (blockId !== undefined || match !== undefined) {
     throw new CliError("INVALID_ARGUMENT", `${mode} 模式不接受目标块定位参数。`);
   }
@@ -731,7 +747,9 @@ async function resolveUpdateContent(
       ? "单行纯文本"
       : parsedArgs.mode === "table-style"
         ? "声明式 JSON 表格着色规则"
-        : " Markdown 内容";
+        : parsedArgs.mode === "table-merge"
+          ? "声明式 JSON 表格合并规则"
+          : " Markdown 内容";
   return resolveTextSource({
     content: parsedArgs.content,
     contentFile: parsedArgs.contentFile,
@@ -1050,7 +1068,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
       { name: "auth status", summary: "纯 HTTP 检查本机网页会话或 DINGTALK_COOKIE 是否有效" },
       { name: "auth logout", summary: "删除本机保存的网页会话文件" },
       { name: "doc read", summary: "读取单篇文字文档内容、blockId 与 revision（支持 --summary）" },
-      { name: "doc update", summary: "执行块级正文更新、段内更新或表格原地着色" },
+      { name: "doc update", summary: "执行块级正文更新、段内更新、表格着色或表格合并" },
       { name: "doc rename", summary: "纯 HTTP 修改文档标题（Document Title）" },
       { name: "whiteboard preview", summary: "离线验证白板规格、计算画布宽高与推荐 height，并可选导出 SVG" },
       { name: "version", summary: "查看 dtdoc 版本信息（同 --version / -V）" },
@@ -1093,7 +1111,7 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
     description: "钉钉文字文档（adoc）读取、正文更新与标题重命名。",
     commands: [
       { name: "doc read", summary: "读取文档 Markdown / JSON 结构、块清单与修订版本" },
-      { name: "doc update", summary: "单文档段内更新、表格着色、块级更新与写后回读校验" },
+      { name: "doc update", summary: "单文档段内更新、表格着色、表格合并、块级更新与写后回读校验" },
       { name: "doc rename", summary: "纯 HTTP 修改文档元数据标题" },
     ],
   },
@@ -1111,28 +1129,29 @@ const HELP_TOPICS: Readonly<Record<string, HelpTopicSpec>> = {
   "doc.update": {
     topic: "doc.update",
     usage: `dtdoc doc update <url|nodeId> --mode <${VALID_UPDATE_MODES.join("|")}> [options]`,
-    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。段内更新（--mode inline）在既有段落或表格单元格内更新纯文本；表格着色（--mode table-style）对既有表格原地设置或清除单元格底色（background）与文字颜色（textColor），支持语义色（gray/blue/green/yellow/orange/red/purple）、#RRGGBB 与 \"none\" 清除，支持 cell/row/column/range 四类 1-based 可见坐标并保留结构与富文本（操作复杂保留块表格无需 --force）。提交后用覆盖 ack 的压缩快照执行三态核验（verified / pending / WRITE_VERIFICATION_FAILED）；待核验时用 doc read --format json 回读并核对 contentFingerprint 与预期指纹，勿重复提交。",
+    description: "对单篇 adoc 执行预检、WebSocket /s/delta 原子提交与写后 HTTP 回读校验。段内更新（--mode inline）在既有段落或表格单元格内更新纯文本；表格着色（--mode table-style）对既有表格原地设置或清除单元格底色（background）与文字颜色（textColor）；表格合并（--mode table-merge）先用 doc read --format json --omit-raw 读取 1-based 可见坐标与跨度，再对既有表格执行原地横向/纵向/矩形单元格合并（merge）与拆分为 1×1（split），支持 contentPolicy（非空默认 fail 阻断，可选 concat 无损拼接或 keep-top-left 仅保留左上角）、单次原子批量合并及同批先 split 后 merge 顺序编排（无损合并、拆分与纯文本 keep-top-left 操作复杂表格均无需 --force；仅 keep-top-left 丢弃含保留元素单元格时需 --force --yes）。提交后用覆盖 ack 的压缩快照执行三态核验（verified / pending / WRITE_VERIFICATION_FAILED）；待核验时用 doc read --format json 回读并核对 contentFingerprint 与预期指纹，勿重复提交。",
     modes: VALID_UPDATE_MODES,
     flags: [
       { flag: "--mode <mode>", description: `必填，支持 ${VALID_UPDATE_MODES.join(" / ")}` },
-      { flag: "--block-id <id>", description: "目标块 ID。inline 必须指定一个段落或表格的块 ID，table-style 必须指定一个既有表格块 ID，delete 可多次传入或逗号分隔。" },
+      { flag: "--block-id <id>", description: "目标块 ID。inline 必须指定一个段落或表格的块 ID，table-style / table-merge 必须指定一个既有表格块 ID，delete 可多次传入或逗号分隔。" },
       { flag: "--row <n>", description: "inline 表格单元格替换的可见行，从 1 开始，须与 --column 成对传入。" },
       { flag: "--column <n>", description: "inline 表格单元格替换的可见列，从 1 开始。合并单元格用左上角坐标。" },
       { flag: "--start-block-id <id>", description: "区间起点块 ID（用于 replace / delete）" },
       { flag: "--end-block-id <id>", description: "区间终点块 ID（用于 replace / delete）" },
       { flag: "--match <text>", description: "块级模式用文本子串唯一定位块。inline 在目标段落或单元格中唯一匹配同一文本 span 内的原文。单元格替换必填，段落省略时向段尾追加。" },
       { flag: "--position <before|after>", description: "insert 模式必填：插入在目标块之前或之后" },
-      { flag: "--content <text>", description: "inline 传入非空单行纯文本，table-style 传入声明式 JSON 规则（{\"rules\":[{\"row\":1,\"background\":\"blue\",\"textColor\":\"blue\"}]}），其他模式传入 Markdown 或声明式围栏内容。" },
-      { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，table-style 读取声明式 JSON 规则（支持 background / textColor / \"none\" 与 cell / row / column / range），Markdown 中的本地图片路径相对于文件目录解析。" },
-      { flag: "--revision <rev>", description: "期望文档修订版本。inline 与 table-style 提交（--yes）时必填，且执行严格乐观锁校验（不可用 --force 绕过）。" },
-      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline / table-style 返回受影响明细、空单元格跳过提示、baseRevision 和 expectedContentFingerprint。" },
+      { flag: "--content <text>", description: "inline 传入非空单行纯文本，table-style 传入声明式 JSON 着色规则，table-merge 传入声明式 JSON 合并/拆分规则（merge 用 range + 可选 contentPolicy，非空默认 fail、可选 concat/keep-top-left；split 用左上角 cell，如 {\"rules\":[{\"action\":\"split\",\"cell\":{\"row\":2,\"column\":1}},{\"action\":\"merge\",\"range\":{\"startRow\":2,\"endRow\":2,\"startColumn\":1,\"endColumn\":2}}]}），其他模式传入 Markdown 或声明式围栏内容。" },
+      { flag: "--content-file <path>", description: "从文件读取内容。inline 读取单行纯文本，table-style / table-merge 读取声明式 JSON 规则，Markdown 中的本地图片路径相对于文件目录解析。" },
+      { flag: "--revision <rev>", description: "期望文档修订版本。inline、table-style 与 table-merge 提交（--yes）时必填，且执行严格乐观锁校验（不可用 --force 绕过）。" },
+      { flag: "--dry-run", description: "只预检目标、差异和风险，零写入、零上传。inline / table-style / table-merge 返回受影响明细、告警提示、baseRevision 和 expectedContentFingerprint。" },
       { flag: "--yes", description: "确认执行写入（无保留块破坏风险时）" },
-      { flag: "--force", description: "允许替换/删除/覆写受保护的保留块（需搭配 --yes）" },
+      { flag: "--force", description: "允许替换/删除/覆写受保护的保留块，或允许 table-merge 的 keep-top-left 丢弃含图片/公式/批注/脚注等保留元素的单元格（需搭配 --yes）" },
     ],
     examples: [
       'dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" --content \'{"rules":[{"row":1,"background":"blue","textColor":"blue"},{"row":2,"background":"gray","textColor":"gray"}]}\' --dry-run',
-      'dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" --content \'{"rules":[{"cell":{"row":2,"column":3},"textColor":"#123456"},{"column":1,"background":"green"}]}\' --revision 12 --yes',
       'dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" --content \'{"rules":[{"range":{"startRow":1,"endRow":3,"startColumn":1,"endColumn":3},"background":"none","textColor":"none"}]}\' --revision 13 --yes',
+      'dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" --content \'{"rules":[{"action":"merge","range":{"startRow":2,"endRow":4,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"}]}\' --dry-run',
+      'dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" --content \'{"rules":[{"action":"split","cell":{"row":2,"column":1}},{"action":"merge","range":{"startRow":2,"endRow":2,"startColumn":1,"endColumn":2}}]}\' --revision 12 --yes',
     ],
   },
   "doc.rename": {

@@ -168,12 +168,37 @@ function sanitizeOutput(value, redactor, nodeId) {
   return redactText(JSON.stringify(redacted, null, 2), redactor, nodeId);
 }
 
-async function clickExactEditButton(page) {
-  const exactRoleBtn = page
+async function resolveDocFrame(page) {
+  const named = page.frame({ name: "wiki-doc-iframe" });
+  if (named) {
+    return named;
+  }
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) {
+      continue;
+    }
+    const hasDocContent = await frame
+      .evaluate(() =>
+        Boolean(
+          document.querySelector(
+            "table, [data-block-id], [data-uuid], [data-id], [contenteditable='true']",
+          ),
+        ),
+      )
+      .catch(() => false);
+    if (hasDocContent) {
+      return frame;
+    }
+  }
+  return page.mainFrame();
+}
+
+async function clickExactEditButtonInTarget(target) {
+  const exactRoleBtn = target
     .getByRole("button", { name: "编辑", exact: true })
     .first();
   const clickedByRole = await exactRoleBtn
-    .click({ timeout: 5000 })
+    .click({ timeout: 4000 })
     .then(() => true)
     .catch(() => false);
   if (clickedByRole) {
@@ -181,18 +206,124 @@ async function clickExactEditButton(page) {
   }
 
   // 安全兜底：仅匹配 button / [role="button"] 且去除首尾空白后文本严格等于「编辑」的按钮，避免误点「可编辑」「编辑权限」
-  const fallbackBtn = page
+  const fallbackBtn = target
     .locator('button, [role="button"]')
     .filter({ hasText: /^\s*编辑\s*$/ })
     .first();
   return fallbackBtn
-    .click({ timeout: 3000 })
+    .click({ timeout: 2500 })
     .then(() => true)
     .catch(() => false);
 }
 
-async function collectComputedDomSnapshot(page, targetBlockId) {
-  return page.evaluate((requestedBlockId) => {
+async function clickExactEditButton(page) {
+  if (await clickExactEditButtonInTarget(page)) {
+    return true;
+  }
+  const docFrame = await resolveDocFrame(page);
+  if (docFrame !== page.mainFrame()) {
+    return clickExactEditButtonInTarget(docFrame);
+  }
+  return false;
+}
+
+async function waitForDocHydrated(page, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const docFrame = await resolveDocFrame(page);
+    const ready = await docFrame
+      .evaluate(() => {
+        const hasNodes = Boolean(
+          document.querySelector(
+            "table, [data-block-id], [data-uuid], [data-id], [data-node-id], .ne-viewer-body, .lake-content, [contenteditable='true']",
+          ),
+        );
+        const textLen = (document.body?.innerText || "").trim().length;
+        return hasNodes && textLen > 0;
+      })
+      .catch(() => false);
+    if (ready) {
+      return docFrame;
+    }
+    await page.waitForTimeout(400);
+  }
+  return resolveDocFrame(page);
+}
+
+async function waitForEditableMode(page, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const docFrame = await resolveDocFrame(page);
+    const editable = await docFrame
+      .evaluate(() => Boolean(document.querySelector('[contenteditable="true"]')))
+      .catch(() => false);
+    if (editable) {
+      return true;
+    }
+    await page.waitForTimeout(350);
+  }
+  return false;
+}
+
+async function scrollDocFrame(frame, action) {
+  return frame
+    .evaluate((scrollAction) => {
+      const getScrollContainers = () =>
+        [
+          document.scrollingElement,
+          ...Array.from(document.querySelectorAll("div, main, section")),
+        ].filter((el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          const scrollableY =
+            el === document.scrollingElement ||
+            style.overflowY === "auto" ||
+            style.overflowY === "scroll" ||
+            style.overflowY === "overlay";
+          return scrollableY && el.scrollHeight > el.clientHeight + 40;
+        });
+
+      const candidates = getScrollContainers();
+      if (scrollAction === "reset") {
+        for (const el of candidates) {
+          el.scrollTop = 0;
+        }
+        return true;
+      }
+
+      candidates.sort(
+        (a, b) =>
+          b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight),
+      );
+      const scroller = candidates[0];
+      if (!scroller) {
+        return false;
+      }
+      const beforeTop = scroller.scrollTop;
+      const delta = Math.max(400, Math.round(scroller.clientHeight * 0.75));
+      scroller.scrollTop = Math.min(scroller.scrollHeight, beforeTop + delta);
+      return scroller.scrollTop > beforeTop + 2;
+    }, action)
+    .catch(() => false);
+}
+
+async function resetScrollTop(frame) {
+  await scrollDocFrame(frame, "reset");
+}
+
+async function advanceScroll(frame) {
+  return scrollDocFrame(frame, "advance");
+}
+
+function tableFingerprint(table) {
+  const cellSig = table.cells
+    .map((c) => `${c.row}:${c.gridColumn ?? c.column}:${c.rowSpan}x${c.colSpan}:${c.textPreview}`)
+    .join("|");
+  return `${table.blockId || ""}#${table.rowCount}#${cellSig}`;
+}
+
+async function evaluateDomSnapshotInFrame(frame, targetBlockId) {
+  return frame.evaluate((requestedBlockId) => {
     const truncate = (text) => {
       const normalized = (text || "").replace(/\s+/g, " ").trim();
       return normalized.length <= 40 ? normalized : `${normalized.slice(0, 37)}...`;
@@ -201,19 +332,45 @@ async function collectComputedDomSnapshot(page, targetBlockId) {
     const readTableSnapshot = (tableEl, index, matchedBlockId) => {
       const rows = Array.from(tableEl.querySelectorAll("tr"));
       const cells = [];
+      const rowCellCounts = [];
+      let hiddenCellCount = 0;
+      const occupied = [];
+
       for (let r = 0; r < rows.length; r += 1) {
         const rowCells = Array.from(rows[r].querySelectorAll("td, th"));
+        let visibleInRow = 0;
+        let logicalCol = 0;
         for (let c = 0; c < rowCells.length; c += 1) {
           const td = rowCells[c];
           const tdStyle = window.getComputedStyle(td);
+          if (td.hidden || tdStyle.display === "none") {
+            hiddenCellCount += 1;
+            continue;
+          }
+          visibleInRow += 1;
+          while (occupied[r]?.[logicalCol]) {
+            logicalCol += 1;
+          }
+          const colSpan = td.colSpan || 1;
+          const rowSpan = td.rowSpan || 1;
+          for (let dr = 0; dr < rowSpan; dr += 1) {
+            if (!occupied[r + dr]) {
+              occupied[r + dr] = [];
+            }
+            for (let dc = 0; dc < colSpan; dc += 1) {
+              occupied[r + dr][logicalCol + dc] = true;
+            }
+          }
+
           const textNodeEl =
             td.querySelector('span[data-type="leaf"], a, code, p, span') || td;
           const textStyle = window.getComputedStyle(textNodeEl);
           cells.push({
             row: r + 1,
-            column: c + 1,
-            colSpan: td.colSpan || 1,
-            rowSpan: td.rowSpan || 1,
+            column: visibleInRow,
+            gridColumn: logicalCol + 1,
+            colSpan,
+            rowSpan,
             textPreview: truncate(td.innerText || td.textContent || ""),
             backgroundColor: tdStyle.backgroundColor,
             color: textStyle.color,
@@ -221,32 +378,43 @@ async function collectComputedDomSnapshot(page, targetBlockId) {
             fontStyle: textStyle.fontStyle,
             textDecorationLine: textStyle.textDecorationLine,
           });
+          logicalCol += colSpan;
         }
+        rowCellCounts.push(visibleInRow);
       }
       return {
         tableIndex: index,
         ...(matchedBlockId ? { blockId: matchedBlockId } : {}),
         rowCount: rows.length,
+        rowCellCounts,
         cellCount: cells.length,
+        ...(hiddenCellCount > 0 ? { hiddenCellCount } : {}),
         cells,
       };
     };
 
+    const isEditable = Boolean(
+      document.querySelector('[contenteditable="true"]'),
+    );
+
     if (requestedBlockId) {
+      const esc = CSS.escape(requestedBlockId);
       const byAttr = document.querySelector(
-        `[data-block-id="${CSS.escape(requestedBlockId)}"], [data-uuid="${CSS.escape(requestedBlockId)}"], [id="${CSS.escape(requestedBlockId)}"]`,
+        `[data-block-id="${esc}"], [data-uuid="${esc}"], [data-id="${esc}"], [id="${esc}"]`,
       );
       if (byAttr) {
         const nestedTable = byAttr.tagName === "TABLE" ? byAttr : byAttr.querySelector("table");
         if (nestedTable) {
           return {
             matchedByBlockId: true,
+            isEditable,
             tables: [readTableSnapshot(nestedTable, 0, requestedBlockId)],
           };
         }
         const style = window.getComputedStyle(byAttr);
         return {
           matchedByBlockId: true,
+          isEditable,
           block: {
             blockId: requestedBlockId,
             tagName: byAttr.tagName.toLowerCase(),
@@ -263,16 +431,88 @@ async function collectComputedDomSnapshot(page, targetBlockId) {
     }
 
     const tables = Array.from(document.querySelectorAll("table")).map((tableEl, idx) => {
-      const host = tableEl.closest("[data-block-id], [data-uuid]");
+      const host = tableEl.closest("[data-block-id], [data-uuid], [data-id]");
       const hostId =
-        host?.getAttribute("data-block-id") || host?.getAttribute("data-uuid") || undefined;
+        host?.getAttribute("data-block-id") ||
+        host?.getAttribute("data-uuid") ||
+        host?.getAttribute("data-id") ||
+        undefined;
       return readTableSnapshot(tableEl, idx, hostId);
     });
     return {
       matchedByBlockId: false,
+      isEditable,
       tables,
     };
   }, targetBlockId ?? null);
+}
+
+async function collectComputedDomSnapshot(page, targetBlockId) {
+  const docFrame = await waitForDocHydrated(page, 15000);
+  await resetScrollTop(docFrame);
+  await docFrame.waitForTimeout(300).catch(() => {});
+
+  const collectedTables = [];
+  const seenKeys = new Set();
+  let lastSnapshot = await evaluateDomSnapshotInFrame(docFrame, targetBlockId);
+
+  const recordTables = (snap) => {
+    for (const tbl of snap.tables || []) {
+      const key = tableFingerprint(tbl);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        collectedTables.push({ ...tbl, tableIndex: collectedTables.length });
+      }
+    }
+  };
+  recordTables(lastSnapshot);
+
+  if (!lastSnapshot.matchedByBlockId) {
+    for (let step = 0; step < 24; step += 1) {
+      const moved = await advanceScroll(docFrame);
+      if (!moved) {
+        break;
+      }
+      await docFrame.waitForTimeout(300).catch(() => {});
+      lastSnapshot = await evaluateDomSnapshotInFrame(docFrame, targetBlockId);
+      recordTables(lastSnapshot);
+      if (lastSnapshot.matchedByBlockId) {
+        return {
+          frameName:
+            docFrame === page.mainFrame()
+              ? "main"
+              : docFrame.name() || "child-frame",
+          ...lastSnapshot,
+        };
+      }
+    }
+  }
+
+  if (
+    docFrame !== page.mainFrame() &&
+    collectedTables.length === 0 &&
+    !lastSnapshot.matchedByBlockId
+  ) {
+    const mainSnapshot = await evaluateDomSnapshotInFrame(
+      page.mainFrame(),
+      targetBlockId,
+    );
+    if (mainSnapshot.tables.length > 0 || mainSnapshot.matchedByBlockId) {
+      return {
+        frameName: "main",
+        ...mainSnapshot,
+      };
+    }
+  }
+
+  return {
+    frameName:
+      docFrame === page.mainFrame() ? "main" : docFrame.name() || "child-frame",
+    matchedByBlockId: lastSnapshot.matchedByBlockId,
+    isEditable: lastSnapshot.isEditable,
+    ...(lastSnapshot.block ? { block: lastSnapshot.block } : {}),
+    tables: collectedTables,
+  };
 }
 
 async function main() {
@@ -448,7 +688,8 @@ async function main() {
     if (opts.edit) {
       const clicked = await clickExactEditButton(page);
       if (clicked) {
-        await page.waitForTimeout(opts.waitMs);
+        await waitForEditableMode(page, Math.max(10000, opts.waitMs * 2));
+        await page.waitForTimeout(Math.min(opts.waitMs, 2000));
       }
       editModeDom = {
         toggledEditButton: clicked,

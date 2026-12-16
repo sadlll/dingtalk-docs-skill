@@ -6,7 +6,7 @@
 
 | 富文本块 | 推荐 Markdown 语法 | 边界与降级规则 |
 |---|---|---|
-| 简单表格（`table`） | 标准 GFM 表格：表头 + `\| --- \|` 分隔行 + 数据行；支持行内格式、行内公式、`<br>` 换行与 `\\|` 转义 | 自动估算列宽并加粗表头；含合并单元格、自定义底色或自定义文字颜色、单元格多块/保留元素或分栏（`sr: true`）的表格保持为保留块（清除全部自定义着色且满足白名单后自动回归简单表格） |
+| 简单表格（`table`） | 标准 GFM 表格：表头 + `\| --- \|` 分隔行 + 数据行；支持行内格式、行内公式、`<br>` 换行与 `\\|` 转义 | 自动估算列宽并加粗表头；含合并单元格、自定义底色或自定义文字颜色、单元格多块/保留元素或分栏（`sr: true`）的表格保持为保留块（清除全部自定义着色并将合并单元格全部拆回 `1×1` 且满足白名单后自动回归简单表格） |
 | 文本绘图（`text_diagram`） | ```` ```mermaid ```` 围栏代码块（flowchart / sequence / state / class / er / gantt） | 默认写入钉钉原生文本绘图卡片；纯代码展示用 ```` ```text ````；已有画布型流程图（`/lct`）保持为保留块 |
 | 简单高亮块（`callout`） | Markdown Alert：`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` | 支持多段落、列表、行内格式与公式，按语义映射底色；普通 `> ...` 为标准引用；嵌套图片/复杂表格等保留元素时整块降级为保留块 |
 | 数学公式 | 行内 `$...$`（首尾无空白）与独立公式段 `$$...$$` | 自动跳过普通货币与孤立 `$`（`$100`、`\$`）；可用于段落、简单表格单元格与简单高亮块 |
@@ -89,13 +89,13 @@
 
 ### 4. 声明式原生画布流程图（`card`，`/lct`）
 
-- 使用顶层 `dingtalk-flowchart` JSON 围栏，`schemaVersion` 为 `"1.0"`。字段包括 `lanes: [{ id, text }]`、`nodes: [{ id, laneId, type, text }]`、`edges: [{ source, target, label? }]`。节点类型为 `start`、`action`、`decision` 或 `end`。[三泳道示例](../README.md#4-原生画布流程图lct)
+- 使用顶层 `dingtalk-flowchart` JSON 围栏，`schemaVersion` 为 `"1.0"`。字段包括 `lanes: [{ id, text }]`、`nodes: [{ id, laneId, type, text }]`、`edges: [{ source, target, label? }]`。节点类型为 `start`、`action`、`decision` 或 `end`。[三泳道示例](../docs/cli.md#原生画布流程图)
 - 泳道按声明顺序排列。泳道与节点的 ID 必须唯一，连线端点须引用已声明的节点。CLI 生成布局，并在 `addedBlocks[].flowchart` 预览泳道、节点归属和带标签的端点。
 - 用 `dtdoc doc read '<nodeId>' --format json --omit-raw` 核验 `opaqueSubtype: "flowchart"` 块的 `flowchart` 字段。网页原生编辑器可调整泳道、移动节点和修改分支。CLI 写入使用 `insert`、`append` 或整块 `replace`。
 
 ### 5. 声明式内嵌路线图（`card`，`/lxt`）
 
-用 [路线图示例](../README.md#5-内嵌路线图lxt) 构造 Markdown 顶层的 `dingtalk-roadmap` 围栏，通过 `insert`、`append` 或 `replace` 提交。核对 `--dry-run` 的 `data.addedBlocks[].roadmap`，写后用 `doc read --format json --omit-raw` 核对 `data.blocks[].roadmap` 中的输入时区、阶段、事项和全局里程碑。网页端保存的日期在回读时按输入时区解释。
+用 [路线图示例](../docs/cli.md#内嵌路线图) 构造 Markdown 顶层的 `dingtalk-roadmap` 围栏，通过 `insert`、`append` 或 `replace` 提交。核对 `--dry-run` 的 `data.addedBlocks[].roadmap`，写后用 `doc read --format json --omit-raw` 核对 `data.blocks[].roadmap` 中的输入时区、阶段、事项和全局里程碑。网页端保存的日期在回读时按输入时区解释。
 
 ## 三、表格单元格内替换
 
@@ -149,7 +149,56 @@ dtdoc doc update "<nodeId>" --mode table-style --block-id "<tableBlockId>" \
   - 单元格已有混合文字颜色时，`--dry-run` 回显 `before.textColors` 与 `before.hasMixedTextColors`，支持整格统一覆盖或按段精确清除。
 - **三态核验与保留块升格**：仅设置文字颜色或底色的简单表格写后自动升格为带「自定义着色」摘要的保留块；清色后满足白名单时自动恢复为普通简单表格。写后核验遵循三态语义（`verified` / `pending` / `WRITE_VERIFICATION_FAILED`），见 [回读核验](error-recovery.md#段内更新的回读核验)。
 
-## 五、块级修订与保留块门禁
+## 五、表格合并（`--mode table-merge`）
+
+适用于对既有普通表格或复杂保留块表格（排除 `sr: true` 分栏布局）原地执行「横向合并表头」「纵向合并一级目录」「矩形区域合并」「批量多组合并」「同批先拆后合重组」与「拆分还原为 `1×1`」（`ADR-0009`）。全程保持可见网格 `rowCount × columnCount` 维度不变；新建带合并单元格的表格先以标准 GFM 写简单表格，再原地执行 `table-merge` / `table-style`。
+
+1. **先读结构化表格元数据**：运行 `dtdoc doc read "<nodeId>" --format json --omit-raw`，从目标表格块的 `table` 字段读取 `rowCount`、`columnCount` 与各物理单元格的 1-based 可见坐标（`row`/`column`/`rowSpan`/`colSpan`）、`textPreview` 及 `background`。
+2. **编写声明式 JSON 规则并预检/提交**：
+
+```bash
+# 1. 预检：一次原子提交内同时横向合并表头 + 纵向合并重复一级目录（keep-top-left）+ 矩形无损拼接（concat）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"merge","range":{"startRow":1,"endRow":1,"startColumn":2,"endColumn":3}},{"action":"merge","range":{"startRow":2,"endRow":4,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"},{"action":"merge","range":{"startRow":5,"endRow":6,"startColumn":2,"endColumn":3},"contentPolicy":"concat"}]}' \
+  --dry-run
+
+# 2. 使用预检返回的 data.baseRevision 确认提交（无损/纯文本丢弃均无需 --force）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"merge","range":{"startRow":1,"endRow":1,"startColumn":2,"endColumn":3}},{"action":"merge","range":{"startRow":2,"endRow":4,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"},{"action":"merge","range":{"startRow":5,"endRow":6,"startColumn":2,"endColumn":3},"contentPolicy":"concat"}]}' \
+  --revision 12 --yes
+
+# 3. 同批先 split 后 merge 重组（单次原子提交）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"split","cell":{"row":2,"column":1}},{"action":"merge","range":{"startRow":2,"endRow":3,"startColumn":1,"endColumn":1},"contentPolicy":"keep-top-left"}]}' \
+  --revision 13 --yes
+
+# 4. 全表拆回 1×1（无自定义着色、多块与保留元素时自动回归普通简单表格）
+dtdoc doc update "<nodeId>" --mode table-merge --block-id "<tableBlockId>" \
+  --content '{"rules":[{"action":"split","cell":{"row":1,"column":2}},{"action":"split","cell":{"row":2,"column":1}}]}' \
+  --revision 14 --yes
+```
+
+- **规则结构与顺序编排**：通过 `<内容来源>`（`--content` / `--content-file` / `stdin`）传入 `{"rules": [...]}`，多条规则按声明顺序在内存网格上依次规划，最终合并为一次原子 WebSocket 提交；整批无结构与内容变化时短路返回 `noOp: true`（零 WS、不递增修订版本）：
+  - `merge`：`{ "action": "merge", "range": { "startRow", "endRow", "startColumn", "endColumn" }, "contentPolicy"?: "fail" | "concat" | "keep-top-left" }`
+  - `split`：`{ "action": "split", "cell": { "row", "column" } }`
+- **坐标与几何边界（1-based 可见网格）**：
+  - `merge` 选区为 `1×1` 单格或越界时 Fail-Fast 返回 `INVALID_ARGUMENT`；部分横穿既有合并单元格时直接阻断并在 `details.conflictCells` 列出冲突合并格坐标与跨度（零静默扩散）；完整包含既有合并单元格时一步吸收为更大目标矩形；选区恰好等于单个既有合并单元格时短路为单条 `no-op`。
+  - `split` 严格按 1-based 左上角 `cell` 定位：点中合并格内部非左上角坐标时阻断并提示左上角坐标；点中已是 `1×1` 单元格时短路为 `no-op`。拆分后原内容保留在左上角单元格，新拆出的其余单元格含空占位段落。
+- **非空合并内容策略（`contentPolicy`）**：
+  - 被合入的非左上角单元格全空时，无需指定策略直接合并。
+  - 任一被合入非左上角单元格非空时，**默认 `fail` 阻断**（返回 `INVALID_ARGUMENT` 及 `details.nonEmptyCells`），须显式声明：
+    - `concat`：按行优先顺序将非空格内部块（段落、列表、富文本、链接、公式、批注/脚注锚点）无损移入左上角单元格；若左上角原为空格且合入了非空块，自动剔除左上角空占位段落避免首行空行。
+    - `keep-top-left`：仅保留左上角单元格内容，丢弃其余合入格内容，并在 `--dry-run` 的 `tableMergeChange.droppedCells` 列出所有被丢弃单元格的坐标与文本预览（适配「一级目录」重复项去重合并）。
+- **`--force` 风险门禁与严格 `--revision` 乐观锁**：
+  - `split`、非左上角全空的 `merge`、`concat` 以及仅丢弃普通纯文本/基础行内格式的 `keep-top-left` 均保持 `affectsOpaqueBlocks: false`，**操作复杂表格无需 `--force`**。
+  - 仅当 `keep-top-left` 丢弃的单元格内含图片、公式、批注锚点（`commentIds`）、脚注（`refs`）或其他保留元素时，才置 `affectsOpaqueBlocks: true` 并返回 `OPAQUE_BLOCK_PROTECTED` 阻断，需改用 `concat` 或确认后传 `--force --yes`。
+  - `--yes` 正式提交必须携带 `--revision <baseRevision>`，且执行严格乐观锁校验（**`--force` 不可绕过 `--revision` 校验**）。
+- **底色继承、带底色拆分与简单表格回归**：
+  - 合并结果底色与对齐以左上角为准；被合入格含不同自定义底色时在 `tableMergeChange.warnings` 提示。
+  - 拆分带底色合并格遵循钉钉网页端原生拆分实测行为：现代全矩阵（`hidden: true`）表格 `split` 仅恢复 `rowSpan: 1, colSpan: 1` 并移除 `hidden`，不改写各物理 `tc.fill`（因此在网页端对已合并格统一填色后拆出全格同色，而对原不同底色单元格先合后拆则各格保留自身原底色）；历史 `vMerge: "continue"` 表格在全表拆回 `1×1` 时自动清理残留 `vMerge` 与尾部零宽空占位 `tc`。
+  - 简单表格合并后自动归类为带「含合并单元格」摘要的保留块；全表合并单元格全部拆回 `1×1` 且无自定义着色、单元格多块或保留元素时，自动回归 `opaque: false` 的普通简单表格。写后核验遵循三态语义（`verified` / `pending` / `WRITE_VERIFICATION_FAILED`），见 [回读核验](error-recovery.md#段内更新的回读核验)。
+
+## 六、块级修订与保留块门禁
 
 - **修订已有表格/绘图/高亮块/公式段落**：先 `dtdoc doc read <url|nodeId> --with-ids` 获取 `blockId` 与最新 `revision`，再以完整 Markdown 执行整块 `dtdoc doc update <url|nodeId> --mode replace --block-id <id> --revision <rev> --content-file <path> --dry-run`，确认后 `--yes` 提交。
 - **锚定与替换保留块（含复杂表格、`/tp`、`/bb`、`/nt`、`/lct`、`/lxt`）**

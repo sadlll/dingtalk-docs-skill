@@ -211,6 +211,11 @@ function planInlineTableCell(
 
 export const inlineUpdateModeHandler: UpdateModeHandler = {
   mode: "inline",
+  requiresExplicitRevision: true,
+  strictRevisionCheck: true,
+  requiresCompactedVerification: true,
+  revisionRequiredLabel: "段内更新（--mode inline）",
+  ambiguousCommitActionLabel: "避免重复追加",
   plan({ current, blockId, markdownContent, match, cell }) {
     if (!blockId) throw new CliError("INVALID_ARGUMENT", "段内更新（--mode inline）需要一个 --block-id。");
     const { document } = current;

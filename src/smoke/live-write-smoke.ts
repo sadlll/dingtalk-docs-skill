@@ -37,7 +37,11 @@ export interface LiveWriteSmokeRenameSummary {
   restoreError?: string;
 }
 
-export type LiveWriteSmokeSuiteName = "core" | "inline" | "table-style";
+export type LiveWriteSmokeSuiteName =
+  | "core"
+  | "inline"
+  | "table-style"
+  | "table-merge";
 
 export interface LiveWriteSmokeSuiteResult {
   ok: boolean;
@@ -102,6 +106,7 @@ const ALL_SUITES: readonly LiveWriteSmokeSuiteName[] = [
   "core",
   "inline",
   "table-style",
+  "table-merge",
 ];
 
 function parseSuiteList(
@@ -117,7 +122,8 @@ function parseSuiteList(
   if (tokens.length === 0) {
     return {
       suites: [],
-      suiteError: "无效的 --suite 参数：请指定 core、inline、table-style 或 all。",
+      suiteError:
+        "无效的 --suite 参数：请指定 core、inline、table-style、table-merge 或 all。",
     };
   }
   const resolved: LiveWriteSmokeSuiteName[] = [];
@@ -133,13 +139,18 @@ function parseSuiteList(
       }
       continue;
     }
-    if (token === "core" || token === "inline" || token === "table-style") {
+    if (
+      token === "core" ||
+      token === "inline" ||
+      token === "table-style" ||
+      token === "table-merge"
+    ) {
       addSuite(token);
       continue;
     }
     return {
       suites: [],
-      suiteError: `未知的 --suite 套件 "${token}"（仅支持 core、inline、table-style、all）。`,
+      suiteError: `未知的 --suite 套件 "${token}"（仅支持 core、inline、table-style、table-merge、all）。`,
     };
   }
   return { suites: resolved };
@@ -401,13 +412,14 @@ export async function runLiveWriteSmoke(
 
   if (opts.help) {
     const usage = [
-      "用法: npm run smoke:live:write -- [<url|nodeId>] --allow-write [--suite core|inline|table-style|all] [--force] [--no-restore]",
+      "用法: npm run smoke:live:write -- [<url|nodeId>] --allow-write [--suite core|inline|table-style|table-merge|all] [--force] [--no-restore]",
       "说明: 未传 <url|nodeId> 时自动读取 DTDOC_SMOKE_DOC 或本地 .env.local。",
       "      --suite 支持逗号分隔组合（默认 core）：",
       "        - core        doc rename 往返闭环（finally 还原原标题）+ 全语法覆写与压缩回归",
       "        - inline      临时追加段落/表格并验证 --mode inline 压缩存活（finally 删除临时块）",
       "        - table-style 临时追加表格并验证 --mode table-style 设色/清色压缩存活（finally 删除临时块）",
-      "        - all         依次执行 core,inline,table-style",
+      "        - table-merge 临时追加表格并验证 --mode table-merge 合并/策略/重组/拆分还原压缩存活（finally 删除临时块）",
+      "        - all         依次执行 core,inline,table-style,table-merge",
       "      --no-restore 仅保留 core 正文测试夹具，文档标题与临时探针块仍始终自动恢复/清理。",
     ].join("\n");
     const output = `${usage}\n`;
@@ -1195,6 +1207,370 @@ export async function runLiveWriteSmoke(
       }
     });
 
+  const runTableMergeSuite = (): Promise<LiveWriteSmokeSuiteResult> =>
+    runTempBlockSuite("table-merge", async (ctx) => {
+      const initialRead = await waitForCompactedRead();
+      if (!initialRead.ok) {
+        ctx.suiteMismatches.push(`table-merge 预读失败：${initialRead.message}`);
+        return;
+      }
+      const initialBlocks = extractBlocks(initialRead.data);
+      const existingIds = new Set(
+        initialBlocks
+          .map((b) => (typeof b.blockId === "string" ? b.blockId : ""))
+          .filter(Boolean),
+      );
+      const existingBlockTypes = new Map(
+        initialBlocks
+          .filter((b): b is Record<string, unknown> & { blockId: string } => typeof b.blockId === "string")
+          .map((b) => [b.blockId, b.type]),
+      );
+      const rev0 =
+        typeof initialRead.data.revision === "number"
+          ? initialRead.data.revision
+          : 0;
+
+      const seedTables = [
+        "| 分组 | 指标 |  |",
+        "| --- | --- | --- |",
+        "| 一级目录A | 甲项 | 说明一 |",
+        "| 一级目录A | 乙项 | 说明二 |",
+        "| 备注 | 矩形块 |  |",
+        "|  |  |  |",
+        "",
+        "| 合并列 |  |",
+        "| --- | --- |",
+        "| 段落甲 | 段落乙 |",
+      ].join("\n");
+
+      const appendRes = await invokeDtdoc([
+        "doc",
+        "update",
+        targetRef,
+        "--mode",
+        "append",
+        "--content",
+        seedTables,
+        "--revision",
+        String(rev0),
+        "--yes",
+      ]);
+      if (appendRes.exitCode !== 0 || !appendRes.response.ok) {
+        ctx.suiteMismatches.push(
+          `table-merge 探针表格追加失败：${!appendRes.response.ok ? appendRes.response.message : appendRes.stderr}`,
+        );
+        return;
+      }
+
+      const afterAppend = await waitForCompactedRead();
+      if (!afterAppend.ok) {
+        ctx.suiteMismatches.push(`table-merge 追加后回读失败：${afterAppend.message}`);
+        return;
+      }
+      ctx.setLastCompacted(afterAppend.data);
+      const newBlocks = extractBlocks(afterAppend.data).filter(
+        (b) => typeof b.blockId === "string" && !existingIds.has(b.blockId),
+      );
+      for (const b of newBlocks) {
+        if (typeof b.blockId === "string") {
+          ctx.tempBlockIds.push(b.blockId);
+        }
+      }
+      const newTables = newBlocks.filter(
+        (b) => b.type === "table" && typeof b.blockId === "string",
+      );
+      if (newTables.length < 2) {
+        ctx.suiteMismatches.push(
+          `table-merge 未找到追加的 2 张探针表格（实际 ${newTables.length}）`,
+        );
+        return;
+      }
+      const tableAId = newTables[0]!.blockId as string;
+      const tableBId = newTables[1]!.blockId as string;
+
+      const readTableCells = (
+        data: Record<string, unknown>,
+        blockId: string,
+      ): { block: Record<string, unknown> | undefined; cells: Array<Record<string, unknown>> } => {
+        const block = extractBlocks(data).find((b) => b.blockId === blockId);
+        const cells =
+          isPlainObject(block?.table) && Array.isArray(block.table.cells)
+            ? block.table.cells.filter(isPlainObject)
+            : [];
+        return { block, cells };
+      };
+      const findCell = (cells: Array<Record<string, unknown>>, r: number, c: number) =>
+        cells.find((cell) => cell.row === r && cell.column === c);
+      const isCompactedExact = (data: Record<string, unknown>): boolean =>
+        data.appliedDeltaCount === 0 &&
+        typeof data.baseVersion === "number" &&
+        data.baseVersion === data.revision;
+
+      // 1. 原子批量合并：横向 (1,2)-(1,3) + 纵向 keep-top-left (2,1)-(3,1) + 矩形 2×2 (4,2)-(5,3)
+      const rev1 =
+        typeof afterAppend.data.revision === "number"
+          ? afterAppend.data.revision
+          : rev0 + 1;
+      const batchMergePayload = JSON.stringify({
+        rules: [
+          {
+            action: "merge",
+            range: { startRow: 1, endRow: 1, startColumn: 2, endColumn: 3 },
+          },
+          {
+            action: "merge",
+            range: { startRow: 2, endRow: 3, startColumn: 1, endColumn: 1 },
+            contentPolicy: "keep-top-left",
+          },
+          {
+            action: "merge",
+            range: { startRow: 4, endRow: 5, startColumn: 2, endColumn: 3 },
+          },
+        ],
+      });
+      const step1 = await invokeDtdoc([
+        "doc",
+        "update",
+        targetRef,
+        "--mode",
+        "table-merge",
+        "--block-id",
+        tableAId,
+        "--content",
+        batchMergePayload,
+        "--revision",
+        String(rev1),
+        "--yes",
+      ]);
+      if (step1.exitCode !== 0 || !step1.response.ok) {
+        ctx.suiteMismatches.push(
+          `table-merge 批量合并失败：${!step1.response.ok ? step1.response.message : step1.stderr}`,
+        );
+      }
+
+      const afterStep1 = await waitForCompactedRead();
+      if (!afterStep1.ok) {
+        ctx.suiteMismatches.push(`table-merge 批量合并回读失败：${afterStep1.message}`);
+      } else {
+        ctx.setLastCompacted(afterStep1.data);
+        const { block: blockA1, cells } = readTableCells(afterStep1.data, tableAId);
+        const c12 = findCell(cells, 1, 2);
+        const c21 = findCell(cells, 2, 1);
+        const c42 = findCell(cells, 4, 2);
+        if (
+          !isCompactedExact(afterStep1.data) ||
+          blockA1?.opaque !== true ||
+          cells.length !== 10 ||
+          c12?.rowSpan !== 1 ||
+          c12?.colSpan !== 2 ||
+          c12?.textPreview !== "指标" ||
+          c21?.rowSpan !== 2 ||
+          c21?.colSpan !== 1 ||
+          c21?.textPreview !== "一级目录A" ||
+          c42?.rowSpan !== 2 ||
+          c42?.colSpan !== 2 ||
+          c42?.textPreview !== "矩形块"
+        ) {
+          ctx.suiteMismatches.push(
+            `table-merge 批量合并压缩核验未通过（baseVersion=${String(afterStep1.data.baseVersion)}, revision=${String(afterStep1.data.revision)}, appliedDeltaCount=${String(afterStep1.data.appliedDeltaCount)}, opaque=${String(blockA1?.opaque)}, cellCount=${cells.length}）`,
+          );
+        }
+      }
+
+      // 2. concat 无损内容拼接策略（Table B）
+      const afterStep1Data = ctx.getLastCompacted();
+      if (ctx.suiteMismatches.length === 0 && afterStep1Data) {
+        const rev2 =
+          typeof afterStep1Data.revision === "number"
+            ? afterStep1Data.revision
+            : rev1 + 1;
+        const concatPayload = JSON.stringify({
+          rules: [
+            {
+              action: "merge",
+              range: { startRow: 2, endRow: 2, startColumn: 1, endColumn: 2 },
+              contentPolicy: "concat",
+            },
+          ],
+        });
+        const step2 = await invokeDtdoc([
+          "doc",
+          "update",
+          targetRef,
+          "--mode",
+          "table-merge",
+          "--block-id",
+          tableBId,
+          "--content",
+          concatPayload,
+          "--revision",
+          String(rev2),
+          "--yes",
+        ]);
+        if (step2.exitCode !== 0 || !step2.response.ok) {
+          ctx.suiteMismatches.push(
+            `table-merge concat 合并失败：${!step2.response.ok ? step2.response.message : step2.stderr}`,
+          );
+        }
+
+        const afterStep2 = await waitForCompactedRead();
+        if (!afterStep2.ok) {
+          ctx.suiteMismatches.push(`table-merge concat 回读失败：${afterStep2.message}`);
+        } else {
+          ctx.setLastCompacted(afterStep2.data);
+          const { block: blockB, cells } = readTableCells(afterStep2.data, tableBId);
+          const c21 = findCell(cells, 2, 1);
+          const preview = typeof c21?.textPreview === "string" ? c21.textPreview : "";
+          if (
+            !isCompactedExact(afterStep2.data) ||
+            blockB?.opaque !== true ||
+            cells.length !== 3 ||
+            c21?.rowSpan !== 1 ||
+            c21?.colSpan !== 2 ||
+            !preview.includes("段落甲") ||
+            !preview.includes("段落乙")
+          ) {
+            ctx.suiteMismatches.push(
+              `table-merge concat 压缩核验未通过（baseVersion=${String(afterStep2.data.baseVersion)}, revision=${String(afterStep2.data.revision)}, appliedDeltaCount=${String(afterStep2.data.appliedDeltaCount)}, preview=${preview}）`,
+            );
+          }
+        }
+      }
+
+      // 3. 同批先 split 后 merge 重组（Table A）
+      const afterStep2Data = ctx.getLastCompacted();
+      if (ctx.suiteMismatches.length === 0 && afterStep2Data) {
+        const rev3 =
+          typeof afterStep2Data.revision === "number"
+            ? afterStep2Data.revision
+            : rev1 + 2;
+        const reorgPayload = JSON.stringify({
+          rules: [
+            { action: "split", cell: { row: 4, column: 2 } },
+            {
+              action: "merge",
+              range: { startRow: 4, endRow: 5, startColumn: 1, endColumn: 1 },
+            },
+            {
+              action: "merge",
+              range: { startRow: 4, endRow: 4, startColumn: 2, endColumn: 3 },
+            },
+          ],
+        });
+        const step3 = await invokeDtdoc([
+          "doc",
+          "update",
+          targetRef,
+          "--mode",
+          "table-merge",
+          "--block-id",
+          tableAId,
+          "--content",
+          reorgPayload,
+          "--revision",
+          String(rev3),
+          "--yes",
+        ]);
+        if (step3.exitCode !== 0 || !step3.response.ok) {
+          ctx.suiteMismatches.push(
+            `table-merge 先拆后合重组失败：${!step3.response.ok ? step3.response.message : step3.stderr}`,
+          );
+        }
+
+        const afterStep3 = await waitForCompactedRead();
+        if (!afterStep3.ok) {
+          ctx.suiteMismatches.push(`table-merge 先拆后合回读失败：${afterStep3.message}`);
+        } else {
+          ctx.setLastCompacted(afterStep3.data);
+          const { block: blockA3, cells } = readTableCells(afterStep3.data, tableAId);
+          const c41 = findCell(cells, 4, 1);
+          const c42 = findCell(cells, 4, 2);
+          const c52 = findCell(cells, 5, 2);
+          const c53 = findCell(cells, 5, 3);
+          if (
+            !isCompactedExact(afterStep3.data) ||
+            blockA3?.opaque !== true ||
+            cells.length !== 11 ||
+            c41?.rowSpan !== 2 ||
+            c41?.colSpan !== 1 ||
+            c41?.textPreview !== "备注" ||
+            c42?.rowSpan !== 1 ||
+            c42?.colSpan !== 2 ||
+            c42?.textPreview !== "矩形块" ||
+            c52?.rowSpan !== 1 ||
+            c52?.colSpan !== 1 ||
+            c53?.rowSpan !== 1 ||
+            c53?.colSpan !== 1
+          ) {
+            ctx.suiteMismatches.push(
+              `table-merge 先拆后合压缩核验未通过（baseVersion=${String(afterStep3.data.baseVersion)}, revision=${String(afterStep3.data.revision)}, appliedDeltaCount=${String(afterStep3.data.appliedDeltaCount)}, cellCount=${cells.length}）`,
+            );
+          }
+        }
+      }
+
+      // 4. 全表拆回 1×1 并验证回归无损简单表格（opaque: false）及原有块保真
+      const afterStep3Data = ctx.getLastCompacted();
+      if (ctx.suiteMismatches.length === 0 && afterStep3Data) {
+        const rev4 =
+          typeof afterStep3Data.revision === "number"
+            ? afterStep3Data.revision
+            : rev1 + 3;
+        const fullSplitPayload = JSON.stringify({
+          rules: [
+            { action: "split", cell: { row: 1, column: 2 } },
+            { action: "split", cell: { row: 2, column: 1 } },
+            { action: "split", cell: { row: 4, column: 1 } },
+            { action: "split", cell: { row: 4, column: 2 } },
+          ],
+        });
+        const step4 = await invokeDtdoc([
+          "doc",
+          "update",
+          targetRef,
+          "--mode",
+          "table-merge",
+          "--block-id",
+          tableAId,
+          "--content",
+          fullSplitPayload,
+          "--revision",
+          String(rev4),
+          "--yes",
+        ]);
+        if (step4.exitCode !== 0 || !step4.response.ok) {
+          ctx.suiteMismatches.push(
+            `table-merge 全表拆分还原失败：${!step4.response.ok ? step4.response.message : step4.stderr}`,
+          );
+        }
+
+        const afterStep4 = await waitForCompactedRead();
+        if (!afterStep4.ok) {
+          ctx.suiteMismatches.push(`table-merge 全表拆分回读失败：${afterStep4.message}`);
+        } else {
+          ctx.setLastCompacted(afterStep4.data);
+          const { block: blockA4, cells } = readTableCells(afterStep4.data, tableAId);
+          const allUnmerged =
+            cells.length === 15 &&
+            cells.every((cell) => cell.rowSpan === 1 && cell.colSpan === 1);
+          const blocksNow = extractBlocks(afterStep4.data);
+          const untouchedIntact = [...existingBlockTypes.entries()].every(([id, expectedType]) =>
+            blocksNow.some((b) => b.blockId === id && b.type === expectedType),
+          );
+          if (
+            !isCompactedExact(afterStep4.data) ||
+            blockA4?.opaque !== false ||
+            !allUnmerged ||
+            !untouchedIntact
+          ) {
+            ctx.suiteMismatches.push(
+              `table-merge 全表拆分回归简单表格核验未通过（baseVersion=${String(afterStep4.data.baseVersion)}, revision=${String(afterStep4.data.revision)}, appliedDeltaCount=${String(afterStep4.data.appliedDeltaCount)}, opaque=${String(blockA4?.opaque)}, cellCount=${cells.length}, untouchedIntact=${String(untouchedIntact)}）`,
+            );
+          }
+        }
+      }
+    });
+
   try {
     if (runCore) {
       // 3A. doc rename --dry-run 预检（使用 --flag=value 形式，兼容 -- 开头的原标题）
@@ -1442,7 +1818,7 @@ export async function runLiveWriteSmoke(
       }
     }
 
-    // 7B. 可选执行 inline / table-style 压缩回归套件（各自在 finally 内清理临时块）
+    // 7B. 可选执行 inline / table-style / table-merge 压缩回归套件（各自在 finally 内清理临时块）
     if (failureExitCode === 0 && opts.suites.includes("inline")) {
       const inlineResult = await runInlineSuite();
       suiteResults.inline = inlineResult;
@@ -1455,6 +1831,13 @@ export async function runLiveWriteSmoke(
       suiteResults["table-style"] = tableStyleResult;
       if (tableStyleResult.mismatches?.length) {
         mismatches.push(...tableStyleResult.mismatches);
+      }
+    }
+    if (failureExitCode === 0 && opts.suites.includes("table-merge")) {
+      const tableMergeResult = await runTableMergeSuite();
+      suiteResults["table-merge"] = tableMergeResult;
+      if (tableMergeResult.mismatches?.length) {
+        mismatches.push(...tableMergeResult.mismatches);
       }
     }
   } catch (err) {

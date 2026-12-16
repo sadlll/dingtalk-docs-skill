@@ -14,6 +14,7 @@ import {
   ADOC_RAW_CONTENT_TYPE,
   normalizeAdocBody,
 } from "./normalize.js";
+import { parseTableMergeSpec } from "./table-merge.js";
 import { parseTableStyleSpec } from "./table-style.js";
 
 /**
@@ -71,6 +72,28 @@ export {
   type WhiteboardStageSpec,
 } from "./whiteboard.js";
 export {
+  detectProtectedOpaqueInCell,
+  isCellEffectivelyEmpty,
+  parseTableMergeSpec,
+  planTableMergeUpdates,
+  type ParsedTableMergeMergeRule,
+  type ParsedTableMergeRule,
+  type ParsedTableMergeSpec,
+  type ParsedTableMergeSplitRule,
+  type PlanTableMergeResult,
+  type TableMergeAction,
+  type TableMergeCellTarget,
+  type TableMergeChangeSummary,
+  type TableMergeConflictCell,
+  type TableMergeContentPolicy,
+  type TableMergeDroppedCellPreview,
+  type TableMergeMergeRuleChangePreview,
+  type TableMergeNonEmptyCell,
+  type TableMergeRange,
+  type TableMergeRuleChangePreview,
+  type TableMergeSplitRuleChangePreview,
+} from "./table-merge.js";
+export {
   TABLE_STYLE_SEMANTIC_COLORS,
   parseTableStyleSpec,
   planTableStyleUpdates,
@@ -114,6 +137,7 @@ export const adocContentAdapter: ContentAdapter = {
     "overwrite",
     "inline",
     "table-style",
+    "table-merge",
   ],
   canHandle(rawContentType: string): boolean {
     return rawContentType === ADOC_RAW_CONTENT_TYPE;
@@ -137,7 +161,15 @@ export const adocContentAdapter: ContentAdapter = {
       parseTableStyleSpec(content);
       return;
     }
+    if (options.mode === "table-merge") {
+      parseTableMergeSpec(content);
+      return;
+    }
     preflightLocalImagesInMarkdown(content, options);
+  },
+  getUpdateModeHandler(mode: UpdateMode, modeRegistry?: UpdateModeRegistry) {
+    const registry = modeRegistry ?? getDefaultAdocUpdateModeRegistry();
+    return registry.get(mode);
   },
   planUpdate(input: AdapterUpdatePlanInput) {
     const registry = input.modeRegistry ?? getDefaultAdocUpdateModeRegistry();

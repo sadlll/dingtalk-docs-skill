@@ -1,5 +1,6 @@
 import type {
   UpdateMode,
+  UpdateModeHandler,
   UpdateModeRegistry,
   UpdatePlan,
   UpdatePlanContext,
@@ -233,6 +234,11 @@ export interface ContentAdapter {
     content: string,
     options: { mode?: UpdateMode; contentBaseDir?: string },
   ): void;
+  /** 可选：查询指定更新模式处理器及其声明式能力元数据 */
+  getUpdateModeHandler?(
+    mode: UpdateMode,
+    modeRegistry?: UpdateModeRegistry,
+  ): UpdateModeHandler | undefined;
   /** 可选：为该内容类型规划写前 OT 操作序列、风险摘要与写后回读校验器 */
   planUpdate?(input: AdapterUpdatePlanInput): UpdatePlan;
 }

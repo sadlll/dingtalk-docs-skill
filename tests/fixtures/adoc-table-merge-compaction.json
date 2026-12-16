@@ -1,0 +1,5666 @@
+{
+  "protocolSummary": {
+    "nativeMergeModel": "full-matrix-hidden-tc",
+    "legacyMergeModel": "vMerge-continue-with-optional-trailing-blank-tc",
+    "coloredSplitFillInheritance": "DingTalk native split only updates rowSpan=1, colSpan=1, hidden=false and preserves each physical tc's own fill attribute. Coloring an already-merged cell in Web UI sets fill on BOTH the visible origin tc AND all hidden covered tcs, so splitting a cell colored after merge exposes that fill on every split cell; pre-merge distinct fills on covered tcs re-emerge on split; previously uncolored covered tcs remain uncolored.",
+    "pureProtocolOmitHiddenRemovesKey": true,
+    "pureProtocolFullSplitRestoresSimpleTable": true
+  },
+  "nativeMergeSequence": {
+    "description": "Four consecutive DingTalk Web UI native merges (horizontal non-empty with differing fills, vertical top-colored + bottom-empty, 2x2 rectangular non-empty with differing fills, and secondary merge absorbing an existing vertical merged cell) followed by server compaction (baseVersion === revision === 235, appliedDeltaCount === 0) and cache-disabled read/edit hard-refresh render verification.",
+    "topLevelBlockIndex": 42,
+    "initialCompacted": {
+      "revision": 231,
+      "baseVersion": 231,
+      "appliedDeltaCount": 0,
+      "table": [
+        "table",
+        {
+          "uuid": "sample-table-1",
+          "colsWidth": [
+            108,
+            108,
+            108,
+            108
+          ]
+        },
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-1"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-1",
+              "fill": "#E8F2FE"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题一"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-2",
+              "fill": "#FFF3CE"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-2"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-3"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-3"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题三"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-4"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-4"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题四"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-2"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-5",
+              "fill": "#ECF9F0"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-5"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "分组甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-6"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-6"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-7",
+              "fill": "#F0EBF7"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-7"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标一"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-8",
+              "fill": "#FEF3F3"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-8"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标二"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-3"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-9"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-9"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-10"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-10"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "明细甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-11"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-11"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值一"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-12"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-12"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值二"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-4"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-13"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-13"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注行"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-14"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-14"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-15"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-15"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-16",
+              "fill": "#FEF6E9"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-16"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "尾格"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "steps": [
+      {
+        "name": "horizontal_merge_nonempty_diff_fills",
+        "beforeRevision": 231,
+        "ackVersions": [
+          232
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              0,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-1",
+                "fill": "#E8F2FE",
+                "rowSpan": 1,
+                "colSpan": 2
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-1",
+                "fill": "#E8F2FE"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              0,
+              1
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-2",
+                "fill": "#FFF3CE",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-2",
+                "fill": "#FFF3CE"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 4,
+            "p": [
+              42,
+              0,
+              1,
+              0
+            ],
+            "np": [
+              42,
+              0,
+              0,
+              1
+            ],
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 1,
+            "p": [
+              42,
+              0,
+              1,
+              0
+            ],
+            "n": [
+              "p",
+              {
+                "uuid": "sample-p-17"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            "ctx": "cj/cmd/ins([42,0,1,0])",
+            "v": 1,
+            "rt": "body"
+          }
+        ],
+        "otherBlocksMatched": true
+      },
+      {
+        "name": "vertical_merge_top_colored_bottom_empty",
+        "beforeRevision": 232,
+        "ackVersions": [
+          233
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-5",
+                "fill": "#ECF9F0",
+                "rowSpan": 2,
+                "colSpan": 1
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-5",
+                "fill": "#ECF9F0"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-9",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-9"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          }
+        ],
+        "otherBlocksMatched": true
+      },
+      {
+        "name": "rectangular_merge_2x2_nonempty_diff_fills",
+        "beforeRevision": 233,
+        "ackVersions": [
+          234
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              2
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-7",
+                "fill": "#F0EBF7",
+                "rowSpan": 2,
+                "colSpan": 2
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-7",
+                "fill": "#F0EBF7"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              3
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-8",
+                "fill": "#FEF3F3",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-8",
+                "fill": "#FEF3F3"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 4,
+            "p": [
+              42,
+              1,
+              3,
+              0
+            ],
+            "np": [
+              42,
+              1,
+              2,
+              1
+            ],
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 1,
+            "p": [
+              42,
+              1,
+              3,
+              0
+            ],
+            "n": [
+              "p",
+              {
+                "uuid": "sample-p-18"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            "ctx": "cj/cmd/ins([42,1,3,0])",
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              2
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-11",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-11"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 4,
+            "p": [
+              42,
+              2,
+              2,
+              0
+            ],
+            "np": [
+              42,
+              1,
+              2,
+              2
+            ],
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 1,
+            "p": [
+              42,
+              2,
+              2,
+              0
+            ],
+            "n": [
+              "p",
+              {
+                "uuid": "sample-p-19"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            "ctx": "cj/cmd/ins([42,2,2,0])",
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              3
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-12",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-12"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 4,
+            "p": [
+              42,
+              2,
+              3,
+              0
+            ],
+            "np": [
+              42,
+              1,
+              2,
+              3
+            ],
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 1,
+            "p": [
+              42,
+              2,
+              3,
+              0
+            ],
+            "n": [
+              "p",
+              {
+                "uuid": "sample-p-20"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            "ctx": "cj/cmd/ins([42,2,3,0])",
+            "v": 1,
+            "rt": "body"
+          }
+        ],
+        "otherBlocksMatched": true
+      },
+      {
+        "name": "secondary_merge_absorbing_existing_vertical",
+        "beforeRevision": 234,
+        "ackVersions": [
+          235
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-5",
+                "fill": "#ECF9F0",
+                "rowSpan": 2,
+                "colSpan": 2
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-5",
+                "fill": "#ECF9F0",
+                "rowSpan": 2,
+                "colSpan": 1
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              1
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-6",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-6"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              1
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-10",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-10"
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 4,
+            "p": [
+              42,
+              2,
+              1,
+              0
+            ],
+            "np": [
+              42,
+              1,
+              0,
+              1
+            ],
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 1,
+            "p": [
+              42,
+              2,
+              1,
+              0
+            ],
+            "n": [
+              "p",
+              {
+                "uuid": "sample-p-21"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            "ctx": "cj/cmd/ins([42,2,1,0])",
+            "v": 1,
+            "rt": "body"
+          }
+        ],
+        "otherBlocksMatched": true
+      }
+    ],
+    "finalCompacted": {
+      "revision": 235,
+      "baseVersion": 235,
+      "appliedDeltaCount": 0,
+      "table": [
+        "table",
+        {
+          "uuid": "sample-table-1",
+          "colsWidth": [
+            108,
+            108,
+            108,
+            108
+          ]
+        },
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-1"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-1",
+              "fill": "#E8F2FE",
+              "rowSpan": 1,
+              "colSpan": 2
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-2"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-2",
+              "fill": "#FFF3CE",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-17"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-3"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-3"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题三"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-4"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-4"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题四"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-2"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-5",
+              "fill": "#ECF9F0",
+              "rowSpan": 2,
+              "colSpan": 2
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-5"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "分组甲"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-10"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "明细甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-6",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-6"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-7",
+              "fill": "#F0EBF7",
+              "rowSpan": 2,
+              "colSpan": 2
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-7"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-8"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标二"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-11"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-12"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-8",
+              "fill": "#FEF3F3",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-18"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-3"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-9",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-9"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-10",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-21"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-11",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-19"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-12",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-20"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-4"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-13"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-13"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注行"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-14"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-14"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-15"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-15"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-16",
+              "fill": "#FEF6E9"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-16"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "尾格"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "webRenderVerification": {
+      "readMode": [
+        {
+          "row": 1,
+          "column": 1,
+          "rowSpan": 1,
+          "colSpan": 2,
+          "text": "标题一\n标题二",
+          "backgroundColor": "rgb(232, 242, 254)"
+        },
+        {
+          "row": 1,
+          "column": 3,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "标题三",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 1,
+          "column": 4,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "标题四",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 2,
+          "column": 1,
+          "rowSpan": 2,
+          "colSpan": 2,
+          "text": "分组甲\n明细甲",
+          "backgroundColor": "rgb(236, 249, 240)"
+        },
+        {
+          "row": 2,
+          "column": 3,
+          "rowSpan": 2,
+          "colSpan": 2,
+          "text": "指标一\n指标二\n数值一\n数值二",
+          "backgroundColor": "rgb(240, 235, 247)"
+        },
+        {
+          "row": 4,
+          "column": 1,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "备注行",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 4,
+          "column": 2,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "备注二",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 4,
+          "column": 3,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 4,
+          "column": 4,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "尾格",
+          "backgroundColor": "rgb(254, 246, 233)"
+        }
+      ],
+      "editMode": [
+        {
+          "row": 1,
+          "column": 1,
+          "rowSpan": 1,
+          "colSpan": 2,
+          "text": "标题一\n标题二",
+          "backgroundColor": "rgb(232, 242, 254)"
+        },
+        {
+          "row": 1,
+          "column": 3,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "标题三",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 1,
+          "column": 4,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "标题四",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 2,
+          "column": 1,
+          "rowSpan": 2,
+          "colSpan": 2,
+          "text": "分组甲\n明细甲",
+          "backgroundColor": "rgb(236, 249, 240)"
+        },
+        {
+          "row": 2,
+          "column": 3,
+          "rowSpan": 2,
+          "colSpan": 2,
+          "text": "指标一\n指标二\n数值一\n数值二",
+          "backgroundColor": "rgb(240, 235, 247)"
+        },
+        {
+          "row": 4,
+          "column": 1,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "备注行",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 4,
+          "column": 2,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "备注二",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 4,
+          "column": 3,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "",
+          "backgroundColor": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "row": 4,
+          "column": 4,
+          "rowSpan": 1,
+          "colSpan": 1,
+          "text": "尾格",
+          "backgroundColor": "rgb(254, 246, 233)"
+        }
+      ]
+    }
+  },
+  "nativeSplitSequence": {
+    "description": "Three consecutive DingTalk Web UI native splits (horizontal colored merged cell, absorbed 2x2 colored merged cell, and remaining 2x2 colored merged cell back to all 1x1) followed by server compaction (baseVersion === revision === 238, appliedDeltaCount === 0).",
+    "topLevelBlockIndex": 42,
+    "beforeTable": [
+      "table",
+      {
+        "uuid": "sample-table-1",
+        "colsWidth": [
+          108,
+          108,
+          108,
+          108
+        ]
+      },
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-1"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-1",
+            "fill": "#E8F2FE",
+            "rowSpan": 1,
+            "colSpan": 2
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题一"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题二"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-2",
+            "fill": "#FFF3CE",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-17"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-3"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-3"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题三"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-4"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-4"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题四"
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-2"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-5",
+            "fill": "#ECF9F0",
+            "rowSpan": 2,
+            "colSpan": 2
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-5"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "分组甲"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-10"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "明细甲"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-6",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-6"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-7",
+            "fill": "#F0EBF7",
+            "rowSpan": 2,
+            "colSpan": 2
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-7"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "指标一"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-8"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "指标二"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-11"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "数值一"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-12"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "数值二"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-8",
+            "fill": "#FEF3F3",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-18"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-3"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-9",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-9"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-21"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-11",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-19"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-12",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-20"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-4"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-13"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-13"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "备注行"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-14"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-14"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "备注二"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-15"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-15"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-16",
+            "fill": "#FEF6E9"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-16"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "尾格"
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "steps": [
+      {
+        "name": "split_horizontal_colored",
+        "beforeRevision": 235,
+        "ackVersions": [
+          236
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              0,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-1",
+                "fill": "#E8F2FE",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-1",
+                "fill": "#E8F2FE",
+                "rowSpan": 1,
+                "colSpan": 2
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              0,
+              1
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-2",
+                "fill": "#FFF3CE",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-2",
+                "fill": "#FFF3CE",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          }
+        ]
+      },
+      {
+        "name": "split_rect_colored_absorbed",
+        "beforeRevision": 236,
+        "ackVersions": [
+          237
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-5",
+                "fill": "#ECF9F0",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-5",
+                "fill": "#ECF9F0",
+                "rowSpan": 2,
+                "colSpan": 2
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              1
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-6",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-6",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              0
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-9",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-9",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              1
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-10",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-10",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          }
+        ]
+      },
+      {
+        "name": "split_remaining_all_to_1x1",
+        "beforeRevision": 237,
+        "ackVersions": [
+          238
+        ],
+        "operationValues": [
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              2
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-7",
+                "fill": "#F0EBF7",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-7",
+                "fill": "#F0EBF7",
+                "rowSpan": 2,
+                "colSpan": 2
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              1,
+              3
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-8",
+                "fill": "#FEF3F3",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-8",
+                "fill": "#FEF3F3",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              2
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-11",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-11",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          },
+          {
+            "t": 9,
+            "p": [
+              42,
+              2,
+              3
+            ],
+            "pr": {
+              "data": {
+                "uuid": "sample-tc-12",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": false
+              }
+            },
+            "ppr": {
+              "data": {
+                "uuid": "sample-tc-12",
+                "rowSpan": 1,
+                "colSpan": 1,
+                "hidden": true
+              },
+              "type": "table-cell"
+            },
+            "v": 1,
+            "rt": "body"
+          }
+        ]
+      }
+    ],
+    "finalCompacted": {
+      "revision": 238,
+      "baseVersion": 238,
+      "appliedDeltaCount": 0,
+      "table": [
+        "table",
+        {
+          "uuid": "sample-table-1",
+          "colsWidth": [
+            108,
+            108,
+            108,
+            108
+          ]
+        },
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-1"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-1",
+              "fill": "#E8F2FE",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-2"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-2",
+              "fill": "#FFF3CE",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-17"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-3"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-3"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题三"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-4"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-4"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题四"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-2"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-5",
+              "fill": "#ECF9F0",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-5"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "分组甲"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-10"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "明细甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-6",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-6"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-7",
+              "fill": "#F0EBF7",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-7"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-8"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标二"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-11"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-12"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-8",
+              "fill": "#FEF3F3",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-18"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-3"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-9",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-9"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-10",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-21"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-11",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-19"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-12",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-20"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-4"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-13"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-13"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注行"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-14"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-14"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-15"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-15"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-16",
+              "fill": "#FEF6E9"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-16"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "尾格"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    }
+  },
+  "nativeColorMergedCellThenSplit": {
+    "description": "Merging 4 uncolored cells (3,1)-(4,2), applying fill #F9DDB2 to the merged cell in DingTalk Web UI (which writes fill onto all 4 physical tcs including hidden:true cells), then splitting back to 1x1 (all 4 split cells retain #F9DDB2), compacted at revision 242 (appliedDeltaCount === 0).",
+    "topLevelBlockIndex": 42,
+    "beforeTable": [
+      "table",
+      {
+        "uuid": "sample-table-1",
+        "colsWidth": [
+          108,
+          108,
+          108,
+          108
+        ]
+      },
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-1"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-1",
+            "fill": "#E8F2FE",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题一"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题二"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-2",
+            "fill": "#FFF3CE",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-17"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-3"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-3"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题三"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-4"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-4"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "标题四"
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-2"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-5",
+            "fill": "#ECF9F0",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-5"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "分组甲"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-10"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "明细甲"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-6",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-6"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-7",
+            "fill": "#F0EBF7",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-7"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "指标一"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-8"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "指标二"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-11"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "数值一"
+              ]
+            ]
+          ],
+          [
+            "p",
+            {
+              "uuid": "sample-p-12"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "数值二"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-8",
+            "fill": "#FEF3F3",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-18"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-3"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-9",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-9"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-21"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-11",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-19"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-12",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-20"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-4"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-13"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-13"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "备注行"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-14"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-14"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "备注二"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-15"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-15"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-16",
+            "fill": "#FEF6E9"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-16"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "尾格"
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "mergeUncoloredOperationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-9",
+            "rowSpan": 2,
+            "colSpan": 2,
+            "hidden": false
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-9",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          3,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-13",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-13"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 4,
+        "p": [
+          42,
+          3,
+          0,
+          0
+        ],
+        "np": [
+          42,
+          2,
+          0,
+          1
+        ],
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 1,
+        "p": [
+          42,
+          3,
+          0,
+          0
+        ],
+        "n": [
+          "p",
+          {
+            "uuid": "sample-p-22"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "data-type": "leaf"
+              },
+              ""
+            ]
+          ]
+        ],
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          3,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-14",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-14"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 4,
+        "p": [
+          42,
+          3,
+          1,
+          0
+        ],
+        "np": [
+          42,
+          2,
+          0,
+          2
+        ],
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 1,
+        "p": [
+          42,
+          3,
+          1,
+          0
+        ],
+        "n": [
+          "p",
+          {
+            "uuid": "sample-p-23"
+          },
+          [
+            "span",
+            {
+              "data-type": "text"
+            },
+            [
+              "span",
+              {
+                "data-type": "leaf"
+              },
+              ""
+            ]
+          ]
+        ],
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "colorMergedCellOperationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-9",
+            "rowSpan": 2,
+            "colSpan": 2,
+            "hidden": false,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-9",
+            "rowSpan": 2,
+            "colSpan": 2,
+            "hidden": false
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          3,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-13",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-13",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          3,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-14",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-14",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "splitColoredMergedCellOperationValues": [
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-9",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-9",
+            "rowSpan": 2,
+            "colSpan": 2,
+            "hidden": false,
+            "fill": "#F9DDB2"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          2,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-10",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true,
+            "fill": "#F9DDB2"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          3,
+          0
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-13",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-13",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true,
+            "fill": "#F9DDB2"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      },
+      {
+        "t": 9,
+        "p": [
+          42,
+          3,
+          1
+        ],
+        "pr": {
+          "data": {
+            "uuid": "sample-tc-14",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": false,
+            "fill": "#F9DDB2"
+          }
+        },
+        "ppr": {
+          "data": {
+            "uuid": "sample-tc-14",
+            "rowSpan": 1,
+            "colSpan": 1,
+            "hidden": true,
+            "fill": "#F9DDB2"
+          },
+          "type": "table-cell"
+        },
+        "v": 1,
+        "rt": "body"
+      }
+    ],
+    "finalCompacted": {
+      "revision": 242,
+      "baseVersion": 242,
+      "appliedDeltaCount": 0,
+      "table": [
+        "table",
+        {
+          "uuid": "sample-table-1",
+          "colsWidth": [
+            108,
+            108,
+            108,
+            108
+          ]
+        },
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-1"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-1",
+              "fill": "#E8F2FE",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-1"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-2"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-2",
+              "fill": "#FFF3CE",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-17"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-3"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-3"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题三"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-4"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-4"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "标题四"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-2"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-5",
+              "fill": "#ECF9F0",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-5"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "分组甲"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-10"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "明细甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-6",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-6"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-7",
+              "fill": "#F0EBF7",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-7"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-8"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "指标二"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-11"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值一"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-12"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "数值二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-8",
+              "fill": "#FEF3F3",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-18"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-3"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-9",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false,
+              "fill": "#F9DDB2"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-9"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-13"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注行"
+                ]
+              ]
+            ],
+            [
+              "p",
+              {
+                "uuid": "sample-p-14"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "备注二"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-10",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false,
+              "fill": "#F9DDB2"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-21"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-11",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-19"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-12",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-20"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-4"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-13",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false,
+              "fill": "#F9DDB2"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-22"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-14",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": false,
+              "fill": "#F9DDB2"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-23"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-15"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-15"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-16",
+              "fill": "#FEF6E9"
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-16"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  "尾格"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    }
+  },
+  "pureProtocolMergeAndOmitHiddenSplit": {
+    "description": "Pure-protocol 2x2 keep-top-left merge (t=9 hidden:true + t=6 + t=1) followed by pure-protocol split omitting hidden in pr.data, proving server compaction removes hidden cleanly and restores opaque=false simple table, with dual-mode hard-refresh Chrome render verification.",
+    "topLevelBlockIndex": 43,
+    "initialSimpleTable": [
+      "table",
+      {
+        "uuid": "sample-table-2",
+        "colsWidth": [
+          108,
+          108
+        ]
+      },
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-5"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-17"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-p-24"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "甲"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-18"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-other-1"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "bold": true,
+                  "data-type": "leaf"
+                },
+                "乙"
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "tr",
+        {
+          "uuid": "sample-tr-6"
+        },
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-19"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-other-2"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "丙"
+              ]
+            ]
+          ]
+        ],
+        [
+          "tc",
+          {
+            "uuid": "sample-tc-20"
+          },
+          [
+            "p",
+            {
+              "uuid": "sample-other-3"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                "丁"
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "merge": {
+      "ackVersion": 243,
+      "compactedHttpRead": {
+        "revision": 243,
+        "baseVersion": 243,
+        "appliedDeltaCount": 0
+      },
+      "opaque": true,
+      "operationValues": [
+        {
+          "t": 9,
+          "p": [
+            43,
+            0,
+            0
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-17",
+              "rowSpan": 2,
+              "colSpan": 2
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-17"
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 9,
+          "p": [
+            43,
+            0,
+            1
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-18",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-18"
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 6,
+          "p": [
+            43,
+            0,
+            1,
+            0
+          ],
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 1,
+          "p": [
+            43,
+            0,
+            1,
+            0
+          ],
+          "n": [
+            "p",
+            {
+              "uuid": "sample-p-25"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ],
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 9,
+          "p": [
+            43,
+            1,
+            0
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-19",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-19"
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 6,
+          "p": [
+            43,
+            1,
+            0,
+            0
+          ],
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 1,
+          "p": [
+            43,
+            1,
+            0,
+            0
+          ],
+          "n": [
+            "p",
+            {
+              "uuid": "sample-p-26"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ],
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 9,
+          "p": [
+            43,
+            1,
+            1
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-20",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-20"
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 6,
+          "p": [
+            43,
+            1,
+            1,
+            0
+          ],
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 1,
+          "p": [
+            43,
+            1,
+            1,
+            0
+          ],
+          "n": [
+            "p",
+            {
+              "uuid": "sample-p-27"
+            },
+            [
+              "span",
+              {
+                "data-type": "text"
+              },
+              [
+                "span",
+                {
+                  "data-type": "leaf"
+                },
+                ""
+              ]
+            ]
+          ],
+          "v": 1,
+          "rt": "body"
+        }
+      ],
+      "afterTable": [
+        "table",
+        {
+          "uuid": "sample-table-2",
+          "colsWidth": [
+            108,
+            108
+          ]
+        },
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-5"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-17",
+              "rowSpan": 2,
+              "colSpan": 2
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-24"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-18",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-25"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-6"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-19",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-26"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-20",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-27"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "webRender": {
+        "readMode": {
+          "rowCount": 2,
+          "cells": [
+            {
+              "row": 1,
+              "column": 1,
+              "rowSpan": 2,
+              "colSpan": 2,
+              "text": "甲",
+              "bg": "rgba(0, 0, 0, 0)"
+            }
+          ]
+        },
+        "editMode": {
+          "rowCount": 2,
+          "cells": [
+            {
+              "row": 1,
+              "column": 1,
+              "rowSpan": 2,
+              "colSpan": 2,
+              "text": "甲",
+              "bg": "rgba(0, 0, 0, 0)"
+            }
+          ]
+        }
+      }
+    },
+    "splitOmitHidden": {
+      "ackVersion": 244,
+      "compactedHttpRead": {
+        "revision": 244,
+        "baseVersion": 244,
+        "appliedDeltaCount": 0
+      },
+      "opaque": false,
+      "operationValues": [
+        {
+          "t": 9,
+          "p": [
+            43,
+            0,
+            0
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-17",
+              "rowSpan": 1,
+              "colSpan": 1
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-17",
+              "rowSpan": 2,
+              "colSpan": 2
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 9,
+          "p": [
+            43,
+            0,
+            1
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-18",
+              "rowSpan": 1,
+              "colSpan": 1
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-18",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 9,
+          "p": [
+            43,
+            1,
+            0
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-19",
+              "rowSpan": 1,
+              "colSpan": 1
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-19",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        },
+        {
+          "t": 9,
+          "p": [
+            43,
+            1,
+            1
+          ],
+          "pr": {
+            "data": {
+              "uuid": "sample-tc-20",
+              "rowSpan": 1,
+              "colSpan": 1
+            }
+          },
+          "ppr": {
+            "data": {
+              "uuid": "sample-tc-20",
+              "rowSpan": 1,
+              "colSpan": 1,
+              "hidden": true
+            },
+            "type": "table-cell"
+          },
+          "v": 1,
+          "rt": "body"
+        }
+      ],
+      "afterTable": [
+        "table",
+        {
+          "uuid": "sample-table-2",
+          "colsWidth": [
+            108,
+            108
+          ]
+        },
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-5"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-17",
+              "rowSpan": 1,
+              "colSpan": 1
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-24"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "bold": true,
+                    "data-type": "leaf"
+                  },
+                  "甲"
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-18",
+              "rowSpan": 1,
+              "colSpan": 1
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-25"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "tr",
+          {
+            "uuid": "sample-tr-6"
+          },
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-19",
+              "rowSpan": 1,
+              "colSpan": 1
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-26"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ],
+          [
+            "tc",
+            {
+              "uuid": "sample-tc-20",
+              "rowSpan": 1,
+              "colSpan": 1
+            },
+            [
+              "p",
+              {
+                "uuid": "sample-p-27"
+              },
+              [
+                "span",
+                {
+                  "data-type": "text"
+                },
+                [
+                  "span",
+                  {
+                    "data-type": "leaf"
+                  },
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "webRender": {
+        "readMode": {
+          "rowCount": 2,
+          "cells": [
+            {
+              "row": 1,
+              "column": 1,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "甲",
+              "bg": "rgba(0, 0, 0, 0)"
+            },
+            {
+              "row": 1,
+              "column": 2,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "",
+              "bg": "rgba(0, 0, 0, 0)"
+            },
+            {
+              "row": 2,
+              "column": 1,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "",
+              "bg": "rgba(0, 0, 0, 0)"
+            },
+            {
+              "row": 2,
+              "column": 2,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "",
+              "bg": "rgba(0, 0, 0, 0)"
+            }
+          ]
+        },
+        "editMode": {
+          "rowCount": 2,
+          "cells": [
+            {
+              "row": 1,
+              "column": 1,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "甲",
+              "bg": "rgba(0, 0, 0, 0)"
+            },
+            {
+              "row": 1,
+              "column": 2,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "",
+              "bg": "rgba(0, 0, 0, 0)"
+            },
+            {
+              "row": 2,
+              "column": 1,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "",
+              "bg": "rgba(0, 0, 0, 0)"
+            },
+            {
+              "row": 2,
+              "column": 2,
+              "rowSpan": 1,
+              "colSpan": 1,
+              "text": "",
+              "bg": "rgba(0, 0, 0, 0)"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
